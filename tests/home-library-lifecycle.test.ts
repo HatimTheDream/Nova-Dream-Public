@@ -287,7 +287,7 @@ test('focused collections have one heading and no overview chrome while keeping 
   f.storage.set(`e3:home-library-view:${s.deviceId}:${s.epoch}`,{query:'',mode:'compact',filter:'all',collectionId:focused?c.id:null,selection:null});
   const html=f.render(()=>renderToStaticMarkup(HomeLibrary({snapshot:s,controller,openWidgets(){}})));
   assert.equal((html.match(/<h1 /g)??[]).length,1);assert.ok(html.includes('home-library-count'));assert.ok(html.includes(focused?'2 Sources':'1 Collection'));
-  assert.equal(html.includes('Move collection Research shelf.'),!focused);assert.equal(html.includes('<h2>'),!focused);
+  assert.equal(html.includes('Move collection Research shelf.'),false,'A lone collection cannot be reordered');assert.ok(html.includes('Move Exact link. Alt and arrow keys change position.'));assert.equal(html.includes('<h2>'),!focused);
   const heading = html.match(/<h1\b[^>]*>/)![0];
   assert.ok(heading.includes('class="page-title"'));assert.ok(heading.includes(focused?'aria-label="Research shelf"':'aria-label="All Collections"'));
   assert.ok(heading.includes('tabindex="-1"'), 'The stable heading accepts scoped focus return');

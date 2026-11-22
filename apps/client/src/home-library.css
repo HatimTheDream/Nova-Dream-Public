@@ -133,7 +133,40 @@
 .home-library-paste-review label { display:flex; gap:10px; align-items:flex-start; padding:10px 0; }
 .home-library-paste-review label > span { overflow-wrap:anywhere; min-width:0; }
 .home-library-paste-review small { display:block; color:var(--muted); margin-top:3px; }
-.home-library-grip { touch-action:none; }
+/* Only the edge grip owns drag gestures. Keep the source title and actions independently clickable. */
+.home-library {
+ --library-grip-target:32px;
+}
+:root .home-library button.home-library-grip {
+ --button-depth:0px;
+ --button-shadow-depth:0px;
+ display:inline-grid;
+ place-items:center;
+ flex:none;
+ inline-size:var(--library-grip-target);
+ min-inline-size:var(--library-grip-target);
+ block-size:var(--library-grip-target);
+ min-block-size:var(--library-grip-target);
+ padding:0;
+ border:0;
+ border-radius:8px;
+ color:var(--muted);
+ background:transparent;
+ box-shadow:none;
+ translate:none;
+ cursor:grab;
+ touch-action:none;
+}
+:root .home-library button.home-library-grip:is(:hover,:focus-visible) { color:var(--text); background:var(--canvas); box-shadow:none; }
+:root .home-library button.home-library-grip:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+:root .home-library button.home-library-grip:active { cursor:grabbing; translate:none; }
+.home-library-resource:has(> .home-library-grip) { position:relative; }
+.home-library-resource > .home-library-grip { position:absolute; inset-block-start:3px; inset-inline-end:3px; }
+:root .home-library-items.cards .home-library-resource:has(> .home-library-grip) > .home-library-resource-open { padding-inline-end:calc(var(--library-grip-target) + 7px); }
+.home-library-items.compact .home-library-resource:has(> .home-library-grip) { padding-inline-end:calc(var(--library-grip-target) + 4px); }
+@media (pointer:coarse) {
+ .home-library { --library-grip-target:44px; }
+}
 @container nova-home (max-width:650px) {
  .home-library .home-approved-heading { flex-direction:column; }
  .home-library .home-approved-heading h1 { font-size:var(--text-page-title-mobile); }

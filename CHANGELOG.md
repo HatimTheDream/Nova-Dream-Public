@@ -1,3 +1,7 @@
+## [2.30.1]
+
+- Drag Library cards by the small grip on the edge. Click the center to open a card or select it in selection mode.
+
 ## [2.30.0]
 
 - Select saved Library sources for an agent assignment. Compare changed versions, keep your brief, and follow the original work in Agents.

@@ -21,6 +21,7 @@ function fixture(t, version='2.28.46', buildVersion='1.0.419') {
   const predecessor = {
     '2.29.0': ['2.28.50','1.0.423'],
     '2.30.0': ['2.29.0','1.0.424'],
+    '2.30.1': ['2.29.0','1.0.424'],
   }[version] ?? ['2.28.39','1.0.412'];
   const old=app(oldId,...predecessor);
   const next=app(nextId,version,buildVersion);
@@ -107,7 +108,8 @@ for (const [version, build, previousVersion, previousBuild] of [
   ['2.28.48', '1.0.421', '2.28.47', '1.0.420'],
   ['2.28.49', '1.0.422', '2.28.48', '1.0.421'],
   ['2.29.0', '1.0.424', '2.28.50', '1.0.423'],
-  ['2.30.0', '1.0.425', '2.29.0', '1.0.424']
+  ['2.30.0', '1.0.425', '2.29.0', '1.0.424'],
+  ['2.30.1', '1.0.426', '2.30.0', '1.0.425']
 ]) {
   test(`recovery update ${version} requires its own measured Tasks window and exact build`, t => {
     const f = fixture(t, version, build);
@@ -122,6 +124,15 @@ for (const [version, build, previousVersion, previousBuild] of [
     assert.throws(f.bind, /browser-qualification-plan-changed/);
   });
 }
+
+test('2.30.1 refuses the review-only 2.30.0 as its installed predecessor', t => {
+  const f=fixture(t,'2.30.1','1.0.426'), binding=f.bind();
+  const reviewOnly={...binding.priorBundledTarget,version:'2.30.0',buildVersion:'1.0.425'};
+  assert.throws(() => verifyRetainedWindowPolicy(binding.windowPolicy,{...binding,priorBundledTarget:reviewOnly}),/policy-target-changed/);
+  f.target.bases.private.manifest=f.save('review-only-base',reviewOnly);
+  f.freeze();
+  assert.throws(f.bind,/qualification-prior-changed/);
+});
 
 test('normal release rejects changed evidence, wrong candidates, bad geometry, over-budget workers and open units',t=>{
   const f=fixture(t);
