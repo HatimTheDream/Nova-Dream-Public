@@ -11,9 +11,22 @@ export function homeTodayState(snapshot: Source, now: number) {
  const order = snapshot.taskState?.orders?.find(row => row.date === date && row.timezone === timezone)?.taskIds ?? [];
  const tasks = sortTasks(snapshot.tasks.filter(task => inTaskDestination(task, 'Today', date, timezone, context)), order);
  const routines = tasks.filter(task => isDailyOccurrence(task, context)), todo = tasks.filter(task => !isDailyOccurrence(task, context));
- const overdue = homeTaskState(snapshot, { timezone, showCompleted: true }, now).attention.filter(row => row.reasons.includes('overdue')).map(row => row.task);
+ const home = homeTaskState(snapshot, { timezone, showCompleted: true }, now);
+ const overdue = home.attention.filter(row => row.reasons.includes('overdue')).map(row => row.task);
  const candidates = sortTasks(snapshot.tasks.filter(task => !task.value.trashed && !['done', 'skipped'].includes(task.value.status) && !isDailyOccurrence(task, context) && !isHistoricalDailyOccurrence(task, context) && (!context.occurrences.has(task.id) || !!context.presentation[task.id]?.recurrence)), order);
- return { date, timezone, context, tasks, todo, routines, overdue, candidates };
+ // Keep the shared Today membership for navigation. Only explicit plans contribute
+ // to the estimate. A completed row stays available for same-day reopening.
+ const planned = todo.filter(({ value }) => value.planned === date || ['done', 'skipped'].includes(value.status));
+ const visible = new Set([...planned, ...routines]);
+ const late = new Set(overdue);
+ const attention = sortTasks(home.active.filter(task => {
+  if (visible.has(task)) return false;
+  const { status, due, dueTime, timezone: zone } = task.value;
+  return status === 'active' || late.has(task) || (!!due && due === (dueTime && zone ? dayInZone(zone, now) : date));
+ }), order);
+ for (const task of attention) visible.add(task);
+ const other = todo.filter(task => !visible.has(task));
+ return { date, timezone, context, tasks, todo, routines, overdue, candidates, planned, attention, other };
 }
 export function taskEstimate(tasks: readonly Entity<Task>[]) {
  const unfinished = tasks.filter(task => !['done', 'skipped'].includes(task.value.status));

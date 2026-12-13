@@ -5,7 +5,8 @@
 .home-today-heading p { margin:0; color:var(--muted); }
 .home-today-heading > div { min-width:0; }
 .home-today-heading .compact-actions { padding-top:6px; }
-.home-today-group { margin-top:24px; }
+.home-today-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:0 28px; }
+.home-today-group { min-width:0; margin-top:24px; }
 .home-today-group > header { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px 16px; padding-bottom:8px; border-bottom:1px solid var(--line); }
 .home-today-group h2 { margin:0; font-size:18px; }
 .home-today-task { display:flex; align-items:flex-start; gap:10px; min-width:0; border-bottom:1px solid var(--line); }
@@ -18,8 +19,8 @@
 .home-today-capture { display:flex; flex-wrap:wrap; align-items:center; gap:8px; width:100%; max-width:520px; margin:16px 0; }
 .home-today-capture > input { flex:1 1 180px; width:100%; max-width:360px; min-width:0; }
 .home-today-capture > button { flex:none; }
-.home-today-overdue { margin-top:24px; }
-.home-today-overdue > summary { color:var(--muted); cursor:pointer; padding:8px 0; }
+.home-today-other { margin-top:18px; }
+.home-today-other > summary { cursor:pointer; padding:12px 0; font-weight:600; min-height:44px; }
 .home-today-continue { display:flex; flex-wrap:wrap; gap:8px; border-top:1px solid var(--line); margin-top:28px; padding-top:16px; }
 :root .home-today-continue > button { display:flex; flex:0 1 auto; align-items:center; justify-content:start; gap:10px; width:fit-content; max-width:100%; padding:10px 12px; text-align:start; }
 .home-today-continue strong, .home-today-continue small { display:block; overflow-wrap:anywhere; }
@@ -34,5 +35,4 @@
  .home-today-capture > input { min-height:44px; font-size:16px; }
  .home-today-task-toggle > input { width:22px; height:22px; }
  :root button.home-today-task-open { min-height:44px; }
- .home-today-overdue > summary { min-height:44px; padding-block:12px; }
 }

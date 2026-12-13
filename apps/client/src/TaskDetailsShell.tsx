@@ -6,10 +6,26 @@ export function TaskDetailsShell({ title, children, close }: { title: string; ch
   const dialog = useRef<HTMLDialogElement>(null), titleId = useId(), closeRef = useRef(close); closeRef.current = close;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null, media = matchMedia('(max-width: 800px)');
-    const open = () => { const element = dialog.current; if (!element) return; element.close(); if (media.matches) element.showModal(); else element.show(); };
+    // Opening the outer dialog again would cover an active assistant form.
+    // Wait for its removal, then apply the latest width exactly once.
+    const open = () => {
+      const element = dialog.current;
+      if (!element) return;
+      if (element.querySelector('dialog[open]')) {
+        observer.observe(element, { childList: true, subtree: true, attributeFilter: ['open'] });
+        return;
+      }
+      observer.disconnect();
+      if (element.open && element.matches(':modal') === media.matches) return;
+      const focus = document.activeElement as HTMLElement | null;
+      element.close();
+      if (media.matches) element.showModal(); else element.show();
+      if (element.contains(focus)) focus?.focus();
+    };
+    const observer = new MutationObserver(open);
     open(); media.addEventListener('change', open);
     dialog.current?.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden]) input:not(:disabled),[role="tab"][aria-selected="true"]')?.focus();
-    return () => { media.removeEventListener('change', open); if (previous?.isConnected) previous.focus(); };
+    return () => { observer.disconnect(); media.removeEventListener('change', open); if (previous?.isConnected) previous.focus(); };
   }, []);
   return <dialog ref={dialog} className="task-details-shell" aria-labelledby={titleId}
     onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); closeRef.current(); }}

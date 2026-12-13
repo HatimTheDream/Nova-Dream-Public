@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { attemptsForPlan, briefFromTask, taskWorkOrigin } from '../../../packages/domain/task-work';
-import { assignmentTerminal, type AssignmentState } from '../../../packages/domain/assignments';
+import { assignmentTerminal, type AssignmentAttempt, type AssignmentState } from '../../../packages/domain/assignments';
 import { commit, mayPoll, request, saveLocal } from './api';
 import { pollReader } from './polling';
 import { RefreshReader } from './refresh-reader';
@@ -10,6 +10,16 @@ import { Dialog } from './ui';
 import type { Entity, Snapshot, Task } from '../../../packages/domain/contracts';
 
 const timeLimits = [1, 2, 3, 5, 10];
+export const taskOutputSuggestions = {
+  'First draft': (current: string) => current || 'An editable first draft. Flag missing facts.',
+  'Next steps': (current: string) => current || 'Up to three next steps, in priority order.',
+};
+
+export function taskAttemptAccepted(attempt: AssignmentAttempt, result: Task['workResult']) {
+  return attempt.state === 'returned' && !!attempt.result && result?.attemptId === attempt.id
+    && result.assignmentId === attempt.assignmentId && (result.fileId === undefined || result.fileId === attempt.result.file.id);
+}
+
 const message = (reason: unknown) => reason instanceof Error ? reason.message : 'Request not confirmed.';
 
 function loadLaunch(key: string, scope: TaskAssistantLaunchScope) {
@@ -21,7 +31,8 @@ function loadLaunch(key: string, scope: TaskAssistantLaunchScope) {
   return readTaskAssistantLaunch(value, scope);
 }
 
-export function TaskAssistantWork({ taskId, taskRevision, value, snapshot, dirty, saved, blocked, openOrigin, onTaskConfirmed, onPendingChange, onReview, onLinkWork }: {
+export function TaskAssistantWork({ taskId, taskRevision, value, acceptedResult, snapshot, dirty, saved, blocked, openOrigin, onTaskConfirmed, onPendingChange, onReview, onLinkWork }: {
+  acceptedResult?: Task['workResult'];
   taskId: string; taskRevision: number; value: Task; snapshot: Snapshot; dirty: boolean; saved: boolean; blocked: boolean;
   openOrigin?: (origin: NonNullable<Task['origin']>) => void;
   onTaskConfirmed: (task: Entity<Task>, captured: Entity<Task>) => boolean;
@@ -123,6 +134,7 @@ export function TaskAssistantWork({ taskId, taskRevision, value, snapshot, dirty
   const plan = origin ? snapshot.records?.assignment.find(item => item.id === origin.id) ?? journal?.plan : undefined;
   const attempts = origin ? attemptsForPlan(runState?.attempts ?? (journal?.attempt ? [journal.attempt] : []), origin.id) : [];
   const latest = attempts[0];
+  const accepted = (attempt: AssignmentAttempt) => taskAttemptAccepted(attempt, acceptedResult);
   if (!saved) return null;
   return <>
     <section className="task-assistant-work" aria-label="Assistant work">
@@ -134,12 +146,12 @@ export function TaskAssistantWork({ taskId, taskRevision, value, snapshot, dirty
         {!savedOrigin && <p className="metadata">Plan kept on this device; save its link for other devices.</p>}
         <p><strong>{plan?.value.title || 'Saved plan'}</strong></p>
         {readError && <p className="notice warning" role="status">Status unavailable. {readError} Retrying.</p>}
-        {latest ? <><p role="status">{attemptLabels[latest.state]} · {latest.message}</p><p className="metadata">{new Date(latest.createdAt).toLocaleString()}{!assignmentTerminal(latest.state) && ' · updates automatically'}</p></> : <p className="metadata" role="status">{runState ? pending ? 'Checking original request.' : 'No runs yet.' : 'Loading Assistant work…'}</p>}
-        {attempts.length > 1 && <details className="attempt-history"><summary>Earlier runs ({attempts.length - 1})</summary><ul>{attempts.slice(1).map(attempt => <li key={attempt.id}><span>{attemptLabels[attempt.state]} · {new Date(attempt.createdAt).toLocaleString()}</span>{attempt.result && <button type="button" className="quiet" disabled={pending || busy} onClick={() => onReview(attempt.id)}>Review</button>}</li>)}</ul></details>}
+        {latest ? <><p role="status">{accepted(latest) ? 'Result accepted' : <>{attemptLabels[latest.state]} · {latest.message}</>}</p><p className="metadata">{new Date(latest.createdAt).toLocaleString()}{!assignmentTerminal(latest.state) && ' · updates automatically'}</p></> : <p className="metadata" role="status">{runState ? pending ? 'Checking original request.' : 'No runs yet.' : 'Loading Assistant work…'}</p>}
+        {attempts.length > 1 && <details className="attempt-history"><summary>Earlier runs ({attempts.length - 1})</summary><ul>{attempts.slice(1).map(attempt => <li key={attempt.id}><span>{accepted(attempt) ? 'Result accepted' : attemptLabels[attempt.state]} · {new Date(attempt.createdAt).toLocaleString()}</span>{attempt.result && <button type="button" className="quiet" disabled={pending || busy} onClick={() => onReview(attempt.id)}>{accepted(attempt) ? 'View' : 'Review'}</button>}</li>)}</ul></details>}
         <div className="button-row">
           {!savedOrigin && plan && onLinkWork && <button type="button" disabled={dirty || pending || busy || blocked || !!kept.error} onClick={() => onLinkWork(plan)}>Save work link</button>}
           {openOrigin && <button type="button" disabled={busy} onClick={() => openOrigin(origin)}>Open plan in Agents</button>}
-          {latest?.result && <button type="button" disabled={pending || busy || blocked} onClick={() => onReview(latest.id)}>Review result</button>}
+          {latest?.result && <button type="button" disabled={pending || busy || blocked} onClick={() => onReview(latest.id)}>{accepted(latest) ? 'View accepted result' : 'Review result'}</button>}
         </div>
       </>}
       {pending ? <button type="button" disabled={busy || blocked || !!kept.error} onClick={() => void launch()}>{busy ? 'Checking original request…' : 'Check original request'}</button>
@@ -165,7 +177,9 @@ function StartAssistantDialog({ value, snapshot, busy, pending, error, close, st
     <fieldset disabled={busy || pending}>
       <label>Agent<select value={agentId} onChange={event => setAgentId(event.target.value)}>{agents.map(agent => <option key={agent.id} value={agent.id}>{agent.value.name}</option>)}</select></label>
       <label>Brief<textarea rows={4} maxLength={20000} value={brief} onChange={event => setBrief(event.target.value)} /></label>
-      <label>Expected output<input maxLength={10000} value={expectedOutput} onChange={event => setExpectedOutput(event.target.value)} placeholder="Optional" /></label>
+      <label>Expected output<textarea rows={2} maxLength={10000} value={expectedOutput} onChange={event => setExpectedOutput(event.target.value)} placeholder="Optional" /></label>
+      <div className="compact-actions">{Object.entries(taskOutputSuggestions).map(([label, fill]) =>
+        <button type="button" className="compact-action compact-utility" key={label} disabled={!!expectedOutput} onClick={() => setExpectedOutput(fill)}>{label}</button>)}</div>
       <label>Time limit<select value={maxMinutes} onChange={event => setMaxMinutes(Number(event.target.value))}>{timeLimits.map(minutes => <option key={minutes} value={minutes}>{minutes}</option>)}</select><small>minutes before requesting stop</small></label>
     </fieldset>
     <div className="dialog-footer"><button type="button" className="quiet" disabled={busy} onClick={close}>{pending ? 'Keep for later' : 'Cancel'}</button><button type="button" className="primary" disabled={busy || (!pending && !agentId)} onClick={() => void start(pending ? undefined : { agentId, brief, expectedOutput, maxMinutes })}>{busy ? 'Checking…' : pending ? 'Check original request' : 'Create and start'}</button></div>

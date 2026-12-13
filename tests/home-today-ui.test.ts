@@ -217,6 +217,25 @@ test('a successful write with failed readback is acknowledged on retry without r
  }
 });
 
+test('Today retains linked work and deadline signals beyond the first page without inflating the plan', () => {
+ const { f, props, render, changed, opened } = setup();
+ const base: Entity<Task> = { id: 'task:plan', revision: 1, deviceId: 'fixture', updatedAt: '', value: { title: 'The plan', notes: '', status: 'open', planned: '2026-10-19', due: '' } };
+ const linked: Entity<Task> = { ...base, id: 'task:linked', value: { ...base.value, title: 'Older brief', planned: '2026-10-18', estimateMinutes: 45, workLink: { assignmentId: 'assignment:a', assignmentRevision: 1, taskRevision: 1 } } };
+ const deadlines = Array.from({length: 51}, (_, i) => ({ ...base, id: 'task:' + i, value: { ...base.value, title: 'Invoice ' + i, planned: '', due: '2026-10-18' } }));
+ props.snapshot.tasks = [base, linked, ...deadlines];
+ try {
+  let tree = render();
+  assert.match(text(tree), /1 without an estimate · 51 overdue/);
+  assert.doesNotMatch(text(tree), /0 estimated minutes/);
+  assert.match(text(nodes(tree).find(n => n.type === 'summary')), /Other Open Tasks \(1\).*Assistant Work Linked/);
+  assert.equal(nodes(tree).filter(n => n.type === 'article').length, 52);
+  button(tree, 'Show 1 More').props.onClick(); tree = render();
+  assert.equal(nodes(tree).filter(n => n.type === 'article').length, 53);
+  nodes(tree).find(node => node.type === 'button' && text(node).startsWith('Older brief')).props.onClick();
+  assert.deepEqual(opened, [linked]);assert.equal(changed.length, 0);
+ } finally { f.close(); }
+});
+
 test('completion control belongs to its compact hit-area label and preserves the exact task action', () => {
  const { f, props, render, changed } = setup();
  const task: Entity<Task> = { id: 'task:complete-exact', revision: 7, deviceId: 'fixture', updatedAt: '', value: { title: 'Finish this', notes: 'Keep exact notes', status: 'open', planned: '', due: '' } };

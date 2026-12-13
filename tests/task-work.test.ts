@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { taskSchema, type Task, type Entity, type Attachment, type Project } from '../packages/domain/contracts.js';
 import type { AgentDesign } from '../packages/domain/workspace-records.js';
 import type { AssignmentAttempt } from '../packages/domain/assignments.js';
+import { taskAttemptAccepted, taskOutputSuggestions } from '../apps/client/src/TaskAssistantWork.js';
 import {
   attemptsForPlan,
   briefFromTask,
@@ -65,6 +66,31 @@ const agent: Entity<AgentDesign> = {
     archived: false,
   },
 };
+
+test('only the exact confirmed task result is accepted, even when a newer run returns', () => {
+  const original = makeAttempt();
+  const confirmed = workResultPayload(original, 1001);
+  const newer = makeAttempt({ epoch: original.epoch, createdAt: 2000 });
+  const [latest, earlier] = attemptsForPlan([original, newer], original.assignmentId);
+  assert.equal(taskAttemptAccepted(latest, confirmed), false);
+  assert.equal(taskAttemptAccepted(earlier, confirmed), true);
+  assert.equal(taskAttemptAccepted(original, { ...confirmed, fileId: undefined }), true);
+  assert.equal(taskAttemptAccepted(original, undefined), false);
+  assert.equal(taskAttemptAccepted(original, { ...confirmed, fileId: 'other' }), false);
+  assert.equal(taskAttemptAccepted(original, { ...confirmed, assignmentId: 'other' }), false);
+  assert.equal(taskAttemptAccepted({ ...original, state: 'unknown' }, confirmed), false);
+  assert.equal(taskAttemptAccepted({ ...original, result: undefined }, confirmed), false);
+});
+
+test('output suggestions only fill an empty field, including after a queued edit', () => {
+  const draft = taskOutputSuggestions['First draft'], steps = taskOutputSuggestions['Next steps'];
+  assert.match(draft(''), /draft/i);
+  assert.match(steps(''), /steps/i);
+  for (const text of [' ', 'My own request', draft(''), steps('')]) {
+    assert.equal(draft(text), text);
+    assert.equal(steps(text), text);
+  }
+});
 
 test('taskSchema parses a task with a valid workResult and preserves it', () => {
   const workResult = { attemptId: randomUUID(), assignmentId: 'assign-1', fileId: 'file-1', acceptedAt: 1759219200000 };

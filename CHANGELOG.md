@@ -1,3 +1,8 @@
+## [2.30.2]
+
+- Today separates the tasks you planned from other open work so the time estimate matches your plan. Deadlines and daily routines stay visible.
+- Task details offer editable first-draft and next-step suggestions. Linked work and accepted results are easier to find, and changing window size keeps the assistant form in front.
+
 ## [2.30.1]
 
 - Drag Library cards by the small grip on the edge. Click the center to open a card or select it in selection mode.

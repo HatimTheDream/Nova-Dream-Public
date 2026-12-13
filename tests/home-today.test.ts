@@ -57,6 +57,56 @@ test('Plan Today changes only explicit exact revisions, preserves deadlines, tim
  assert.equal(readHomePlan(JSON.stringify({ ...plan, changes: [plan.changes[0], plan.changes[0]] })), undefined);
 });
 
+test('the saved plan, not the whole backlog or the pending dialog, determines remaining minutes', () => {
+ let source = snapshot(Array.from({ length: 12 }, (_, i) => task(String(i), { planned: '', bucket: 'anytime', estimateMinutes: 20 })));
+ const apply = (ids: string[], selected: boolean) => {
+  const plan = newHomePlan(source, now);
+  plan.changes = ids.map(id => ({ id, revision: source.tasks.find(t => t.id === id)!.revision, selected }));
+  const changes = homePlanChanges(plan, source, now);
+  source = { ...source, tasks: source.tasks.map(item => {
+   const changed = changes.find(change => change.task.id === item.id);
+   return changed ? { ...item, revision: item.revision + 1, value: changed.value } : item;
+  }) };
+ };
+ const check = (count: number) => {
+  const state = homeTodayState(structuredClone(source), now);
+  assert.equal(state.planned.length, count);
+  assert.equal(state.other.length, 12 - count);
+  assert.deepEqual(taskEstimate(state.planned), { minutes: 20 * count, missing: 0 });
+  assert.equal(new Set([...state.planned, ...state.other].map(t => t.id)).size, 12);
+ };
+ check(0);apply(['0', '1', '2'], true);check(3);apply(['0'], false);check(2);
+ assert.equal(source.tasks[0].value.bucket, 'anytime');
+ const tomorrow = homeTodayState(source, Date.parse('2026-10-20T07:00:00Z'));
+ assert.equal(tomorrow.planned.length, 0);
+ assert.equal(tomorrow.other.length, 12);
+});
+
+test('separate unplanned deadlines and active work, retain same-day completion and original daily cadence', () => {
+ const data = state();occurrence(data, 'missed', '2026-10-18');occurrence(data, 'routine', '2026-10-19');
+ data.presentation!.finished = { completedAt: new Date(now).toISOString() };
+ const source = snapshot([
+  task('later', { planned: '2026-10-26', due: '2026-10-17' }),
+  task('doing', { planned: '', status: 'active' }),
+  task('anytime', { planned: '', bucket: 'anytime' }),
+  task('tokyo', { planned: '', due: '2026-10-20', dueTime: '16:00', timezone: 'Asia/Tokyo' }),
+  task('finished', { status: 'done', planned: '', estimateMinutes: 30 }),
+  task('earlier', { planned: '2026-10-18' }),
+  task('routine', { estimateMinutes: 60 }), task('missed', { due: '2026-10-18' }),
+  task('scheduled', { due: '2026-10-18' }), task('deleted', { trashed: true, due: '2026-10-18' }),
+ ], data);
+ const before = structuredClone(source);
+ const s = homeTodayState(source, now);
+ const ids = (rows: Entity<Task>[]) => rows.map(row => row.id).sort();
+ assert.deepEqual(ids(s.planned), ['finished', 'scheduled']);
+ assert.deepEqual(taskEstimate(s.planned), { minutes: 0, missing: 1 });
+ assert.deepEqual(ids(s.routines), ['routine']);
+ assert.deepEqual(ids(s.attention), ['doing', 'later', 'tokyo']);
+ assert.deepEqual(ids(s.other), ['anytime', 'earlier']);
+ assert.deepEqual(ids(s.overdue), ['later', 'scheduled']);
+ assert.deepEqual(source, before);
+});
+
 test('original queue keeps partial confirmations and retries only the exact remaining plan request', async () => {
  const source = snapshot([task('first', { planned: '' }), task('second', { planned: '' })]), plan = newHomePlan(source, now);
  plan.changes = source.tasks.map(t => ({ id: t.id, revision: t.revision, selected: true }));
