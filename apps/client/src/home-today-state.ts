@@ -1,6 +1,6 @@
 import type { Entity, Snapshot, Task } from '../../../packages/domain/contracts';
 import { dayInZone, sortTasks } from '../../../packages/domain/tasks';
-import { inTaskDestination, isDailyOccurrence, isHistoricalDailyOccurrence, taskPresentationContext } from '../../../packages/domain/task-presentation';
+import { inTaskDestination, isDailyOccurrence, taskPresentationContext } from '../../../packages/domain/task-presentation';
 import { homeTaskState } from './home-task-state';
 import type { TaskChange } from './task-actions';
 
@@ -13,7 +13,9 @@ export function homeTodayState(snapshot: Source, now: number) {
  const routines = tasks.filter(task => isDailyOccurrence(task, context)), todo = tasks.filter(task => !isDailyOccurrence(task, context));
  const home = homeTaskState(snapshot, { timezone, showCompleted: true }, now);
  const overdue = home.attention.filter(row => row.reasons.includes('overdue')).map(row => row.task);
- const candidates = sortTasks(snapshot.tasks.filter(task => !task.value.trashed && !['done', 'skipped'].includes(task.value.status) && !isDailyOccurrence(task, context) && !isHistoricalDailyOccurrence(task, context) && (!context.occurrences.has(task.id) || !!context.presentation[task.id]?.recurrence)), order);
+ // The shared active list already excludes trash, completed work and past daily dates.
+ const candidates = sortTasks(home.active.filter(task => !isDailyOccurrence(task, context) &&
+  (!context.occurrences.has(task.id) || !!context.presentation[task.id]?.recurrence)), order);
  // Keep the shared Today membership for navigation. Only explicit plans contribute
  // to the estimate. A completed row stays available for same-day reopening.
  const planned = todo.filter(({ value }) => value.planned === date || ['done', 'skipped'].includes(value.status));

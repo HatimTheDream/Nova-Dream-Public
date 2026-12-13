@@ -21,7 +21,7 @@ function persist(key: string, expected: string | null | undefined, value: unknow
  // A previous write may have succeeded even when its verification read failed.
  if (current === encoded) return encoded;
  if (expected === undefined) throw Error('Browser storage is unavailable. Keep this window open.');
- if (current !== expected) throw Error('This retained draft changed in another view. Your writing stays open; review it before replacing another version.');
+ if (current !== expected) throw Error('Draft changed in another view. Review both versions before replacing either.');
  localStorage.setItem(key, encoded);
  if (localStorage.getItem(key) !== encoded) throw Error('The retained draft could not be verified. Keep this window open.');
  return encoded;
@@ -147,7 +147,8 @@ export function HomeToday({ snapshot, actions, editTask, openTasks, openLibrary,
   } catch (reason) { if (current()) setError(reason instanceof Error ? reason.message : 'Review the original task changes.'); }
   finally { flight.current = false; }
  };
- const selected = today.candidates.filter(task => planValue?.changes.find(row => row.id === task.id)?.selected ?? task.value.planned === today.date);
+ const isSelected = (task: Entity<Task>) => planValue?.changes.find(row => row.id === task.id)?.selected ?? task.value.planned === today.date;
+ const selected = today.candidates.filter(isSelected);
  const estimate = (rows: Entity<Task>[]) => {
   const { minutes, missing } = taskEstimate(rows);
   return [minutes || !missing ? `${minutes} estimated minutes` : '', missing ? `${missing} without an estimate` : ''].filter(Boolean).join(' · ');
@@ -177,7 +178,7 @@ export function HomeToday({ snapshot, actions, editTask, openTasks, openLibrary,
   {rows.length > limit && <button className="compact-action compact-utility" onClick={() => setLimit(value => value + 50)}>Show {Math.min(50, rows.length - limit)} More</button>}
  </>;
  const group = (title: string, rows: Entity<Task>[]) => <section className="home-today-group" aria-label={title}><header><h2>{title}</h2><span className="metadata">{taskProgressLabel(rows.map(task => task.value.status))}</span></header>
-  {list(rows)}{!rows.length && <p className="metadata">{title === 'Daily Routines' ? 'No routines due today. History is in Tasks.' : 'Use Plan Today to choose a task, or Add to create one.'}</p>}
+  {list(rows)}{!rows.length && <p className="metadata">{title === 'Daily Routines' ? 'No routines today. See Tasks for history.' : 'Choose Plan Today or add a task.'}</p>}
  </section>;
  return <section className="home-today" aria-label="Today">
   <header className="home-today-heading"><div><p className="metadata">{new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: today.timezone }).format(now)}</p><h1 className="page-title">Today</h1><p>{new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', year: 'numeric', timeZone: today.timezone }).format(now)}</p></div>
@@ -188,22 +189,22 @@ export function HomeToday({ snapshot, actions, editTask, openTasks, openLibrary,
    <label className="sr-only" htmlFor="home-quick-title">Add a task for today</label><input id="home-quick-title" ref={input} maxLength={300} value={quickValue?.title ?? ''} disabled={busy || !quickValue} placeholder="Add a task for today…" onChange={event => { if (quickValue) changeQuick({ ...quickValue, title: event.target.value }); }}/>
    <button className="compact-action compact-utility" disabled={busy || !quickValue?.title.trim()}>{savedQuick ? 'Open Task' : 'Add'}</button><button type="button" className="compact-action compact-utility compact-icon" aria-label="Keep capture and close" onClick={() => { setAdding(false);addTrigger.current?.focus(); }}><X size={16}/></button>
   </form>}
-  {adding && !quickValue && <p role="alert">The original capture cannot be read. It remains in browser storage; use Task Details for new writing.</p>}
-  {adding && savedQuick && <div className="notice"><span>This capture already has a saved task. Your kept title remains available.</span><button disabled={busy} onClick={() => leave(() => editTask(savedQuick))}>Open Saved Task</button><button disabled={busy} onClick={() => { if (quickValue) changeQuick({ ...quickValue, id: 'task:' + crypto.randomUUID() }); }}>Use Title For A New Task</button></div>}
+  {adding && !quickValue && <p role="alert">Unreadable draft kept in this browser. Use Task Details to start another.</p>}
+  {adding && savedQuick && <div className="notice"><span>Task already saved. You can reuse the title.</span><button disabled={busy} onClick={() => leave(() => editTask(savedQuick))}>Open Saved Task</button><button disabled={busy} onClick={() => { if (quickValue) changeQuick({ ...quickValue, id: 'task:' + crypto.randomUUID() }); }}>Use Title For A New Task</button></div>}
   {error && <p role="alert" className="notice warning">{error}</p>}{notice && <p role="status">{notice}</p>}
   {Object.keys(unkept.current).length > 0 && <div className="home-today-unkept"><button onClick={retryKeeping}>Retry Keeping Writing</button>{Object.entries(unkept.current).map(([kind, kept]) => <details key={kind}><summary>Writing awaiting browser storage</summary><pre className="home-source-text">{JSON.stringify(kept?.value, null, 2)}</pre></details>)}</div>}
   <div className="home-today-columns">{group('To-Do', today.planned)}{group('Daily Routines', today.routines)}</div>
   {today.attention.length > 0 && group('Due Or In Progress Outside Your Plan', today.attention)}
   {today.other.length > 0 && <details className="home-today-other"><summary>Other Open Tasks ({today.other.length}){today.other.some(task => taskWorkOrigin(task.value)) && ' · Assistant Work Linked'}</summary>{list(today.other)}</details>}
-  <div className="home-today-continue"><button onClick={() => leave(openLibrary)}><HomeIcon size={18}/><span><strong>Library</strong><small>Return to saved sources and kept writing</small></span></button><button onClick={() => leave(openIdeas)}><span><strong>Ideas</strong><small>Continue saved directions and drafts</small></span></button><button onClick={() => leave(openTasks)}><span><strong>Tasks</strong><small>All tasks, schedules and daily history</small></span></button></div>
+  <div className="home-today-continue"><button onClick={() => leave(openLibrary)}><HomeIcon size={18}/><span><strong>Library</strong><small>Saved sources and writing</small></span></button><button onClick={() => leave(openIdeas)}><span><strong>Ideas</strong><small>Saved ideas and drafts</small></span></button><button onClick={() => leave(openTasks)}><span><strong>Tasks</strong><small>All tasks, schedules and daily history</small></span></button></div>
   {planning && <Dialog title="Plan Today" close={() => setPlanning(false)}>
-   <p>Choose your to-dos for today. Removing a planned task moves it to Anytime. Deadlines and routines stay unchanged.</p>
+   <p>Unchecked to-dos planned today move to Anytime. Deadlines and routines stay unchanged.</p>
    <p className="metadata">{selected.length} selected · {estimate(selected)}</p>
-   {!planValue ? <p role="alert">The kept plan cannot be read. Its original data remains in browser storage.</p> : <>
-    {(planValue.date !== today.date || planValue.timezone !== today.timezone) && <p role="alert">This kept plan belongs to {planValue.date} in {planValue.timezone}. Start a fresh review before applying changes.</p>}
+   {!planValue ? <p role="alert">Unreadable plan kept in this browser.</p> : <>
+    {(planValue.date !== today.date || planValue.timezone !== today.timezone) && <p role="alert">Plan for {planValue.date} ({planValue.timezone}). Start a fresh review to continue.</p>}
     <label className="search-input"><Search size={16}/><input type="search" maxLength={300} value={planValue.query} onChange={event => changePlan({ ...planValue, query: event.target.value })} placeholder="Find a task" aria-label="Find tasks to plan"/></label>
-    <div className="home-today-plan-list">{planRows.slice(0, planLimit).map(task => <label key={task.id}><input type="checkbox" disabled={busy} checked={planValue.changes.find(row => row.id === task.id)?.selected ?? task.value.planned === today.date} onChange={event => togglePlan(task, event.target.checked)}/><span><strong className="preserve-case">{task.value.title}</strong><small>{task.value.planned ? `Planned ${task.value.planned}` : 'No planning date'}{task.value.estimateMinutes ? ` · ${task.value.estimateMinutes} min` : ' · no estimate'}</small></span></label>)}</div>
-    {!planRows.length && <p>No matching ordinary tasks. Daily routines are scheduled by their original rules.</p>}
+    <div className="home-today-plan-list">{planRows.slice(0, planLimit).map(task => <label key={task.id}><input type="checkbox" disabled={busy} checked={isSelected(task)} onChange={event => togglePlan(task, event.target.checked)}/><span><strong className="preserve-case">{task.value.title}</strong><small>{task.value.planned ? `Planned ${task.value.planned}` : 'Unplanned'}{task.value.estimateMinutes ? ` · ${task.value.estimateMinutes} min` : ' · no estimate'}</small></span></label>)}</div>
+    {!planRows.length && <p>No matching to-dos.</p>}
     {planRows.length > planLimit && <button onClick={() => setPlanLimit(value => value + 50)}>Show More ({planRows.length - planLimit} Remaining)</button>}
    </>}
    {error && <p role="alert">{error}</p>}{actions?.state.error && <p role="alert">{actions.state.error}</p>}

@@ -203,3 +203,20 @@ test('future schedule entry keeps occurrence writing first and displays original
   const details = nodes.find(node => node.type?.name === 'TaskOccurrenceDetails'); assert.equal(details.props.occurrence.date, '2026-01-02');
   assert.ok(nodes.some(node => node.type === 'p' && JSON.stringify(node.props.children).includes('Original schedule: every 1 day.')));
 });
+
+test('task save shortcuts never submit through a nested assistant or review dialog', t => {
+  const f = fixture(t);
+  const handler = f.render().find(node => node.type === 'form').props.onKeyDown;
+  let submissions = 0, open = true;
+  const currentTarget = { querySelector: () => open ? {} : null, requestSubmit: () => { submissions++; } };
+  const press = (modifier: string) => {
+    let prevented = false;
+    handler({ key: 'Enter', [modifier]: true, currentTarget, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+  };
+  press('ctrlKey'); press('metaKey');
+  assert.equal(submissions, 0);
+  open = false;
+  press('ctrlKey'); press('metaKey');
+  assert.equal(submissions, 2);
+});

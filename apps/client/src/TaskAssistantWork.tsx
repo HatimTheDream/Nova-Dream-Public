@@ -11,8 +11,8 @@ import type { Entity, Snapshot, Task } from '../../../packages/domain/contracts'
 
 const timeLimits = [1, 2, 3, 5, 10];
 export const taskOutputSuggestions = {
-  'First draft': (current: string) => current || 'An editable first draft. Flag missing facts.',
-  'Next steps': (current: string) => current || 'Up to three next steps, in priority order.',
+  'First draft': (current: string) => current || 'Write a draft I can paste. Use known facts. List missing details separately.',
+  'Next steps': (current: string) => current || 'Give up to three steps. Start with a two-minute action. Include useful draft text.',
 };
 
 export function taskAttemptAccepted(attempt: AssignmentAttempt, result: Task['workResult']) {
@@ -177,7 +177,7 @@ function StartAssistantDialog({ value, snapshot, busy, pending, error, close, st
     <fieldset disabled={busy || pending}>
       <label>Agent<select value={agentId} onChange={event => setAgentId(event.target.value)}>{agents.map(agent => <option key={agent.id} value={agent.id}>{agent.value.name}</option>)}</select></label>
       <label>Brief<textarea rows={4} maxLength={20000} value={brief} onChange={event => setBrief(event.target.value)} /></label>
-      <label>Expected output<textarea rows={2} maxLength={10000} value={expectedOutput} onChange={event => setExpectedOutput(event.target.value)} placeholder="Optional" /></label>
+      <label>Expected output<textarea rows={3} maxLength={10000} value={expectedOutput} onChange={event => setExpectedOutput(event.target.value)} placeholder="Optional" /></label>
       <div className="compact-actions">{Object.entries(taskOutputSuggestions).map(([label, fill]) =>
         <button type="button" className="compact-action compact-utility" key={label} disabled={!!expectedOutput} onClick={() => setExpectedOutput(fill)}>{label}</button>)}</div>
       <label>Time limit<select value={maxMinutes} onChange={event => setMaxMinutes(Number(event.target.value))}>{timeLimits.map(minutes => <option key={minutes} value={minutes}>{minutes}</option>)}</select><small>minutes before requesting stop</small></label>

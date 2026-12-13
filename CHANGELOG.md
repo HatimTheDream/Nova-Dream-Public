@@ -1,7 +1,8 @@
 ## [2.30.2]
 
 - Today separates the tasks you planned from other open work so the time estimate matches your plan. Deadlines and daily routines stay visible.
-- Task details offer editable first-draft and next-step suggestions. Linked work and accepted results are easier to find, and changing window size keeps the assistant form in front.
+- Start assistant work below the task notes with editable suggestions for a first draft or next steps. Linked work and accepted results are easier to find.
+- Resizing keeps the assistant form visible. Pressing Ctrl+Enter or Command+Enter inside a dialog no longer saves the task behind it.
 
 ## [2.30.1]
 
