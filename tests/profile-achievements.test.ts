@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { taskReward } from '../apps/client/src/task-reward';
 import { milestoneTask, profileAchievements, progressChange } from '../apps/client/src/profile-achievements';
 import {
   buildProfileProgress,
@@ -350,4 +351,73 @@ test('task hints follow Today order, skip unavailable and reopened tasks, and de
   assert.equal(milestoneTask(snapshot, { ...p, timezone: 'Europe/Paris' }, now), undefined);
   assert.equal(milestoneTask(snapshot, progress([event('one')], 500), now), undefined);
   assert.equal(milestoneTask({ ...snapshot, taskState: undefined }, p, now), undefined);
+});
+
+function receipt(credits: TaskEvent[]) {
+  return { credits, total: credits.reduce((sum, credit) => sum + credit.xpDelta, 0) };
+}
+
+test('finishing, undoing and redoing the fifth task each explain exactly one reversible award', () => {
+  const first = Array.from({ length: 4 }, (_, i) => event('task' + i));
+  const saved = event('fifth'), undo = event('fifth', 2, monday, -10), redo = event('fifth', 3);
+  const a = progress(first), b = progress([...first, saved]);
+  const c = progress([...first, saved, undo]), d = progress([...first, saved, undo, redo]);
+  const bonus = { total: 20, bonus: 10, changes: ['Reliable finisher'] };
+  assert.deepEqual(taskReward(a, b, receipt([saved])), bonus);
+  assert.deepEqual(taskReward(b, c, receipt([undo])), {
+    total: -20, bonus: -10, changes: ['Reliable finisher · 4/5'],
+  });
+  assert.deepEqual(taskReward(c, d, receipt([redo])), bonus);
+  assert.equal(taskReward(d, d, receipt([redo])), undefined);
+});
+
+test('a level and day badge use the actual imported balance and original first-credit day', () => {
+  const first = event('a'), second = event('b', 1, tuesday);
+  const before = progress([first], 115), after = progress([first, second], 115);
+  assert.deepEqual(taskReward(before, after, receipt([second])), {
+    total: 20, bonus: 10, changes: ['Back In Motion', 'Level 2'],
+  });
+  const reopened = event('a', 2, tuesday, -10);
+  const again = event('a', 3, tuesday);
+  const items = [first, reopened];
+  assert.deepEqual(taskReward(progress(items), progress([...items, again]), receipt([again])), {
+    total: 10, bonus: 0, changes: ['First finish'],
+  });
+});
+
+test('equal totals from another device, partial history, changed identity and mixed batches fail closed', () => {
+  const first = event('a'), own = event('b', 1, tuesday), other = event('c', 1, tuesday);
+  const before = progress([first]), after = progress([first, own]);
+  for (const candidate of [
+    progress([first, other]),
+    progress([first, own, other, event('c', 2, tuesday, -10)]),
+    progress([first, own], 0),
+    { ...after, timezone: 'Europe/London' },
+    { ...after, epoch: 'other' },
+    { ...after, activeDays: 3 },
+    { ...after, history: { entries: [], total: 2, next: null } },
+    { ...after, history: { ...after.history, entries: [after.history.entries[0], after.history.entries[0]] } },
+  ]) assert.equal(taskReward(before, candidate, receipt([own])), undefined);
+  for (const invalid of [{ ...own, at: monday }, { ...own, taskId: 'a' }, { ...own, id: 'b:3' }])
+    assert.equal(taskReward(before, after, receipt([invalid])), undefined);
+});
+
+test('a mixed batch can gain a day bonus even when the net task XP is zero', () => {
+  const first = [event('a'), event('b')];
+  const swap = [event('b', 2, tuesday, -10), event('c', 1, tuesday)];
+  assert.deepEqual(taskReward(progress(first), progress([...first, ...swap]), receipt(swap)), {
+    total: 10, bonus: 10, changes: ['Back In Motion'],
+  });
+});
+
+test('an award can use a full ledger beyond the visible history but never guess a missing event', () => {
+  const first = Array.from({ length: 49 }, (_, i) => event('task' + i));
+  const old = [event('old'), event('old', 2, monday, -10)];
+  const final = event('last', 1, tuesday);
+  const previous = progress([...first, ...old]);
+  const after = progress([...first, ...old, final]);
+  assert.deepEqual(taskReward(previous, after, receipt([final])), {
+    total: 60, bonus: 50, changes: ['Fifty finishes', 'Back In Motion', 'Level 3'],
+  });
+  assert.equal(taskReward(progress([]), after, receipt([...first, ...old, final])), undefined);
 });

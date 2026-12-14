@@ -8,7 +8,8 @@ import { Store } from '../apps/service/store';
 import type { Command, Entity, Task } from '../packages/domain/contracts';
 import { inTaskView } from '../packages/domain/tasks';
 import { taskSearch, orderTaskView, taskBlockers, taskDateLabel } from '../packages/domain/task-presentation';
-import { createTaskActions, type TaskJournal } from '../apps/client/src/task-actions';
+import { createTaskActions, reversalLabel, type TaskJournal } from '../apps/client/src/task-actions';
+import { confirmedXp } from '../apps/client/src/confirmed-xp';
 const value: Task = { title: 'Prepare project brief', notes: 'Include the budget', status: 'open', planned: '2026-09-12', due: '2026-09-15' };
 const entity = (title = value.title): Entity<Task> => ({ id: `task:${randomUUID()}`, revision: 1, deviceId: 'fixture', updatedAt: '2026-09-12T10:00:00Z', value: { ...value, title } });
 function fixture() {
@@ -61,6 +62,95 @@ test('quota failures and unavailable local storage never discard unconfirmed mut
 test('Undo from an older workspace epoch is rejected without dispatch',async()=>{
  const f=actionsFixture(),task=entity();f.db.set(task.id,task);await f.make().run([{task,value:{...task.value,status:'done'}}],'Done');const count=f.receipts.size;assert.equal(await f.make('recovered').undo(),false);assert.equal(f.receipts.size,count);assert.match(f.journal.error,/workspace changed/);
 });
+test('Undo and Redo describe the saved completion and exactly reverse its XP', async () => {
+  const f = fixture();
+  try {
+    const task = f.create();
+    const actions = createTaskActions({
+      epoch: f.store.epoch,
+      persist: () => true,
+      commit: async command => f.store.mutate('fixture', command) as Entity<Task>,
+      changed() {},
+      async refresh() {},
+    });
+    const feedback = () => {
+      const snapshot = f.store.snapshot('fixture');
+      return [
+        snapshot.tasks.find(row => row.id === task.id)?.value.status,
+        snapshot.taskState?.earnedXp,
+        confirmedXp(snapshot, actions.state),
+        actions.state.notice,
+        reversalLabel(actions.state),
+      ];
+    };
+    assert.ok(await actions.run([{ task, value: { ...task.value, status: 'done' } }], 'Done'));
+    assert.deepEqual(feedback(), ['done', 10, 10, 'Done', 'Undo']);
+    assert.ok(await actions.undo());
+    assert.deepEqual(feedback(), ['open', 0, -10, 'Changes undone', 'Redo']);
+    assert.ok(await actions.undo());
+    assert.deepEqual(feedback(), ['done', 10, 10, 'Changes redone', 'Undo']);
+  } finally { f.close(); }
+});
+
+test('interrupted reversals retain their direction, exact request IDs and batch order across reload', async () => {
+  const f = actionsFixture(), a = entity('A'), b = entity('B');
+  for (const task of [a, b]) f.db.set(task.id, task);
+  assert.ok(await f.make().run([a, b].map(task => ({ task, value: { ...task.value, status: 'done' } })), 'Done'));
+  for (const step of [
+    { interrupt: f.drop, ids: [b.id, a.id], revision: 2, notice: 'Changes undone', next: 'Redo' },
+    { interrupt: f.diskAfterSave, ids: [a.id, b.id], revision: 3, notice: 'Changes redone', next: 'Undo' },
+  ]) {
+    const count = f.receipts.size;
+    step.interrupt();
+    assert.equal(await f.make().undo(), false);
+    f.disk(false);
+    const pending = f.journal.queue.map(entry => entry.command);
+    assert.deepEqual(pending.map(command => command.entityId), step.ids);
+    assert.ok(pending.every(command => command.expectedRevision === step.revision));
+    assert.equal(f.receipts.size, count + 1);
+    assert.ok(await f.make().retry());
+    assert.deepEqual([...f.receipts.keys()].slice(count), pending.map(command => command.requestId));
+    assert.equal(f.journal.notice, step.notice);
+    assert.equal(reversalLabel(f.make().state), step.next);
+  }
+});
+
+test('legacy undone journals offer Redo, while a new edit always starts with Undo', async () => {
+  const f = actionsFixture(), task = entity();
+  f.db.set(task.id, task);
+  assert.ok(await f.make().run([{ task, value: { ...task.value, status: 'done' } }], 'Done'));
+  assert.ok(await f.make().undo());
+  delete f.journal.nextReversal;
+  const restored = f.make();
+  assert.equal(reversalLabel(restored.state), 'Redo');
+  assert.ok(await restored.undo());
+  assert.equal(restored.state.notice, 'Changes redone');
+  assert.ok(await restored.undo());
+  const current = f.db.get(task.id)!;
+  assert.ok(await restored.run([{ task: current, value: { ...current.value, notes: 'New' } }], 'Notes saved'));
+  assert.equal(reversalLabel(f.make().state), 'Undo');
+  assert.ok(await f.make().undo());
+  assert.deepEqual(f.db.get(task.id)?.value, current.value);
+  const count = f.receipts.size;
+  assert.equal(await f.make('different-workspace').undo(), false);
+  assert.equal(f.receipts.size, count);
+});
+
+test('a partially rejected Undo offers Redo only for the rows that actually changed', async () => {
+  const f = actionsFixture(), a = entity('A'), b = entity('B');
+  for (const task of [a, b]) f.db.set(task.id, task);
+  assert.ok(await f.make().run([a, b].map(task => ({ task, value: { ...task.value, status: 'done' } })), 'Done'));
+  const newer = { ...f.db.get(b.id)!, revision: 3, value: { ...b.value, notes: 'Changed elsewhere' } };
+  f.db.set(b.id, newer);
+  assert.equal(await f.make().undo(), false);
+  assert.equal(f.journal.rejected?.length, 1);
+  assert.deepEqual(f.journal.undo.map(item => item.after.id), [a.id]);
+  assert.equal(reversalLabel(f.make().state), 'Redo');
+  assert.ok(await f.make().undo());
+  assert.equal(f.db.get(a.id)?.value.status, 'done');
+  assert.deepEqual(f.db.get(b.id), newer);
+});
+
 test('task search, ordering, blockers and Trash views preserve dates and task identity',()=>{
  const a=entity('Write brief'),b=entity('Book venue');a.value.checklist=[{id:randomUUID(),text:'Check finance totals',done:false}];b.value.priority='high';assert.ok(taskSearch(a.value,'finance project','Project launch'));assert.equal(taskSearch(a.value,'missing'),false);assert.equal(orderTaskView([a,b],'priority')[0].id,b.id);assert.equal(orderTaskView([a,b],'planned',[b.id,a.id])[0].id,b.id);assert.equal(inTaskView({...a.value,trashed:true},'Today','2026-09-12'),false);assert.equal(inTaskView({...a.value,trashed:true},'Trash','2026-09-12'),true);assert.deepEqual(taskBlockers({...a.value,dependencies:[b.id]},[b]),['Book venue']);assert.equal(taskDateLabel('2026-09-13','2026-09-12'),'Tomorrow');assert.equal(taskDateLabel('2026-09-11','2026-09-12'),'Yesterday');assert.equal(a.value.due,'2026-09-15');
 });

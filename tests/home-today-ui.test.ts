@@ -49,7 +49,7 @@ function setup() {
  const f = new Fixture(), epoch = crypto.randomUUID(), deviceId = 'fixture', changed: any[] = [], opened: Entity<Task>[] = [];
  const snapshot: Snapshot = { epoch, deviceId, cursor: 0, layout: { id: 'layout', revision: 1, deviceId, updatedAt: '', value: { ...structuredClone(defaultLayout), timezone: 'America/Los_Angeles' } }, tasks: [], drafts: [], projects: [], capabilities: { assistant: false, voice: false, reason: '' } };
  let proceed: (value: boolean) => void = () => {};
- const actions = { busy: false, state: { queue: [], undo: [], label: '', error: '', notice: '' }, run: async (changes: any, _label: string) => { changed.push(changes);return new Promise<boolean>(resolve => { proceed = resolve; }); }, retry: async () => false, undo: async () => false, dismiss() {} };
+ const actions = { busy: false, recent: undefined, state: { queue: [], undo: [], label: '', error: '', notice: '' }, run: async (changes: any, _label: string) => { changed.push(changes);return new Promise<boolean>(resolve => { proceed = resolve; }); }, retry: async () => false, undo: async () => false, dismiss() {} };
  const calls: string[] = [], props = { snapshot, actions, editTask: (task: Entity<Task>) => { opened.push(task); }, openTasks: () => { calls.push('tasks'); }, openLibrary: () => { calls.push('library'); }, openIdeas: () => { calls.push('ideas'); } };
  const render = () => f.render(() => HomeToday(props));
  return { f, props, render, changed, opened, calls, resolve: (value: boolean) => proceed(value), quickKey: `e3:quick-task:${epoch}:${deviceId}` };

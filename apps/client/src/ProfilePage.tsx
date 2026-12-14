@@ -1,4 +1,5 @@
 import { keepPreparedView, readPreparedView } from './prepared-views';
+import { studioRead } from './studio-read';
 import { LoadingRing } from './ModuleLoading';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Entity, Snapshot, Task } from '../../../packages/domain/contracts';
@@ -125,10 +126,12 @@ function Badge({ item, small }: { item: StudioBadge | PeriodQuest; small?: boole
   );
 }
 export default function ProfilePage({
+  announced,
   snapshot,
   refresh,
   editTask,
 }: {
+  announced?: number;
   snapshot: Snapshot;
   refresh: () => Promise<void>;
   editTask: (task: Entity<Task>) => void;
@@ -143,11 +146,13 @@ export default function ProfilePage({
   const alive = useRef(true),
     loading = useRef(false);
   const { epoch, deviceId } = snapshot;
+  const cursor = useRef(snapshot.cursor);
+  cursor.current = snapshot.cursor;
   const load = useCallback(async () => {
     if (loading.current) return;
     loading.current = true;
     try {
-      const data = await request<ProfileProgress>('profile/progress');
+      const data = await studioRead({ epoch, deviceId, cursor: cursor.current });
       if (!alive.current || data.epoch !== epoch) return;
       // Start the next visit at the latest confirmed total, so an old
       // startup value cannot announce the same achievement a second time.
@@ -174,6 +179,7 @@ export default function ProfilePage({
   useEffect(() => {
     void load();
   }, [snapshot.cursor, load]);
+
   const previousProgress = useRef<ProfileProgress | undefined>(undefined);
   const [notice, setNotice] = useState<{ text: string; completed: boolean }>();
   useEffect(() => {
@@ -189,6 +195,12 @@ export default function ProfilePage({
     )
       setNotice(progress && progressChange(previous, progress));
   }, [progress]);
+  // Leave personal quest controls available even when the global receipt
+  // already explains this exact change in the task ledger.
+  useEffect(() => {
+    if (announced !== undefined && announced === progress?.history.total)
+      setNotice(current => current?.completed ? current : undefined);
+  }, [announced, progress]);
   const [identity, setIdentity] = useState<{ section: ProfileIdentitySection; token: number }>();
   const identityOwner = useRef(identity);
   identityOwner.current = identity;
@@ -939,7 +951,7 @@ export default function ProfilePage({
             <div className="profile-history-link">
               {latest ? (
                 <div>
-                  Latest {latest.xpDelta > 0 ? 'credit · +' : 'correction · '}
+                  Latest task {latest.xpDelta > 0 ? 'credit · +' : 'correction · '}
                   {latest.xpDelta} XP
                   <button
                     className="text-button preserve-case"

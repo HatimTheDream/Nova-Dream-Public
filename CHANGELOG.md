@@ -1,3 +1,9 @@
+## [2.35.4] - 2026-12-14 · Nova Dream 4.0 — Earned Credit
+
+- See the full Studio XP change when a task unlocks a badge. The confirmation breaks down the task credit and bonus, names the milestone and shows level changes.
+- Undo and Redo now describe the next action correctly, including after a reload or a delayed save. Reversing a badge shows how close you are to earning it again.
+- Keep task controls responsive when progress is unavailable. Show only confirmed task credit on restored notices or when Studio cannot verify a bonus. Share overlapping progress reads and skip extra reads in data saver mode.
+
 ## [2.35.3] - 2026-12-14 · Nova Dream 4.0 — Voice Flow
 
 - Dictate at the cursor or replace selected text. Review interrupted words and choose where to insert them. New typing takes priority.

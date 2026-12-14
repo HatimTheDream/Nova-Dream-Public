@@ -2,11 +2,17 @@ import { useEffect, useReducer, useRef } from 'react';
 import type { Command, Snapshot, Task } from '../../../packages/domain/contracts';
 import { commit, readLocal, saveLocal } from './api';
 import { createTaskActions, type TaskChange, type TaskJournal } from './task-actions';
+import type { ProfileProgress } from '../../../packages/domain/profile-progression';
+import { readPreparedView } from './prepared-views';
 import { calendarWindowIdentity } from './calendar-window';
+
+type Engine = ReturnType<typeof createTaskActions>;
+type FreshChange = { journal: TaskJournal; deviceId: string; before?: ProfileProgress };
 
 export function useTaskActions(snapshot: Snapshot, refresh: () => Promise<void>) {
   const [, render] = useReducer(value => value + 1, 0), current = useRef({ refresh, epoch: snapshot.epoch }); current.current = { refresh, epoch: snapshot.epoch };
-  const owner = useRef<ReturnType<typeof createTaskActions> | undefined>(undefined);
+  const owner = useRef<Engine | undefined>(undefined);
+  const recent = useRef<FreshChange | undefined>(undefined);
   const opening = useRef<TaskJournal>({ queue: [], undo: [], label: '', error: '', notice: '' });
   useEffect(() => {
     let active = true;
@@ -21,10 +27,34 @@ export function useTaskActions(snapshot: Snapshot, refresh: () => Promise<void>)
       localStorage.removeItem(legacyKey); localStorage.removeItem(legacyKey + ':v2');
       owner.current = engine; render(); void engine.retry();
     }).catch(() => { opening.current = { ...opening.current, error: 'Task recovery could not open. Reload this window to retry.' }; if (active) render(); });
-    return () => { active = false; };
+    return () => { active = false; owner.current = undefined; recent.current = undefined; };
   }, [snapshot.deviceId]);
-  return { get state() { return owner.current?.state ?? opening.current; }, get busy() { return !owner.current || owner.current.busy; },
-    run: (changes: TaskChange[], label: string) => owner.current?.run(changes, label) ?? Promise.resolve(false),
-    retry: () => owner.current?.retry() ?? Promise.resolve(false), undo: () => owner.current?.undo() ?? Promise.resolve(false), dismiss: () => owner.current?.dismiss(),
+
+  // A recovered journal still supports undo. Only a change started in this
+  // window has a trustworthy baseline for announcing a new achievement.
+  async function perform(start: (engine: Engine) => Promise<boolean>) {
+    const engine = owner.current;
+    if (!engine || engine.busy || engine.state.queue.length) return false;
+    recent.current = undefined;
+    const before = readPreparedView<ProfileProgress>(snapshot, 'profile/progress');
+    const saved = await start(engine);
+    if (saved && owner.current === engine && !engine.busy && engine.state.notice) {
+      recent.current = { journal: engine.state, deviceId: snapshot.deviceId, before };
+      render();
+    }
+    return saved;
+  }
+
+  return {
+    get state() { return owner.current?.state ?? opening.current; },
+    get busy() { return !owner.current || owner.current.busy; },
+    get recent() { return recent.current?.journal === owner.current?.state ? recent.current : undefined; },
+    run: (changes: TaskChange[], label: string) => perform(engine => engine.run(changes, label)),
+    retry: () => owner.current?.retry() ?? Promise.resolve(false),
+    undo: () => perform(engine => engine.undo()),
+    dismiss() {
+      if (!owner.current?.busy) recent.current = undefined;
+      owner.current?.dismiss();
+    },
   };
 }
