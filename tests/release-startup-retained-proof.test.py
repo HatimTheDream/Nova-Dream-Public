@@ -1,4 +1,5 @@
 import importlib.util
+import copy
 import os
 from pathlib import Path
 import tempfile
@@ -17,6 +18,71 @@ def load(name, path):
 subject = load('startup_retained', ROOT / 'scripts/release-startup-retained-proof.py')
 fixture_module = load('startup_fixture', ROOT / 'support/startup-retained-fixture.py')
 fixture = fixture_module.fixture
+
+
+class RetainedTargetBinding(unittest.TestCase):
+    def test_retained_233_requires_exact_child_and_parent_timeouts(self):
+        # Register only the synthetic fixture inside this test. Stop before reading HOME.
+        release = subject.RETAINED_TARGET_RELEASES[subject.RETAINED_233_SOURCES['qualified-startup.py']]
+        class ReachedHomeCapture(Exception):
+            pass
+
+        def check(child, parent):
+            f = fixture({
+                'review': lambda v: v.update(maximumChildSeconds=child),
+                'effectiveProfile': lambda v: v['properties'].update(RuntimeMaxUSec=parent),
+            }, same_schema=True)
+            runner = f['sources']['qualified-startup.py']
+            review = subject.parse(f['files'][f['roles']['review']['path']])
+            with patch.dict(subject.RETAINED_TARGET_RELEASES, {runner: release}), \
+                 patch.object(subject, 'consume_home_capture', side_effect=ReachedHomeCapture):
+                subject.consume(f['request'], f['read'], f['sources'], review['qualificationBinding']['helpers'])
+
+        for runtime in ('9000000000', '2h 30min', '2h30min'):
+            with self.subTest(runtime=runtime), self.assertRaises(ReachedHomeCapture):
+                check(6600, runtime)
+        for runtime in ('7800000000', '8999999999', '9000000001', 'infinity', None):
+            with self.subTest(runtime=runtime), self.assertRaisesRegex(RuntimeError, 'finite-worker-profile'):
+                check(6600, runtime)
+        for child in (6599, 6601, '6600', None):
+            with self.subTest(child=child), self.assertRaisesRegex(RuntimeError, 'child-budget-changed'):
+                check(child, '9000000000')
+
+    def args(self):
+        target = {'version': '2.33.0', 'buildVersion': '1.0.431'}
+        binding = {'prior': {'version': '2.29.0'}, 'targets': {'private': dict(target), 'public': dict(target)}}
+        donor = {'adapterSha256': subject.RETAINED_TARGET_PRODUCER, 'purpose': 'qualified-retained-target-release-2.29.0'}
+        return dict(subject.RETAINED_233_SOURCES), binding, {'buildVersion': '1.0.424'}, donor
+
+    def test_exact_producer_selects_only_its_own_transition(self):
+        sources, binding, prior, donor = self.args()
+        self.assertEqual(subject.retained_target_release(sources, binding, prior, donor), '2.33.0')
+        old = {'qualified-startup.py': subject.RETAINED_TARGET_PRODUCER}
+        with self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+            subject.retained_target_release(old, binding, prior, donor)
+        binding['prior']['version'] = '2.28.50'
+        for target in binding['targets'].values():
+            target.update(version='2.29.0', buildVersion='1.0.424')
+        self.assertEqual(subject.retained_target_release(old, binding, {}, {}), '2.29.0')
+        with self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+            subject.retained_target_release(sources, binding, prior, donor)
+
+    def test_rejects_crossed_sources_builds_or_donor(self):
+        original = self.args()
+        for change in [
+            *(lambda a, name=name: a[0].update({name: 'f'*64}) for name in subject.SOURCES),
+            lambda a: a[1]['prior'].update(version='2.28.50'),
+            lambda a: a[1]['targets'].pop('public'),
+            lambda a: a[1]['targets']['private'].update(buildVersion='1.0.424'),
+            lambda a: a[1]['targets']['public'].update(version='2.29.0'),
+            lambda a: a[2].update(buildVersion='1.0.431'),
+            lambda a: a[3].update(adapterSha256='f'*64),
+            lambda a: a[3].update(purpose='qualified-retained-target-release-2.33.0'),
+        ]:
+            args = copy.deepcopy(original)
+            change(args)
+            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+                subject.retained_target_release(*args)
 
 
 class Checks(unittest.TestCase):

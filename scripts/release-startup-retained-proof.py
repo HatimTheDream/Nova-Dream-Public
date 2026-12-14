@@ -31,6 +31,16 @@ HELPERS = ('install.py', 'recovery.py', 'operator_rehearsal.py', 'app_dependenci
 APPLICATION_HELPERS = ('hosted_retained_configuration.py', 'local-retained-configuration.mjs', 'hosted_retained_catalog.py', 'hosted-retained-catalog.mjs')
 SAME_SCHEMA_QUALIFICATION = {'format': 1, 'kind': 'schema-60-same-runtime', 'schemaVersion': 60, 'apiVersion': 1, 'agentVersion': '2026.9.8'}
 RETAINED_TARGET_PRODUCER = 'bdd1a323428e5c0a1f92f0a09e8da1abdfeac5662025e64a832545e363808b32'
+RETAINED_233_SOURCES = {
+    'contracts.py': '8f557fe69fb82b46631bfab1c76bb0a661154926f43050e2d9c338200e62cf0e',
+    'produce-startup-inputs.py': 'dc0a8b89f7d200ffd2497c2c9c7299fe2635dd4e2f362a447632dd381b8f3db0',
+    'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
+    'qualified-startup.py': 'a83a64996b95395581470cf6b6e70d639307e468fcf2a6f838ee7f411fe0c09e',
+}
+RETAINED_TARGET_RELEASES = {
+    RETAINED_TARGET_PRODUCER: ('2.28.50', '2.29.0', '1.0.424'),
+    RETAINED_233_SOURCES['qualified-startup.py']: ('2.29.0', '2.33.0', '1.0.431'),
+}
 SAME_SCHEMA_BASELINE = 'verified-closed-schema60-target-retained'
 
 APPLICATION_TRANSITION = {'format': 1, 'kind': 'schema-55-to-60-same-runtime', 'fromSchemaVersion': 55, 'toSchemaVersion': 60, 'apiVersion': 1, 'fromAgentVersion': '2026.9.8', 'toAgentVersion': '2026.9.8'}
@@ -457,7 +467,8 @@ def consume(request, read, sources, same_schema_helpers=None):
     profile = document('effectiveProfile', parent['effectiveProfile'])
     properties = profile.get('properties', {})
     runtime = ('7800000000', '2h 10min', '2h10min') if sources['qualified-parent.py'] == LIFECYCLE_PARENT else ('4200000000', '1h 10min', '1h10min')
-    if runner_sha in (COMPLETE_CAPTURE_PRODUCER, RETAINED_TARGET_PRODUCER) or runner_sha in PARKED_RELEASES:
+    retained_target = runner_sha in RETAINED_TARGET_RELEASES
+    if runner_sha == COMPLETE_CAPTURE_PRODUCER or retained_target or runner_sha in PARKED_RELEASES:
         runtime = ('9000000000','2h 30min','2h30min')
         need(review['maximumChildSeconds']==6600,'warm-startup-child-budget-changed')
     need(profile.get('unit') == 'nova-qa-qualified-' + op + '.service'
@@ -583,13 +594,13 @@ def consume(request, read, sources, same_schema_helpers=None):
     capture_history = None
     deferred_history = None
     parked = runner_sha in PARKED_RELEASES
-    retained_target = runner_sha == RETAINED_TARGET_PRODUCER
     complete_capture = parked or retained_target or runner_sha == COMPLETE_CAPTURE_PRODUCER
     if complete_capture:
         version = PARKED_RELEASES[runner_sha] if parked else '2.28.48'
         purpose = ('qualified-parked-retained-workspace-release-' if parked else 'qualified-retained-workspace-release-') + version
         if retained_target:
-            version = '2.29.0'
+            need(same_schema, 'deferred-source-needs-same-schema-marker')
+            version = retained_target_release(sources, binding, prior_manifest, values['retainedParent'])
             purpose = 'qualified-retained-target-release-' + version
         need(parent.get('purpose') == plan.get('purpose') == purpose and review['target']['version'] == version,
              'qualified-retained-release-scope-changed')
@@ -1425,13 +1436,28 @@ def capture_native_digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def retained_target_release(sources, binding, prior_manifest, donor):
+    """A reviewed runner selects exactly one prior, target and paired build."""
+    runner = sources['qualified-startup.py']
+    fail = 'retained-target-release-binding-changed'
+    need(runner in RETAINED_TARGET_RELEASES, fail)
+    prior, target, build = RETAINED_TARGET_RELEASES[runner]
+    need(binding['prior']['version'] == prior and set(binding['targets']) == {'private', 'public'}
+         and all(t['version'] == target and t['buildVersion'] == build for t in binding['targets'].values()), fail)
+    if runner == RETAINED_233_SOURCES['qualified-startup.py']:
+        need(sources == RETAINED_233_SOURCES and prior_manifest.get('buildVersion') == '1.0.424'
+             and donor.get('adapterSha256') == RETAINED_TARGET_PRODUCER
+             and donor.get('purpose') == 'qualified-retained-target-release-' + prior, fail)
+    return target
+
+
 def retained_target_history(plan, review, manifest, original, values, document):
     """Derive the stopped donor's native state from both of its own qualified starts."""
     fail = 'retained-target-native-antecedent-changed'
     parent, baseline = values['retainedParent'], review['baseline']
     root = values['baselineVerified']['sourceRootIdentity']
     candidate, epoch, selection = original['candidateId'], original['workspaceEpoch'], original['selectedRelative']
-    need(review['prior']['version'] == '2.28.50' and review['target']['version'] == '2.29.0'
+    need((review['prior']['version'], review['target']['version']) == RETAINED_TARGET_RELEASES[plan['adapterSha256']][:2]
          and parent['targetCandidateId'] == candidate and parent['workspaceEpoch'] == epoch
          and parent['selectedRelative'] == selection and parent['cumulativeRestartPreservationVerified'] is True, fail)
     source = {'parent': baseline['retainedParent']}

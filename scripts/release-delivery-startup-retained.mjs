@@ -200,13 +200,26 @@ export const RETAINED_TARGET_STARTUP_SOURCES=Object.freeze({
   "qualified-parent.py": "87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66",
   "qualified-startup.py": "bdd1a323428e5c0a1f92f0a09e8da1abdfeac5662025e64a832545e363808b32"
 });
+export const RETAINED_233_STARTUP_SOURCES=Object.freeze({
+  "contracts.py": "8f557fe69fb82b46631bfab1c76bb0a661154926f43050e2d9c338200e62cf0e",
+  "produce-startup-inputs.py": "dc0a8b89f7d200ffd2497c2c9c7299fe2635dd4e2f362a447632dd381b8f3db0",
+  "qualified-parent.py": "87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66",
+  "qualified-startup.py": "a83a64996b95395581470cf6b6e70d639307e468fcf2a6f838ee7f411fe0c09e"
+});
+// Match a complete producer family to one transition. Neither producer may
+// authorize the other's release, even when their install helpers are identical.
+const retainedTargetReleases=[
+  {sources:RETAINED_TARGET_STARTUP_SOURCES,prior:'2.28.50',version:'2.29.0',build:'1.0.424'},
+  {sources:RETAINED_233_STARTUP_SOURCES,prior:'2.29.0',version:'2.33.0',build:'1.0.431'},
+];
+const retainedTargetRelease=sources=>retainedTargetReleases.find(row=>same(sources,row.sources));
 const parkedReleases=[
   [PARKED_CAPTURE_STARTUP_SOURCES,'2.28.48'],
   [RETAINED_BINDINGS_STARTUP_SOURCES,'2.28.49'],
   [RETAINED_WINDOW_STARTUP_SOURCES,'2.28.50'],
 ];
 const parkedVersion=sources=>parkedReleases.find(([family])=>same(family,sources))?.[1];
-const sameSchemaSourceFamilies=[RETAINED_TARGET_STARTUP_SOURCES,...parkedReleases.map(([family])=>family),SAME_SCHEMA60_STARTUP_SOURCES,RETIRED_RECAPTURE_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,DEFERRED_CAPTURE_STARTUP_SOURCES,COMPLETE_CAPTURE_STARTUP_SOURCES];
+const sameSchemaSourceFamilies=[...retainedTargetReleases.map(row=>row.sources),...parkedReleases.map(([family])=>family),SAME_SCHEMA60_STARTUP_SOURCES,RETIRED_RECAPTURE_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,DEFERRED_CAPTURE_STARTUP_SOURCES,COMPLETE_CAPTURE_STARTUP_SOURCES];
 const sameSchemaSources=sources=>sameSchemaSourceFamilies.some(v=>v!==null&&same(sources,v));
 export const SAME_SCHEMA60_STARTUP_HELPERS=Object.freeze({"install.py":"b4cf0ee98ebb80723dba69425f55409adecf7f3d7427d42b53c037251f4b6200","recovery.py":"b4c59da8ee92a1ddf2bbaef4139635494123eab2b299e7e6ea5e627629652ee4","operator_rehearsal.py":"081d4f928b6800ff05dd5a0dbfc3416031425a0c892c5186d994533ca42b1b21","app_dependencies.py":"e7f2617ed8d05b7d83da62e857822b737ff3a1c47b6704af5d3e1783e043b290","codex_log_retention.py":"bc6b09a2b99a9667c9c8fac63f2665362aa3e14b8db10d6be12652250ae2a1f4","workspace_key.py":"e97ae151ff8208c6831e93ef3281e1b1dbff99f4eea4679aa7f6a8ed06c412d2","verify-session-bindings.mjs":"1d51c2af378f27f21c9580a367779ab9192c159c600f02938d780a5de467c5c0","hosted_retained_configuration.py":"a65dff849aa242a0c8eeb51f86ad2cd1cf36a62229169e0197947492d372f55e","local-retained-configuration.mjs":"ec8c0caefbd7bd14cd032755c1351d332dcc00fdd4c1454264678945e1353b56","hosted_retained_catalog.py":"59b33ec350f640d2b8fe2d493e22756f557910ebf2a8cccd107998c9314b9328","hosted-retained-catalog.mjs":"431d5f2741e46a8b2258b6eab22786d369d570c6ec5824434ef0dd2dd4b5f1db"});
 export const HISTORICAL_SCHEMA60_HELPERS=Object.freeze({...SAME_SCHEMA60_STARTUP_HELPERS,
@@ -227,7 +240,7 @@ export const RETAINED_BINDINGS_STARTUP_HELPERS=Object.freeze({...PARKED_CAPTURE_
   'hosted_retained_configuration.py':'7f7e5e3c7730f90e116d38da1ef1c19acab0e437ca26dfc1ff832309dc777a4d',
   'operator_rehearsal.py':'5ec3bc4bc86cdfcafeddbc36d98b247ecd52fed945da6c1c8dbb812e5c12338d'});
 function helpersForStartupSources(sources){
-  if(same(sources,RETAINED_TARGET_STARTUP_SOURCES)||same(sources,RETAINED_WINDOW_STARTUP_SOURCES)||same(sources,RETAINED_BINDINGS_STARTUP_SOURCES))return RETAINED_BINDINGS_STARTUP_HELPERS;
+  if(retainedTargetRelease(sources)||same(sources,RETAINED_WINDOW_STARTUP_SOURCES)||same(sources,RETAINED_BINDINGS_STARTUP_SOURCES))return RETAINED_BINDINGS_STARTUP_HELPERS;
   if(same(sources,PARKED_CAPTURE_STARTUP_SOURCES))return PARKED_CAPTURE_STARTUP_HELPERS;
   if(same(sources,COMPLETE_CAPTURE_STARTUP_SOURCES)||same(sources,WARM_ANTECEDENT_SOURCES))return COMPLETE_CAPTURE_STARTUP_HELPERS;
   if(same(sources,DEFERRED_CAPTURE_STARTUP_SOURCES))return DEFERRED_CAPTURE_STARTUP_HELPERS;
@@ -284,8 +297,8 @@ function sourcesReviewed(sources){
   need(same(Object.keys(sources).sort(),Object.keys(QUALIFIED_STARTUP_SOURCES).sort())
     &&Object.values(sources).every(v=>hash.safeParse(v).success&&v!=='0'.repeat(64)),'reviewed-startup-producer-required');
   const registered=parkedReleases.find(([family])=>family['qualified-startup.py']===sources['qualified-startup.py']);
-  if(sources['qualified-startup.py']===RETAINED_TARGET_STARTUP_SOURCES['qualified-startup.py'])
-    need(same(sources,RETAINED_TARGET_STARTUP_SOURCES),'retained-target-source-family-changed');
+  const retained=retainedTargetReleases.find(row=>row.sources['qualified-startup.py']===sources['qualified-startup.py']);
+  if(retained)need(same(sources,retained.sources),'retained-target-source-family-changed');
   if(registered)need(same(registered[0],sources),'parked-startup-source-family-changed');
 }
 export function startupRetainedRequest(options,sources=undefined){
@@ -367,8 +380,7 @@ function verifyRetainedTargetAntecedent(proof,binding,history){
   z.object({format:z.literal(1),kind:z.literal('closed-retained-target-capture-antecedent'),operationId:z.uuid(),
     candidateId:hash,workspaceEpoch:z.uuid(),selectedRelative:z.string().regex(/^recovered-workspaces\/[a-f0-9-]{36}$/),
     workspaceRootIdentity:root,sourceManifestSha256:hash,jobId:z.uuid(),originals:sourceRefs,sourceRolesSha256:hash,sourceEvidenceSha256:hash}).strict().parse(a);
-  need(binding.prior.version==='2.28.50'&&Object.values(binding.targets).every(v=>v.version==='2.29.0'&&v.buildVersion==='1.0.424')
-    &&a.operationId!==proof.qualificationOperationId&&a.candidateId===binding.prior.candidateId&&a.workspaceEpoch===binding.workspaceEpoch
+  need(a.operationId!==proof.qualificationOperationId&&a.candidateId===binding.prior.candidateId&&a.workspaceEpoch===binding.workspaceEpoch
     &&a.sourceRolesSha256===history.sourceRolesSha256&&a.sourceEvidenceSha256===history.sourceEvidenceSha256
     &&a.sourceManifestSha256===history.sourceManifestSha256,'retained-target-original-identity-changed');
   for(const key of keys){
@@ -581,6 +593,15 @@ function verifyRetainedProjection(v,request,sources,antecedentOnly){
   need(Number.isSafeInteger(v.workerIdentity?.pid)&&v.workerIdentity.pid>1&&Number.isSafeInteger(v.workerIdentity.startTicks)&&v.workerIdentity.startTicks>0
     &&v.workerIdentity.controlGroup==='/system.slice/nova-qa-qualified-'+v.qualificationOperationId+'.service','startup-proof-original-worker-identity-required');
   const binding=startupQualificationBindingSchema.parse(v.qualificationBinding);
+  const release=retainedTargetRelease(sources);
+  if(release){
+    need(request.producer.sha256===release.sources['qualified-startup.py']
+      &&binding.prior.version===release.prior
+      &&Object.values(binding.targets).every(t=>t.version===release.version&&t.buildVersion===release.build),
+      'retained-target-release-binding-changed');
+    need(v.retainedTargetAntecedent&&typeof v.retainedTargetAntecedent==='object',
+      'retained-target-source-binding-required');
+  }
   if(binding.sameSchemaQualification)need(antecedentOnly||sameSchemaSources(sources),'same-schema-startup-producer-required');
   else need(!sameSchemaSources(sources),'same-schema-startup-marker-required');
   need(binding.prior.candidateId!==binding.targets.private.candidateId&&binding.runtime.agentVersion==='2026.9.8'
@@ -642,7 +663,7 @@ function verifyRetainedProjection(v,request,sources,antecedentOnly){
   const transition=binding.sameSchemaQualification&&captureOnly('captureTransition');
   const version=parkedVersion(sources);
   const parked=Boolean(version);
-  const retained=same(sources,RETAINED_TARGET_STARTUP_SOURCES);
+  const retained=Boolean(release);
   need(retained===Object.hasOwn(v,'retainedTargetAntecedent'),'retained-target-source-binding-required');
   const complete=antecedentOnly||parked||retained||same(sources,COMPLETE_CAPTURE_STARTUP_SOURCES);
   const newFamily=complete||same(sources,DEFERRED_CAPTURE_STARTUP_SOURCES);

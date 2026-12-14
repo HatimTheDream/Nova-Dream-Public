@@ -6,7 +6,7 @@ import {sha256,qualifyApplicationPackage,planRelease} from '../scripts/release-p
 import {buildFullCoordinatorDescriptor} from '../scripts/release-delivery-full-coordinator.mjs';
 import {coordinatorFixture,now as coordinatorNow} from '../support/full-coordinator-fixture.mjs';
 import {startupCommandFixture,HOME_CAPTURE_ROLES} from '../support/startup-command-fixture.mjs';
-import {startupRetainedRequest,verifyStartupRetainedProjection,assertStartupQualifiedCandidate,createStartupRetainedCollector,buildStartupRetainedProgram,QUALIFIED_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_HELPERS,HISTORICAL_SCHEMA60_HELPERS,RETIRED_RECAPTURE_STARTUP_SOURCES,RETAINED_TARGET_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS} from '../scripts/release-delivery-startup-retained.mjs';
+import {startupRetainedRequest,verifyStartupRetainedProjection,assertStartupQualifiedCandidate,createStartupRetainedCollector,buildStartupRetainedProgram,QUALIFIED_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_HELPERS,HISTORICAL_SCHEMA60_HELPERS,RETIRED_RECAPTURE_STARTUP_SOURCES,RETAINED_TARGET_STARTUP_SOURCES,RETAINED_233_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS} from '../scripts/release-delivery-startup-retained.mjs';
 import {createMaintainedDependencyTransport,dependencyTransportSchema,DEPENDENCY_PARSER_SHA} from '../scripts/release-delivery-dependency-transport.mjs';
 import {createDependencyPairProducer} from '../scripts/release-delivery-dependencies.mjs';
 import {createFullBundleAdapter} from '../scripts/release-delivery-full.mjs';
@@ -469,21 +469,54 @@ test('fresh capture qualification selects one normal generation and binds its co
 });
 
 
-test('a retained target selects its exact reviewed source family and its own closed lifecycle', () => {
-  const producer = {path: '/qualification/qualified-startup.py', sha256: RETAINED_TARGET_STARTUP_SOURCES['qualified-startup.py']};
-  const options = {format: 1, parent: {path: '/qualification/evidence/parent-verified.json', sha256: '1'.repeat(64)}, producer};
-  const request = startupRetainedRequest(options);
-  const encoded = buildStartupRetainedProgram(request).match(/v=json.loads\(base64.b64decode\('([A-Za-z0-9+/=]+)'/)[1];
-  const program = JSON.parse(Buffer.from(encoded, 'base64'));
-  assert.deepEqual(program.sources, RETAINED_TARGET_STARTUP_SOURCES);
-  assert.deepEqual(program.sameSchemaHelpers, RETAINED_BINDINGS_STARTUP_HELPERS);
-  assert.equal(program.sha256, sha256(readFileSync(new URL('../scripts/release-startup-retained-proof.py', import.meta.url))));
-  assert.equal(Object.hasOwn(request, 'warmAntecedent'), false);
-  assert.throws(() => startupRetainedRequest({...options, warmEvidence: {
-    format: 2, donorSeal: {path: '/unused', sha256: '2'.repeat(64)}
-  }}), /parked-original-warm-evidence/);
-  for (const name of Object.keys(RETAINED_TARGET_STARTUP_SOURCES).filter(k => k !== 'qualified-startup.py')) {
-    assert.throws(() => startupRetainedRequest(options, {...RETAINED_TARGET_STARTUP_SOURCES, [name]: '3'.repeat(64)}),
-      /retained-target-source-family-changed/);
-  }
-});
+for (const [sources, prior, version, buildVersion] of [
+  [RETAINED_TARGET_STARTUP_SOURCES, '2.28.50', '2.29.0', '1.0.424'],
+  [RETAINED_233_STARTUP_SOURCES, '2.29.0', '2.33.0', '1.0.431'],
+]) {
+  test('a retained target selects its exact source family for ' + version, () => {
+    const producer = {path: '/qualification/qualified-startup.py', sha256: sources['qualified-startup.py']};
+    const options = {format: 1, parent: {path: '/qualification/evidence/parent-verified.json', sha256: '1'.repeat(64)}, producer};
+    const request = startupRetainedRequest(options);
+    const encoded = buildStartupRetainedProgram(request).match(/v=json.loads\(base64.b64decode\('([A-Za-z0-9+/=]+)'/)[1];
+    const program = JSON.parse(Buffer.from(encoded, 'base64'));
+    assert.deepEqual(program.sources, sources);
+    assert.deepEqual(program.sameSchemaHelpers, RETAINED_BINDINGS_STARTUP_HELPERS);
+    assert.equal(program.sha256, sha256(readFileSync(new URL('../scripts/release-startup-retained-proof.py', import.meta.url))));
+    assert.equal(Object.hasOwn(request, 'warmAntecedent'), false);
+    assert.throws(() => startupRetainedRequest({...options, warmEvidence: {
+      format: 2, donorSeal: {path: '/unused', sha256: '2'.repeat(64)}
+    }}), /parked-original-warm-evidence/);
+    for (const name of Object.keys(sources).filter(k => k !== 'qualified-startup.py')) {
+      assert.throws(() => startupRetainedRequest(options, {...sources, [name]: '3'.repeat(64)}),
+        /retained-target-source-family-changed/);
+    }
+  });
+
+  test('a retained target requires its own release and original closed history for ' + version, t => {
+    const {proof} = startupCommandFixture(t, {sources, sameSchema60: true});
+    const binding = proof.qualificationBinding;
+    binding.prior.version = prior;
+    for (const target of Object.values(binding.targets)) Object.assign(target, {version, buildVersion});
+    // Matching labels alone cannot promote this fixture to a startup proof.
+    proof.retainedTargetAntecedent = null;
+    assert.throws(() => verifyStartupRetainedProjection(proof, proof.request), /retained-target-source-binding-required/);
+    for (const change of [
+      b => b.prior.version = version,
+      b => b.targets.private.version = prior,
+      b => b.targets.public.version = prior,
+      b => b.targets.private.buildVersion = '1.0.0',
+      b => b.targets.public.buildVersion = '1.0.0',
+      b => {
+        const newer = sources === RETAINED_TARGET_STARTUP_SOURCES;
+        b.prior.version = newer ? '2.29.0' : '2.28.50';
+        for (const target of Object.values(b.targets)) Object.assign(target, {
+          version: newer ? '2.33.0' : '2.29.0', buildVersion: newer ? '1.0.431' : '1.0.424'
+        });
+      },
+    ]) {
+      const crossed = structuredClone(proof);
+      change(crossed.qualificationBinding);
+      assert.throws(() => verifyStartupRetainedProjection(crossed, crossed.request), /retained-target-release-binding-changed/);
+    }
+  });
+}
