@@ -206,11 +206,18 @@ export const RETAINED_233_STARTUP_SOURCES=Object.freeze({
   "qualified-parent.py": "87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66",
   "qualified-startup.py": "a83a64996b95395581470cf6b6e70d639307e468fcf2a6f838ee7f411fe0c09e"
 });
-// Match a complete producer family to one transition. Neither producer may
-// authorize the other's release, even when their install helpers are identical.
+export const RETAINED_235_STARTUP_SOURCES=Object.freeze({
+  "contracts.py": "2600a448a10a01227c87ef1ab71cdcb88aafe756f4e0ef81016fbeac72a87fd5",
+  "produce-startup-inputs.py": "dc0a8b89f7d200ffd2497c2c9c7299fe2635dd4e2f362a447632dd381b8f3db0",
+  "qualified-parent.py": "87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66",
+  "qualified-startup.py": "d6c1f6b5a81394a54bcbcf967f45a083163b9b402eb89344df3161a9e3bd3eb7"
+});
+// Match each complete producer family to one transition, even if two
+// releases share their installed predecessor and installation helpers.
 const retainedTargetReleases=[
   {sources:RETAINED_TARGET_STARTUP_SOURCES,prior:'2.28.50',version:'2.29.0',build:'1.0.424'},
   {sources:RETAINED_233_STARTUP_SOURCES,prior:'2.29.0',version:'2.33.0',build:'1.0.431'},
+  {sources:RETAINED_235_STARTUP_SOURCES,prior:'2.29.0',version:'2.35.0',build:'1.0.433'},
 ];
 const retainedTargetRelease=sources=>retainedTargetReleases.find(row=>same(sources,row.sources));
 const parkedReleases=[

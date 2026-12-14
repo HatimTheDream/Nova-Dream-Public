@@ -84,6 +84,57 @@ class RetainedTargetBinding(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
                 subject.retained_target_release(*args)
 
+    def args_235(self):
+        _, binding, prior, donor = self.args()
+        for target in binding['targets'].values():
+            target.update(version='2.35.0', buildVersion='1.0.433')
+        return dict(subject.RETAINED_235_SOURCES), binding, prior, donor
+
+    def test_retained_235_and_233_producers_cannot_swap_targets(self):
+        current, historical = self.args_235(), self.args()
+        self.assertEqual(set(current[0]), set(subject.SOURCES))
+        self.assertEqual(subject.retained_target_release(*current), '2.35.0')
+        self.assertEqual(subject.retained_target_release(*historical), '2.33.0')
+        for sources, other in ((current[0], historical), (historical[0], current)):
+            with self.subTest(runner=sources['qualified-startup.py']), self.assertRaisesRegex(
+                    RuntimeError, 'retained-target-release-binding'):
+                subject.retained_target_release(sources, *other[1:])
+
+    def test_retained_235_requires_its_complete_unmixed_source_family(self):
+        sources, binding, prior, donor = self.args_235()
+        old = subject.RETAINED_233_SOURCES
+        cases = {'unexpected source': {**sources, 'extra.py': 'f' * 64}}
+        for name in subject.SOURCES:
+            cases['tampered ' + name] = {**sources, name: 'f' * 64}
+            if name != 'qualified-startup.py':
+                cases['omitted ' + name] = {k: v for k, v in sources.items() if k != name}
+            if old[name] != sources[name]:
+                cases['crossed ' + name] = {**sources, name: old[name]}
+        for case, changed in cases.items():
+            with self.subTest(case=case), self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+                subject.retained_target_release(changed, binding, prior, donor)
+
+    def test_retained_235_requires_exact_donor_and_paired_build_fields(self):
+        cases = {
+            'prior version': lambda b, p, d: b['prior'].update(version='2.33.0'),
+            'prior build': lambda b, p, d: p.update(buildVersion='1.0.431'),
+            'missing prior build': lambda b, p, d: p.pop('buildVersion'),
+            'stale donor': lambda b, p, d: d.update(adapterSha256=subject.RETAINED_233_SOURCES['qualified-startup.py']),
+            'wrong donor purpose': lambda b, p, d: d.update(purpose='qualified-retained-target-release-2.33.0'),
+            'missing donor identity': lambda b, p, d: d.pop('adapterSha256'),
+            'missing donor purpose': lambda b, p, d: d.pop('purpose'),
+            'extra edition': lambda b, p, d: b['targets'].update(extra=dict(b['targets']['public'])),
+        }
+        for edition in ('private', 'public'):
+            cases['missing ' + edition] = lambda b, p, d, e=edition: b['targets'].pop(e)
+            for field, value in (('version', '2.33.0'), ('buildVersion', '1.0.431'), ('buildVersion', 433)):
+                cases[(edition, field, value)] = lambda b, p, d, e=edition, k=field, v=value: b['targets'][e].update({k: v})
+        for case, change in cases.items():
+            args = self.args_235()
+            change(*args[1:])
+            with self.subTest(case=case), self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+                subject.retained_target_release(*args)
+
 
 class Checks(unittest.TestCase):
     def consume_outer_profile(self, runtime, *, current, changes=None):

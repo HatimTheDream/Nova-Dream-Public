@@ -6,7 +6,7 @@ import {sha256,qualifyApplicationPackage,planRelease} from '../scripts/release-p
 import {buildFullCoordinatorDescriptor} from '../scripts/release-delivery-full-coordinator.mjs';
 import {coordinatorFixture,now as coordinatorNow} from '../support/full-coordinator-fixture.mjs';
 import {startupCommandFixture,HOME_CAPTURE_ROLES} from '../support/startup-command-fixture.mjs';
-import {startupRetainedRequest,verifyStartupRetainedProjection,assertStartupQualifiedCandidate,createStartupRetainedCollector,buildStartupRetainedProgram,QUALIFIED_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_HELPERS,HISTORICAL_SCHEMA60_HELPERS,RETIRED_RECAPTURE_STARTUP_SOURCES,RETAINED_TARGET_STARTUP_SOURCES,RETAINED_233_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS} from '../scripts/release-delivery-startup-retained.mjs';
+import {startupRetainedRequest,verifyStartupRetainedProjection,assertStartupQualifiedCandidate,createStartupRetainedCollector,buildStartupRetainedProgram,QUALIFIED_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_HELPERS,HISTORICAL_SCHEMA60_HELPERS,RETIRED_RECAPTURE_STARTUP_SOURCES,RETAINED_TARGET_STARTUP_SOURCES,RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS} from '../scripts/release-delivery-startup-retained.mjs';
 import {createMaintainedDependencyTransport,dependencyTransportSchema,DEPENDENCY_PARSER_SHA} from '../scripts/release-delivery-dependency-transport.mjs';
 import {createDependencyPairProducer} from '../scripts/release-delivery-dependencies.mjs';
 import {createFullBundleAdapter} from '../scripts/release-delivery-full.mjs';
@@ -472,6 +472,7 @@ test('fresh capture qualification selects one normal generation and binds its co
 for (const [sources, prior, version, buildVersion] of [
   [RETAINED_TARGET_STARTUP_SOURCES, '2.28.50', '2.29.0', '1.0.424'],
   [RETAINED_233_STARTUP_SOURCES, '2.29.0', '2.33.0', '1.0.431'],
+  [RETAINED_235_STARTUP_SOURCES, '2.29.0', '2.35.0', '1.0.433'],
 ]) {
   test('a retained target selects its exact source family for ' + version, () => {
     const producer = {path: '/qualification/qualified-startup.py', sha256: sources['qualified-startup.py']};
@@ -506,6 +507,12 @@ for (const [sources, prior, version, buildVersion] of [
       b => b.targets.public.version = prior,
       b => b.targets.private.buildVersion = '1.0.0',
       b => b.targets.public.buildVersion = '1.0.0',
+      b => {
+        const sibling = version === '2.35.0'
+          ? {version: '2.33.0', buildVersion: '1.0.431'}
+          : {version: '2.35.0', buildVersion: '1.0.433'};
+        for (const target of Object.values(b.targets)) Object.assign(target, sibling);
+      },
       b => {
         const newer = sources === RETAINED_TARGET_STARTUP_SOURCES;
         b.prior.version = newer ? '2.29.0' : '2.28.50';
