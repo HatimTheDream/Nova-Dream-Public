@@ -85,9 +85,10 @@ class RetainedTargetBinding(unittest.TestCase):
                 subject.retained_target_release(*args)
 
     successors = {
-        0: (subject.RETAINED_235_SOURCES, '2.35.0', '1.0.433'),
-        1: (subject.RETAINED_2_35_1_SOURCES, '2.35.1', '1.0.434'),
-        4: (subject.RETAINED_2_35_4_SOURCES, '2.35.4', '1.0.437'),
+        "2.35.0": (subject.RETAINED_235_SOURCES, '2.35.0', '1.0.433'),
+        "2.35.1": (subject.RETAINED_2_35_1_SOURCES, '2.35.1', '1.0.434'),
+        "2.35.4": (subject.RETAINED_2_35_4_SOURCES, '2.35.4', '1.0.437'),
+        "2.36.1": (subject.RETAINED_2_36_1_SOURCES, '2.36.1', '1.0.442'),
     }
 
     def successor(self, patch):

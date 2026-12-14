@@ -10,7 +10,7 @@ import {qualifiedBrowserBuild,retainedWindowPolicy,verifyRetainedWindowPolicy} f
 import {createDeliveryRegistry} from '../scripts/release-delivery-adapters.mjs';
 
 test('unregistered local previews cannot qualify as the installed browser target', () => {
-  for (const version of ['2.35.2', '2.35.3']) {
+  for (const version of ['2.35.2', '2.35.3', '2.35.5', '2.35.6', '2.35.7', '2.36.0']) {
     assert.equal(qualifiedBrowserBuild(version), undefined);
   }
 });
@@ -32,6 +32,7 @@ function fixture(t, version='2.28.46', buildVersion='1.0.419') {
     '2.35.0': ['2.29.0','1.0.424'],
     '2.35.1': ['2.29.0','1.0.424'],
     '2.35.4': ['2.29.0','1.0.424'],
+    '2.36.1': ['2.29.0','1.0.424'],
     '2.30.2': ['2.29.0','1.0.424'],
   }[version] ?? ['2.28.39','1.0.412'];
   const old=app(oldId,...predecessor);
@@ -125,7 +126,8 @@ for (const [version, build, previousVersion, previousBuild] of [
   ['2.33.0', '1.0.431', '2.32.0', '1.0.430'],
   ['2.35.0', '1.0.433', '2.34.0', '1.0.432'],
   ['2.35.1', '1.0.434', '2.35.0', '1.0.433'],
-  ['2.35.4', '1.0.437', '2.35.3', '1.0.436']
+  ['2.35.4', '1.0.437', '2.35.3', '1.0.436'],
+  ['2.36.1', '1.0.442', '2.36.0', '1.0.441']
 ]) {
   test(`recovery update ${version} requires its own measured Tasks window and exact build`, t => {
     const f = fixture(t, version, build);
@@ -154,6 +156,9 @@ for (const [target, build, version, buildVersion] of [
   ['2.35.4', '1.0.437', '2.35.2', '1.0.435'],
   ['2.35.4', '1.0.437', '2.35.1', '1.0.434'],
   ['2.35.4', '1.0.437', '2.29.0', '1.0.423'],
+  ['2.36.1', '1.0.442', '2.36.0', '1.0.441'],
+  ['2.36.1', '1.0.442', '2.35.4', '1.0.437'],
+  ['2.36.1', '1.0.442', '2.29.0', '1.0.423'],
   ['2.30.1', '1.0.426', '2.30.0', '1.0.425'],
   ['2.30.2', '1.0.427', '2.30.0', '1.0.425'],
   ['2.30.2', '1.0.427', '2.30.1', '1.0.426']
