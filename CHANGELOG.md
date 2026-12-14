@@ -1,3 +1,9 @@
+## [2.35.6] - 2026-12-14 · Nova Dream 4.0 — Browser Desk
+
+- Find open tabs in a compact list. Search captured text in plain language, reveal references when needed and review a selected quote before adding it to an Assistant draft.
+- Check an interrupted browser action without sending it again. Missing receipts, blocked actions and mismatched replies stay unconfirmed. Dismissing a reminder leaves the original action alone.
+- Retire old screenshots and controls when pages move or access changes. Recheck permission before browser work, including during startup, and load fewer validation modules in the browser.
+
 ## [2.35.5] - 2026-12-14 · Nova Dream 4.0 — Clear Day
 
 - Today shows one centered list when only tasks or routines are planned, two lists when both are needed, and a single quiet prompt on a clear day. Hide finished work in each list without losing your order.

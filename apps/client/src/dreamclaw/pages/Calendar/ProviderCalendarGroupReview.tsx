@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { calendarGroupRemoved, calendarGroupUncertain } from '../../../../../../packages/domain/calendar-groups';
+import { calendarGroupRemoved, calendarGroupUncertain } from '../../../../../../packages/domain/calendar-group-status';
 import type { CalendarEditorState } from '../../calendar-editor';
 import { EventValues } from './ProviderCalendarReview';
 

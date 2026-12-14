@@ -2,8 +2,7 @@ import { z } from 'zod';
 import { isBase64 } from './base64.js';
 
 export const backupFormat = 'nova-dream-workspace-1' as const;
-export const backupMaxBytes = 384 * 1024 * 1024;
-export const backupPlainMaxBytes = 768 * 1024 * 1024;
+export { backupMaxBytes, backupPlainMaxBytes } from './backup-limits.js';
 const id = z.string().min(1).max(2048);
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const base64 = z.string().refine(isBase64, 'Invalid base64 encoding');

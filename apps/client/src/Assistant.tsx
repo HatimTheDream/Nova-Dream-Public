@@ -449,6 +449,20 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   // Keep the original retry path available. A new message must wait for an
   // unsaved draft to become durable, including before the first autosave.
   const draftBlocked = journal.submitBlocked || !!(journal.dirty && journal.storageError);
+  const canQuotePage = !draftBlocked && !retainedDispatch && !busy && !showPlanDecision && !preview && !direct &&
+    !conversation?.archived && !conversationWritePending(conversation) && journal.epoch === snapshot.epoch &&
+    !deviceVoice.listening && !deviceVoice.reviewing && voiceState.phase === 'idle' &&
+    dictation.phase === 'idle' && !dictation.preview;
+  const quotePage = (text: string) => {
+    const field = textarea.current;
+    if (!canQuotePage || !field || field.value !== draft.text || !closePanel()) return;
+    deviceVoice.typing();
+    suggest(text);
+    // The workspace restores focus to its opener when it closes.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (field === textarea.current && !field.closest('[inert]')) field.focus();
+    }));
+  };
   const dispatchDraft = async (action: 'submit' | 'queue' | 'steer') => {
     if (deviceVoice.listening || deviceVoice.reviewing) return;
     if (dictation.phase !== 'idle' || dictation.preview) return;
@@ -874,7 +888,11 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         {view.kind === 'files' && <ConversationFiles outputs={conversationFiles} sourceFiles={sourceFiles} openFile={(file, output) => openFile(file, output, tab.id)} addFiles={addFiles}/>}
         {view.kind === 'plan' && (() => { const item = controller.plans?.find(item => item.id === view.planId && item.conversationId === conversation?.id && item.epoch === snapshot.epoch); return item ? <PlanReviewDocument key={`${item.id}:${item.version}`} item={item}/> : <Empty title="Plan unavailable">Return to the conversation to review the latest saved plan.</Empty>; })()}
         {view.kind === "team" && <Suspense fallback={<LoadingRing label="Opening team work…"/>}><TeamWorkPanel openProjects={newProject} snapshot={snapshot} projectId={project?.value.space === 'work' && project.value.workspace?.environment === 'local' ? project.id : undefined} openConversation={id=>controller.select(id,"work")} active={visibleWorkspace && workspace.active===tab.id}/></Suspense>}
-        {view.kind === "browser" && <Suspense fallback={<LoadingRing label="Opening browser…"/>}><HostBrowserPanel key={snapshot.epoch} epoch={snapshot.epoch} active={visibleWorkspace && workspace.active===tab.id}/></Suspense>}
+        {view.kind === 'browser' && <Suspense fallback={<LoadingRing label="Opening browser…"/>}>
+          <HostBrowserPanel key={snapshot.epoch} epoch={snapshot.epoch} active={visibleWorkspace && workspace.active === tab.id}
+            draftId={draftId} draftRoom={100000 - draft.text.length - (draft.text ? 2 : 0)}
+            quote={canQuotePage ? quotePage : undefined}/>
+        </Suspense>}
         {view.kind === 'changes' && conversation && <Suspense fallback={<LoadingRing label="Opening changes…"/>}><WorkProjectChanges conversation={conversation} epoch={snapshot.epoch}/></Suspense>}
         {view.kind === 'live' && <div ref={setActivityContainer} className="workspace-live-container"/>}
         {view.kind === 'file' && <><div className="workspace-file-toolbar"><button className="text-button workspace-file-return" onClick={() => { const origin = filePreviewReturn(workspace, view); if (origin?.view.kind === 'projects' && view.returnProjectId) manageProjects({ kind: 'project', id: view.returnProjectId, tab: 'sources' }); else if (origin) dispatchWorkspace({ type: 'select', id: origin.id }); else closePanel(); }}>Back To {(() => { const origin = filePreviewReturn(workspace, view); return origin ? viewTitle(origin.view) : 'Conversation'; })()}</button><span title={view.file.name}>{view.file.name}</span><a className="icon-button output-download" aria-label="Download file" title="Download file" href={`/api/attachments/${view.file.id}`}><Download size={18}/></a></div><Suspense fallback={<LoadingRing label="Opening file…"/>}><AssistantFilePreview file={view.file}/></Suspense>{output && <div className="button-row"><button disabled={!!active || !!conversation?.archived} onClick={() => void refine(output)}>Refine</button><UseOutputInContent output={output} {...contentActions}/></div>}</>}

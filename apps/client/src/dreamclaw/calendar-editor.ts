@@ -6,7 +6,8 @@ import { ApiError, readLocal, request, saveLocal } from '../api';
 import { calendarDraftKey, draftForCalendar, eventSaveCommand, reviewedEventDraft, type EventDraft, type OriginalCalendarForm } from '../calendar-edit';
 import { calendarFormInput } from './calendar-projection';
 import type { CalendarEvent } from './pages/Calendar/calendarTypes';
-import { calendarGroupRemoved, calendarGroupUncertain, type CalendarGroupReview, type CalendarGroupAction } from '../../../../packages/domain/calendar-groups';
+import type { CalendarGroupReview, CalendarGroupAction } from '../../../../packages/domain/calendar-groups';
+import { calendarGroupRemoved, calendarGroupUncertain } from '../../../../packages/domain/calendar-group-status';
 
 type Journal = { keptDrafts?: EventDraft[]; draft?: EventDraft; editorOpen?: boolean; [key: string]: unknown };
 type Options = { epoch: string; deviceId: string; windowId: string; previousWindowId?: string; timezone: string; findLocal(event: CalendarEvent): LocalCalendarOccurrence; findProvider?(event: CalendarEvent): ProviderCalendarTarget; findSource?(id: string): CalendarSourceRef; changed(): Promise<void>; providerChanged?(source: CalendarSourceRef): Promise<void> };

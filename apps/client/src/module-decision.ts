@@ -1,3 +1,4 @@
+import { withLocalLock } from './local-lock';
 import { moduleDecisionSchema, type ModuleAction } from '../../../packages/domain/module-actions';
 
 export type Choice = 'apply' | 'cancel';
@@ -117,19 +118,6 @@ export function retainChoice(origin: Origin, choice: Choice, checked: string | n
   throw Error(changed);
 }
 
-const active = new Set<string>();
-export async function withDecisionLock(id: string, work: () => Promise<void>) {
-  const key = decisionKey(id);
-  const inUse = 'A decision is already in progress. Refresh to see the result.';
-  if (active.has(key)) throw Error(inUse);
-  active.add(key);
-  try {
-    if (typeof navigator === 'undefined' || !navigator.locks) return await work();
-    await navigator.locks.request(key, { ifAvailable: true }, async lock => {
-      if (!lock) throw Error(inUse);
-      await work();
-    });
-  } finally {
-    active.delete(key);
-  }
+export function withDecisionLock(id: string, work: () => Promise<void>) {
+  return withLocalLock(decisionKey(id), 'A decision is already in progress. Refresh to see the result.', work);
 }

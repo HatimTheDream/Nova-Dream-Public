@@ -523,13 +523,30 @@ export async function startServer(options: { directory: string; port: number; pr
         if (url.pathname === '/api/work/team/handoff' && request.method === 'GET') return json(200,teamWork.handoff(url.searchParams.get('teamId'),{id:url.searchParams.get('id'),offset:Number(url.searchParams.get('offset')??0),limit:Number(url.searchParams.get('limit')??12000)}));
         if (url.pathname === '/api/work/team/start' && request.method === 'POST') return json(200,teamWork.create(device,await commandBody(request,32768)));
         if (url.pathname === '/api/work/team/control' && request.method === 'POST') return json(200,teamWork.control(device,await commandBody(request,2048)));
-        if (url.pathname === '/api/work/browser' && request.method === 'GET') return json(200, await hostBrowser.state());
-        if (url.pathname === '/api/work/browser/configure' && request.method === 'POST') return json(200, await hostBrowser.configure(device,z.object({...assistantRequestSchema.shape,enabled:z.boolean()}).strict().parse(await commandBody(request,2048))));
-        if (url.pathname === '/api/work/browser/observe' && request.method === 'GET') return json(200, await hostBrowser.observe(device,z.string().min(1).max(200).parse(url.searchParams.get('target'))));
-        if (url.pathname === '/api/work/browser/action' && request.method === 'POST') {
-          const input=z.object({...assistantRequestSchema.shape,input:browserInputSchema}).strict().parse(await commandBody(request,32768));
-          store.admit(device,input,{type:'browser.action',...input},()=>({accepted:true}));
-          return json(200,await hostBrowser.act(device,input.requestId,input.input));
+        if (url.pathname === '/api/work/browser' || url.pathname.startsWith('/api/work/browser/')) {
+          const authorize = reauthorize.get(request)!;
+          const respond = (value: unknown) => {
+            // The device may have been revoked while the host was responding.
+            authorize();
+            return json(200, value);
+          };
+          if (url.pathname === '/api/work/browser' && request.method === 'GET')
+            return respond(await hostBrowser.state(authorize));
+          if (url.pathname === '/api/work/browser/configure' && request.method === 'POST') {
+            const input = z.object({ ...assistantRequestSchema.shape, enabled: z.boolean() }).strict().parse(await commandBody(request, 2048));
+            return respond(await hostBrowser.configure(device, input, authorize));
+          }
+          if (url.pathname === '/api/work/browser/observe' && request.method === 'GET') {
+            const target = z.string().min(1).max(200).parse(url.searchParams.get('target'));
+            return respond(await hostBrowser.observe(device, target, authorize));
+          }
+          if ((url.pathname === '/api/work/browser/action' || url.pathname === '/api/work/browser/result') && request.method === 'POST') {
+            const input = z.object({ ...assistantRequestSchema.shape, input: browserInputSchema }).strict().parse(await commandBody(request, 32768));
+            if (url.pathname === '/api/work/browser/result') return respond(hostBrowser.receipt(device, input));
+            const admission = store.admit(device, input, { type: 'browser.action', ...input }, () => ({ accepted: true }));
+            if (!admission.fresh) return respond(hostBrowser.receipt(device, input));
+            return respond(await hostBrowser.act(device, input.requestId, input.input, authorize));
+          }
         }
         if (url.pathname === '/api/work/github' && request.method === 'GET') return json(200, await github.state(device));
         if (url.pathname === '/api/work/github' && request.method === 'POST') return json(200, await github.action(device, await commandBody(request, 2048)));

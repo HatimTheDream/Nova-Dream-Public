@@ -8,6 +8,7 @@ GET /api/work/browser
 POST /api/work/browser/configure
 GET /api/work/browser/observe
 POST /api/work/browser/action
+POST /api/work/browser/result
 GET /api/work/github
 POST /api/work/github
 GET /api/work/repositories

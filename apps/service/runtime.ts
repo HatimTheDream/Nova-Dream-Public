@@ -73,6 +73,7 @@ export class ManagedRuntime {
     return {id:saved.id,available:!this.#feedRevoked};
   }
   private browserNetwork=new BrowserNetwork();
+  private browserChange = 0;
   private shortTemporaryDirectory?:string;
   private launching?: Promise<RuntimeStatus>;
   private generation = 0;
@@ -80,19 +81,37 @@ export class ManagedRuntime {
   private stopPromise?: Promise<void>;
   private current: RuntimeStatus = { state: 'stopped', phase: 'idle', message: 'Nova Dream can start its own isolated OpenClaw workspace.', platform: process.platform, managedServiceInstalled: false };
   constructor(private store: Store, private gateway: Pick<Gateway, 'configure' | 'status'>, private readinessTimeoutMs = 45000, private moduleBridge?:()=>{url:string;token:string}) {}
+  private browserSetting() {
+    return this.store.internalRead<{ epoch: string; enabled: boolean; requestId?: string }>('browser:setting');
+  }
   async configureBrowser(enabled:boolean) {
+    // Disable existing connections even if the configuration is missing or
+    // fails validation. Do not grant network access before the atomic save.
+    const change = ++this.browserChange, generation = this.generation;
+    this.browserNetwork.enable(false);
     if(this.store.recoveryEffectsPaused)throw new Fault(409,'recovery_held','Host browsing is paused in this recovered copy.');
+    const epoch = this.store.epoch, requested = this.browserSetting();
     const root=join(this.store.directory,'openclaw-runtime'),path=join(root,'openclaw.json');
     if(!existsSync(path)||lstatSync(path).isSymbolicLink())throw new Fault(409,'browser_runtime','Start the managed Assistant before enabling its browser.');
+    const browser = await this.browserConfiguration();
+    // HostBrowser keeps the pending opt-in disabled until this save succeeds.
+    // Bind it to its original request, even if another choice is also disabled.
+    const current = this.browserSetting();
+    if (this.stopping || this.generation !== generation || this.browserChange !== change ||
+        this.store.recoveryEffectsPaused || this.store.epoch !== epoch ||
+        current?.requestId !== requested?.requestId || current?.enabled !== requested?.enabled ||
+        current?.epoch !== requested?.epoch || (current && current.epoch !== epoch) ||
+        lstatSync(path).isSymbolicLink())
+      throw new Fault(409, 'browser_changed', 'Host browser access changed. Refresh before trying again.');
     const data=JSON.parse(readFileSync(path,'utf8'));
-    const browser=await this.browserConfiguration(data.browser,enabled);
     const next={...data,browser,gateway:{...data.gateway,nodes:{...data.gateway?.nodes,browser:{mode:'off'}}},tools:{...data.tools,deny:[...new Set([...(data.tools?.deny??[]),'browser'])]}};
     const temp=path+'.browser-'+randomBytes(8).toString('hex'),fd=openSync(temp,'wx',0o600);try{writeFileSync(fd,JSON.stringify(next,null,2));fsyncSync(fd);}finally{closeSync(fd);}renameSync(temp,path);
+    if(enabled)this.browserNetwork.enable(true);
   }
-  private async browserConfiguration(previous:any,enabled:boolean){
+  private async browserConfiguration(){
     let port=this.store.internalRead<number>('browser:port');
     if(!port){const socket=createServer();await new Promise<void>((ok,no)=>{socket.once('error',no);socket.listen(0,'127.0.0.1',ok);});const address=socket.address();if(!address||typeof address==='string')throw Error('No browser port');port=address.port;await new Promise<void>(ok=>socket.close(()=>ok()));this.store.internalWrite('browser:port',port);}
-    const proxy=await this.browserNetwork.start();this.browserNetwork.enable(enabled);
+    const proxy=await this.browserNetwork.start();
     // OpenClaw's hostname policy cannot enforce proxy egress. Delegate that
     // boundary to Nova's DNS-pinned public-only proxy, not to the remote page.
     return {enabled:true,defaultProfile:'nova-work',evaluateEnabled:false,ssrfPolicy:{dangerouslyAllowPrivateNetwork:true},extraArgs:[`--proxy-server=${proxy}`,'--proxy-bypass-list=<-loopback>','--disable-quic','--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],profiles:{'nova-work':{cdpPort:port,headless:process.platform==='linux'}}};
@@ -238,11 +257,14 @@ export class ManagedRuntime {
       if (lstatSync(configPath).isSymbolicLink()) throw new Fault(409, 'runtime_config_identity', 'The owned runtime configuration must be a local regular file.');
       const serviceDirectory = dirname(fileURLToPath(import.meta.url));
       const bundlePath = import.meta.url.endsWith('.ts') ? resolve(serviceDirectory, '../../dist/service/apps/service/worker-plugin') : join(serviceDirectory, 'worker-plugin');
+      const browserChange = this.browserChange, browserEpoch = this.store.epoch;
+      this.browserNetwork.enable(false);
+      const browser = await this.browserConfiguration();
+      assertCurrent();
+      if (lstatSync(configPath).isSymbolicLink()) throw new Fault(409, 'runtime_config_identity', 'The owned runtime configuration must be a local regular file.');
       const originalConfig = readFileSync(configPath, 'utf8');
       const parsedConfig = JSON.parse(originalConfig);
-      const browserSetting=this.store.internalRead<{epoch:string;enabled:boolean}>('browser:setting');
-      const browserEnabled=browserSetting?.epoch===this.store.epoch&&browserSetting.enabled&&!this.store.recoveryEffectsPaused;
-      parsedConfig.browser=await this.browserConfiguration(parsedConfig.browser,!!browserEnabled);
+      parsedConfig.browser = browser;
       parsedConfig.tools={...parsedConfig.tools,deny:[...new Set([...(parsedConfig.tools?.deny??[]),'browser'])]};
       parsedConfig.gateway={...parsedConfig.gateway,nodes:{...parsedConfig.gateway?.nodes,browser:{mode:'off'}}};
       parsedConfig.plugins = { ...parsedConfig.plugins, allow:[...new Set([...(parsedConfig.plugins?.allow??[]),'browser'])], entries:{...parsedConfig.plugins?.entries,browser:{...parsedConfig.plugins?.entries?.browser,enabled:true}} };
@@ -267,6 +289,14 @@ export class ManagedRuntime {
         try { writeFileSync(fd, updatedConfig); fsyncSync(fd); } finally { closeSync(fd); }
         renameSync(temporary, configPath);
         if (process.platform !== 'win32') { const folder = openSync(root, 'r'); try { fsyncSync(folder); } finally { closeSync(folder); } }
+      }
+      // A more recent explicit choice owns the proxy. Otherwise restore only
+      // the permission still saved for this workspace after startup preparation.
+      if (this.store.epoch !== browserEpoch || this.store.recoveryEffectsPaused) {
+        this.browserNetwork.enable(false);
+      } else if (this.browserChange === browserChange) {
+        const setting = this.browserSetting();
+        this.browserNetwork.enable(setting?.enabled === true && setting.epoch === browserEpoch);
       }
       this.current = { ...this.current, state: 'starting', phase: 'process', message: 'Starting the isolated Nova Dream OpenClaw runtime…' };
       let log = '';

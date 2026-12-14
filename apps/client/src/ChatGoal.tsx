@@ -1,7 +1,8 @@
 import { Target, ChevronDown } from './icons';
 import { useEffect, useRef, useState } from 'react';
 import type { Conversation } from '../../../packages/domain/assistant';
-import { goalElapsedMs, goalElapsedLabel, type ChatGoal } from '../../../packages/domain/chat-goal';
+import type { ChatGoal } from '../../../packages/domain/chat-goal';
+import { goalElapsedMs, goalElapsedLabel } from '../../../packages/domain/chat-goal-clock';
 import { ApiError, readLocal, request, saveLocal } from './api';
 import { startPolling } from './polling';
 import './assistant-guidance.css';

@@ -7,6 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { canonical } from '../packages/domain/contracts.js';
 import { request as httpRequest } from 'node:http';
 import { startServer } from '../apps/service/http.js';
+import { HostBrowser } from '../apps/service/host-browser.js';
 import { PhoneHost } from '../apps/service/phone-host.js';
 import { PhoneAccess } from '../apps/service/phone-access.js';
 import { Store } from '../apps/service/store.js';
@@ -248,6 +249,55 @@ test('paired phones can inspect host work and browser state without linking a de
   assert.equal((await f.phone('work/github',{...f.command(),epoch:randomUUID(),action:'disconnect'})).status,409);
   assert.equal((await f.phone('work/team/start',{...f.command(),projectId:'missing',title:'Work',brief:'Check',steps:[{agentId:'a',role:'research'},{agentId:'b',role:'build'}]})).status,409);
 });
+
+test('a phone can only check its own browser action while still paired', async t => {
+  const f = await pairedWorkflow(t);
+  const route = 'work/browser/result';
+  const cmd = { ...f.command(), input: { action: 'close', targetId: 'tab1' } };
+  assert.equal((await f.phone(route)).data.code, 'desktop_required');
+  assert.equal((await f.phone(route, cmd)).data.code, 'browser_receipt_unavailable');
+  assert.equal((await f.phone(route, { ...cmd, epoch: randomUUID() })).data.code, 'epoch_changed');
+  const saved = { id: cmd.requestId, at: 1234, state: 'unknown', message: 'Unconfirmed' };
+  f.service.store.admit(f.phoneId, cmd, { type: 'browser.action', ...cmd }, () => ({ accepted: true }));
+  f.service.store.internalWrite('browser:action:' + cmd.requestId, { ...saved, input: cmd.input });
+  assert.deepEqual((await f.phone(route, cmd)).data, saved);
+  assert.equal((await call(f.service.origin, route, cmd, f.ownerHeaders)).data.code, 'request_reused');
+  await call(f.service.origin, 'phone/revoke', { ...f.command(), deviceId: f.phoneId }, f.ownerHeaders);
+  assert.equal((await f.phone(route, cmd)).status, 401);
+});
+
+for (const operation of ['configure', 'observe', 'act', 'state'] as const) {
+  test(`revoking a phone while browser ${operation} waits prevents stale access`, async t => {
+    const f = await pairedWorkflow(t);
+    const route = {
+      configure: 'work/browser/configure', observe: 'work/browser/observe?target=tab1',
+      act: 'work/browser/action', state: 'work/browser',
+    }[operation];
+    const body = operation === 'configure' ? { ...f.command(), enabled: true }
+      : operation === 'act' ? { ...f.command(), input: { action: 'close', targetId: 'tab1' } } : undefined;
+    let revoked = false, dispatched = false;
+    const revoke = async () => {
+      const result = await call(f.service.origin, 'phone/revoke', { ...f.command(), deviceId: f.phoneId }, f.ownerHeaders);
+      revoked = result.data.revoked === true;
+    };
+    // Emulate an asynchronous prerequisite without starting any real browser.
+    // State simulates an already finished read to exercise the final response guard.
+    t.mock.method(HostBrowser.prototype, operation, async (...args: unknown[]) => {
+      await revoke();
+      if (operation !== 'state') {
+        const authorize = args.at(-1);
+        if (typeof authorize === 'function') authorize();
+        dispatched = true;
+      }
+      return { message: 'Private page data' };
+    });
+    const response = await f.phone(route, body);
+    assert.equal(revoked, true);
+    assert.equal(dispatched, false);
+    assert.equal(response.status, 401);
+    assert.doesNotMatch(JSON.stringify(response.data), /Private page data/);
+  });
+}
 
 test('paired phone reads complete team handoffs through the same bounded owner route', async t => {
   const f = await pairedWorkflow(t), teamId = randomUUID(), text = 'x'.repeat(30000) + 'Complete final evidence 🧭';

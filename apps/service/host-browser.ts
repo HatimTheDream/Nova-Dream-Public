@@ -21,6 +21,45 @@ type SavedObservation = BrowserObservation & {
   fingerprint: string;
 };
 const stalePage = () => new Fault(409, 'browser_stale', 'Observe this tab again before acting.');
+const missingReceipt = () =>
+  new Fault(404, 'browser_receipt_unavailable', 'The original browser action could not be confirmed yet.');
+type SavedAction = BrowserActionResult & { input: BrowserInput };
+const unconfirmed = {
+  state: 'unknown',
+  message: 'The browser result is unconfirmed. Observe the original page before deciding what to do next.',
+} as const;
+const validTarget = (id: unknown): id is string =>
+  typeof id === 'string' && id.length <= 200 && id.trim().length > 0;
+
+// OpenClaw returns the new tab for open, an acknowledgement for close,
+// and the acted-on target for page actions. A dialog may block even an OK reply.
+function actionOutcome(input: BrowserInput, reply: unknown): Omit<BrowserActionResult, 'id' | 'at'> {
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return unconfirmed;
+  const { ok, targetId, blockedByDialog, aborted } = reply as Record<string, unknown>;
+  if (blockedByDialog || aborted) return unconfirmed;
+  if (input.action !== 'open' && targetId !== undefined && targetId !== input.targetId)
+    return unconfirmed;
+  if (ok === false) return {
+    state: 'failed',
+    message: 'The browser rejected this action. Observe the page before requesting another action.',
+  };
+  if (ok !== true && !(input.action === 'open' && ok === undefined)) return unconfirmed;
+  const target = input.action === 'close' ? input.targetId : targetId;
+  if (!validTarget(target)) return unconfirmed;
+  return {
+    state: 'completed',
+    message: 'The browser confirmed the action. Observe the page to verify its result.',
+    targetId: target,
+  };
+}
+
+// Stored actions include their original input. A receipt must never echo a
+// typed value, URL or any other internal fields to the caller.
+function publicResult({ id, state, message, at, targetId }: BrowserActionResult): BrowserActionResult {
+  if (state === 'completed' && !validTarget(targetId)) return { id, at, ...unconfirmed };
+  return { id, state, message, at, ...(targetId === undefined ? {} : { targetId }) };
+}
+
 export class HostBrowser {
   private control?: AccessTransport;
   private connecting?: Promise<AccessTransport>;
@@ -44,10 +83,8 @@ export class HostBrowser {
         });
   }
   private enabled() {
-    return (
-      this.store.internalRead<{ epoch: string; enabled: boolean }>('browser:setting')?.epoch ===
-        this.store.epoch && this.store.internalRead<{ enabled: boolean }>('browser:setting')?.enabled === true
-    );
+    const setting = this.store.internalRead<{ epoch: string; enabled: boolean }>('browser:setting');
+    return !this.configuring && setting?.epoch === this.store.epoch && setting.enabled === true;
   }
   private async client() {
     if (this.closed || !this.enabled() || this.store.recoveryEffectsPaused)
@@ -67,8 +104,11 @@ export class HostBrowser {
     )
       return this.control;
     if (this.connecting) return this.connecting;
+    const setting = this.scope().setting;
     this.connecting = (async () => {
       await this.control?.stop();
+      if (this.closed || !this.enabled() || this.store.recoveryEffectsPaused || setting !== this.scope().setting)
+        throw stalePage();
       const client = this.factory!();
       this.control = client;
       client.start();
@@ -104,20 +144,16 @@ export class HostBrowser {
     const before = this.scope();
     const client = await this.client(),
       generation = client.status().generation;
-    const current = this.scope();
-    if (
-      this.closed ||
-      this.store.recoveryEffectsPaused ||
-      !this.enabled() ||
-      this.control !== client ||
-      before.epoch !== current.epoch ||
-      before.setting !== current.setting ||
-      before.generation !== generation ||
-      current.generation !== generation ||
-      client.status().state !== 'ready' ||
-      !client.status().grantedScopes.includes('operator.admin')
-    )
-      throw stalePage();
+    const checkScope = () => {
+      const current = this.scope(), status = client.status();
+      if (
+        this.closed || this.store.recoveryEffectsPaused || !this.enabled() || this.control !== client ||
+        before.epoch !== current.epoch || before.setting !== current.setting ||
+        before.generation !== generation || current.generation !== generation ||
+        status.generation !== generation || status.state !== 'ready' || !status.grantedScopes.includes('operator.admin')
+      ) throw stalePage();
+    };
+    checkScope();
     // A control connection can take seconds. Recheck the original authority
     // immediately before dispatch, after every asynchronous prerequisite.
     authorize?.();
@@ -128,11 +164,28 @@ export class HostBrowser {
       ...(body ? { body } : {}),
       timeoutMs: 20000,
     });
-    if (this.closed || !this.enabled() || generation !== this.ordinary.status().generation)
-      throw Error('The browser connection changed before the result was confirmed.');
+    checkScope();
     return result;
   }
-  async configure(device: string, cmd: { requestId: string; epoch: string; enabled: boolean }) {
+  private async stopControl() {
+    const control = this.control;
+    this.control = undefined;
+    if (!control) return;
+    try {
+      if (control.status().state === 'ready')
+        await control.request('browser.request', {
+          method: 'POST', path: '/stop', query: { profile }, timeoutMs: 10000,
+        }).catch(() => {});
+    } finally {
+      await control.stop();
+    }
+  }
+  async configure(
+    device: string,
+    cmd: { requestId: string; epoch: string; enabled: boolean },
+    authorize?: () => void
+  ) {
+    authorize?.();
     if (!this.configureRuntime)
       throw new Fault(
         409,
@@ -141,54 +194,58 @@ export class HostBrowser {
       );
     if (this.configuring)
       throw new Fault(409, 'browser_configuring', 'Wait for the current browser setting to finish.');
-    const previous = this.store.internalRead('browser:setting');
-    this.store.admit(device, cmd, { type: 'browser.setting', ...cmd }, () =>
-      this.store.internalWrite('browser:setting', {
-        epoch: cmd.epoch,
-        enabled: cmd.enabled,
-        requestId: cmd.requestId,
-      })
+    // Revoke immediately. A failed or interrupted opt-in must not become a
+    // durable grant, even if the runtime starts again before the next request.
+    const setting = { epoch: cmd.epoch, requestId: cmd.requestId, enabled: false };
+    const admission = this.store.admit(device, cmd, { type: 'browser.setting', ...cmd }, () =>
+      this.store.internalWrite('browser:setting', setting)
     );
-    if (this.store.internalRead<{ requestId: string }>('browser:setting')?.requestId !== cmd.requestId)
-      return this.state();
+    if (!admission.fresh) return this.state(authorize);
     this.configuring = true;
+    let granted = false;
     try {
-      await this.configureRuntime(cmd.enabled);
-      if (!cmd.enabled) {
-        if (this.control?.status().state === 'ready')
-          await this.control
-            .request('browser.request', {
-              method: 'POST',
-              path: '/stop',
-              query: { profile },
-              timeoutMs: 10000,
-            })
-            .catch(() => {});
-        await this.control?.stop();
-        this.control = undefined;
+      if (cmd.enabled) {
+        await this.configureRuntime(true);
+        try {
+          authorize?.();
+          if (this.closed || this.store.recoveryEffectsPaused || this.store.epoch !== cmd.epoch ||
+              this.scope().setting !== cmd.requestId) throw stalePage();
+          this.store.internalWrite('browser:setting', { ...setting, enabled: true });
+          granted = true;
+        } catch (error) {
+          await this.configureRuntime(false);
+          throw error;
+        }
+      } else {
+        await this.configureRuntime(false);
       }
-    } catch (error) {
-      if (cmd.enabled && previous) this.store.internalWrite('browser:setting', previous);
-      else this.store.internalWrite('browser:setting', { epoch: cmd.epoch, enabled: false });
-      throw error;
     } finally {
-      this.configuring = false;
+      try {
+        if (!granted) await this.stopControl();
+      } finally {
+        this.configuring = false;
+      }
     }
-    return this.state();
+    return this.state(authorize);
   }
-  async state(): Promise<HostBrowserState> {
-    if (!this.enabled())
-      return {
-        enabled: false,
-        available: !!this.configureRuntime,
-        running: false,
-        message:
-          'Use a separate browser on the workspace host. Your personal browser and linked desktop stay separate.',
-        tabs: [],
-      };
+  private disabledState(): HostBrowserState {
+    return {
+      enabled: false,
+      available: !!this.configureRuntime && !this.configuring,
+      running: false,
+      message: this.configuring ? 'Changing host browser access…' :
+        'Use a separate browser on the workspace host. Your personal browser and linked desktop stay separate.',
+      tabs: [],
+    };
+  }
+  async state(authorize?: () => void): Promise<HostBrowserState> {
+    if (!this.enabled()) return this.disabledState();
+    const setting = this.scope().setting;
     try {
-      const status = await this.call('GET', '/');
-      const tabs = status.running ? await this.tabs() : [];
+      const status = await this.call('GET', '/', undefined, {}, authorize);
+      const tabs = status.running ? await this.tabs(authorize) : [];
+      authorize?.();
+      if (!this.enabled() || setting !== this.scope().setting) throw stalePage();
       return {
         enabled: true,
         available: status.enabled !== false,
@@ -199,6 +256,8 @@ export class HostBrowser {
         tabs,
       };
     } catch (error) {
+      authorize?.();
+      if (!this.enabled()) return this.disabledState();
       return {
         enabled: true,
         available: false,
@@ -211,8 +270,8 @@ export class HostBrowser {
       };
     }
   }
-  private async tabs() {
-    const result = await this.call('GET', '/tabs');
+  private async tabs(authorize?: () => void) {
+    const result = await this.call('GET', '/tabs', undefined, {}, authorize);
     return (Array.isArray(result.tabs) ? result.tabs : [])
       .slice(0, 20)
       .filter((t: any) => typeof t.targetId === 'string')
@@ -230,21 +289,21 @@ export class HostBrowser {
     };
   }
 
-  private async tabUrl(targetId: string): Promise<string> {
-    const tab = (await this.tabs()).find((t: { id: string }) => t.id === targetId);
+  private async tabUrl(targetId: string, authorize?: () => void): Promise<string> {
+    const tab = (await this.tabs(authorize)).find((t: { id: string }) => t.id === targetId);
     if (!tab) throw new Fault(409, 'browser_tab', 'The original tab is closed.');
     return tab.url;
   }
 
-  private async pageSnapshot(targetId: string, url: string) {
-    const page = await this.call('GET', '/snapshot', undefined, { targetId, format: 'ai', limit: '400' });
+  private async pageSnapshot(targetId: string, url: string, authorize?: () => void) {
+    const page = await this.call('GET', '/snapshot', undefined, { targetId, format: 'ai', limit: '400' }, authorize);
     if ((page.targetId && page.targetId !== targetId) || (page.url && page.url !== url)) throw stalePage();
     const text = String(page.snapshot ?? 'No readable page content.');
     return { text, fingerprint: createHash('sha256').update(text).digest('hex') };
   }
 
-  private async checkTarget(device: string, input: Extract<BrowserInput, { targetId: string }>) {
-    const url = await this.tabUrl(input.targetId);
+  private async checkTarget(device: string, input: Extract<BrowserInput, { targetId: string }>, authorize: () => void) {
+    const url = await this.tabUrl(input.targetId, authorize);
     if (!('observationId' in input)) return;
     const key = 'browser:tab:' + input.targetId;
     const saved = this.store.internalRead<SavedObservation>('browser:observation:' + input.observationId);
@@ -266,15 +325,15 @@ export class HostBrowser {
 
     // A single-page app can replace every control without changing its URL.
     // Compare the entire snapshot, even text beyond the display cutoff.
-    const fresh = await this.pageSnapshot(input.targetId, url);
+    const fresh = await this.pageSnapshot(input.targetId, url, authorize);
     if (fresh.fingerprint !== saved.fingerprint) throw stalePage();
     return validate;
   }
 
-  async observe(device: string, targetId: string): Promise<BrowserObservation> {
-    const url = await this.tabUrl(targetId);
+  async observe(device: string, targetId: string, authorize?: () => void): Promise<BrowserObservation> {
+    const url = await this.tabUrl(targetId, authorize);
     const captured = this.scope();
-    const page = await this.pageSnapshot(targetId, url);
+    const page = await this.pageSnapshot(targetId, url, authorize);
     const id = randomUUID();
     const observation: BrowserObservation = {
       id,
@@ -284,7 +343,7 @@ export class HostBrowser {
       at: this.now(),
     };
     try {
-      const screenshot = await this.call('POST', '/screenshot', { targetId, type: 'jpeg', fullPage: false });
+      const screenshot = await this.call('POST', '/screenshot', { targetId, type: 'jpeg', fullPage: false }, {}, authorize);
       if (typeof screenshot.path === 'string') {
         const root = await realpath(join(this.store.directory, 'openclaw-runtime')),
           path = await realpath(screenshot.path);
@@ -306,7 +365,9 @@ export class HostBrowser {
     } catch {
       /* Text remains an actual observation when a screenshot is unavailable. */
     }
-    const endUrl = await this.tabUrl(targetId);
+    const endUrl = await this.tabUrl(targetId, authorize);
+    // A late capture must not replace a still-valid observation after revocation.
+    authorize?.();
     const end = this.scope();
     if (
       endUrl !== url ||
@@ -334,7 +395,33 @@ export class HostBrowser {
   result(id: string) {
     const result = this.store.internalRead<BrowserActionResult>('browser:action:' + id);
     if (!result) throw new Fault(404, 'browser_action', 'This original browser action is unavailable.');
-    return result;
+    return publicResult(result);
+  }
+  receipt(device: string, cmd: { requestId: string; epoch: string; input: BrowserInput }): BrowserActionResult {
+    // Admission precedes tab checks. A lost request, or admission alone,
+    // cannot prove that the browser did or did not perform the action.
+    const admitted = this.store.replayAdmission<{ accepted: boolean }>(
+      device, cmd, { type: 'browser.action', ...cmd }
+    );
+    if (admitted?.accepted !== true) throw missingReceipt();
+    const id = cmd.requestId;
+    const saved = this.store.internalRead<SavedAction>('browser:action:' + id);
+    const input = JSON.stringify(cmd.input);
+    const running = this.pending.has(id) && this.pendingInputs.get(id) === input;
+    if (!saved) {
+      if (!running) throw missingReceipt();
+      return { id, state: 'running', at: this.now(), message: 'Checking the original browser action.' };
+    }
+    if (
+      saved.id !== id || JSON.stringify(saved.input) !== input ||
+      !['running', 'completed', 'failed', 'unknown'].includes(saved.state) ||
+      typeof saved.message !== 'string' || !Number.isFinite(saved.at) ||
+      (saved.targetId !== undefined && (typeof saved.targetId !== 'string' ||
+        ('targetId' in cmd.input && saved.targetId !== cmd.input.targetId)))
+    ) throw missingReceipt();
+    if (saved.state === 'running' && !running)
+      return { id, state: 'unknown', at: saved.at, message: 'The original browser action is unconfirmed. Inspect the page before continuing.' };
+    return publicResult(saved);
   }
   async act(
     device: string,
@@ -343,11 +430,11 @@ export class HostBrowser {
     authorize: () => void = () => {}
   ): Promise<BrowserActionResult> {
     const input = browserInputSchema.parse(raw);
-    const saved = this.store.internalRead<BrowserActionResult & { input: unknown }>('browser:action:' + id);
+    const saved = this.store.internalRead<SavedAction>('browser:action:' + id);
     if (saved) {
-      if (JSON.stringify(saved.input) !== JSON.stringify(input))
+      if (saved.id !== id || JSON.stringify(saved.input) !== JSON.stringify(input))
         throw new Fault(409, 'browser_reused', 'This browser action identity belongs to different input.');
-      return this.pending.get(id) ?? saved;
+      return this.pending.get(id) ?? publicResult(saved);
     }
     if (this.pending.has(id)) {
       if (this.pendingInputs.get(id) !== JSON.stringify(input))
@@ -355,9 +442,11 @@ export class HostBrowser {
       return this.pending.get(id)!;
     }
     authorize();
+    if (this.closed || !this.enabled() || this.store.recoveryEffectsPaused)
+      throw new Fault(409, 'browser_disabled', 'Enable the host browser in Work first.');
     const work = (async () => {
       if ('targetId' in input) {
-        const validate = await this.checkTarget(device, input);
+        const validate = await this.checkTarget(device, input, authorize);
         validate?.();
       }
       authorize();
@@ -372,7 +461,7 @@ export class HostBrowser {
       try {
         const dispatch = (method: string, path: string, body?: unknown) =>
           this.call(method, path, body, {}, authorize);
-        let response: any;
+        let response: unknown;
         if (input.action === 'open') response = await dispatch('POST', '/tabs/open', { url: input.url });
         else if (input.action === 'close')
           response = await dispatch('DELETE', '/tabs/' + encodeURIComponent(input.targetId));
@@ -386,32 +475,9 @@ export class HostBrowser {
             ...(action === 'type' ? { submit: false } : {}),
           });
         }
-        result =
-          response?.ok === false
-            ? {
-                ...result,
-                state: 'failed',
-                message:
-                  'The browser rejected this action. Observe the page before requesting another action.',
-              }
-            : {
-                ...result,
-                state: 'completed',
-                message: 'The browser confirmed the action. Observe the page to verify its result.',
-                targetId:
-                  input.action === 'open'
-                    ? response.targetId
-                    : 'targetId' in input
-                      ? input.targetId
-                      : undefined,
-              };
-      } catch (error) {
-        result = {
-          ...result,
-          state: 'unknown',
-          message:
-            'The browser result is unconfirmed. Observe the original page before deciding what to do next.',
-        };
+        result = { ...result, ...actionOutcome(input, response) };
+      } catch {
+        result = { ...result, ...unconfirmed };
       }
       this.store.internalWrite('browser:action:' + id, { ...result, input });
       return result;

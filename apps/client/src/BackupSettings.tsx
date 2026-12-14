@@ -3,7 +3,7 @@ import { releaseTitle } from './release-title';
 import { useEffect, useRef, useState } from 'react';
 import type { BackupSummary, RecoveryReview } from '../../../packages/domain/workspace-backup';
 import { RecoveryConnections } from './RecoveryConnections';
-import { backupMaxBytes } from '../../../packages/domain/workspace-backup';
+import { backupMaxBytes } from '../../../packages/domain/backup-limits';
 import { request, readLocal, saveLocal } from './api';
 import './backup-settings.css';
 
