@@ -49,11 +49,18 @@ RETAINED_2_35_1_SOURCES = {
     'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
     'qualified-startup.py': 'eae0e728174bd844be1ec78f46d02f7f1e7fb3cb81e89340c972594efedd7f08',
 }
+RETAINED_2_35_4_SOURCES = {
+    'contracts.py': '290bea87d62c4c458fe1ec708bf55ac9268f1e0c3113adc7a8381d3e75983872',
+    'produce-startup-inputs.py': 'dc0a8b89f7d200ffd2497c2c9c7299fe2635dd4e2f362a447632dd381b8f3db0',
+    'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
+    'qualified-startup.py': '0524577feff62a9a9c01d6aec6e1802f9c339ab6603d8de9f421e9ebaf8f9052',
+}
 RETAINED_TARGET_RELEASES = {
     RETAINED_TARGET_PRODUCER: ('2.28.50', '2.29.0', '1.0.424'),
     RETAINED_233_SOURCES['qualified-startup.py']: ('2.29.0', '2.33.0', '1.0.431'),
     RETAINED_235_SOURCES['qualified-startup.py']: ('2.29.0', '2.35.0', '1.0.433'),
     RETAINED_2_35_1_SOURCES['qualified-startup.py']: ('2.29.0', '2.35.1', '1.0.434'),
+    RETAINED_2_35_4_SOURCES['qualified-startup.py']: ('2.29.0', '2.35.4', '1.0.437'),
 }
 SAME_SCHEMA_BASELINE = 'verified-closed-schema60-target-retained'
 
@@ -1460,7 +1467,8 @@ def retained_target_release(sources, binding, prior_manifest, donor):
          and all(t['version'] == target and t['buildVersion'] == build for t in binding['targets'].values()), fail)
     if runner != RETAINED_TARGET_PRODUCER:
         # A shared parent does not make the successor contracts interchangeable.
-        need(sources in (RETAINED_233_SOURCES, RETAINED_235_SOURCES, RETAINED_2_35_1_SOURCES)
+        need(sources in (RETAINED_233_SOURCES, RETAINED_235_SOURCES,
+                         RETAINED_2_35_1_SOURCES, RETAINED_2_35_4_SOURCES)
              and prior_manifest.get('buildVersion') == '1.0.424'
              and donor.get('adapterSha256') == RETAINED_TARGET_PRODUCER
              and donor.get('purpose') == 'qualified-retained-target-release-' + prior, fail)

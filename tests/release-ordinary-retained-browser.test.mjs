@@ -6,8 +6,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {sha256} from '../scripts/release-plan.mjs';
 import {browserBinding} from '../scripts/release-delivery-browser.mjs';
-import {retainedWindowPolicy,verifyRetainedWindowPolicy} from '../scripts/release-delivery-browser-primitives.mjs';
+import {qualifiedBrowserBuild,retainedWindowPolicy,verifyRetainedWindowPolicy} from '../scripts/release-delivery-browser-primitives.mjs';
 import {createDeliveryRegistry} from '../scripts/release-delivery-adapters.mjs';
+
+test('unregistered local previews cannot qualify as the installed browser target', () => {
+  for (const version of ['2.35.2', '2.35.3']) {
+    assert.equal(qualifiedBrowserBuild(version), undefined);
+  }
+});
 
 function fixture(t, version='2.28.46', buildVersion='1.0.419') {
   const dir=mkdtempSync(join(tmpdir(),'ordinary-browser-'));
@@ -25,6 +31,7 @@ function fixture(t, version='2.28.46', buildVersion='1.0.419') {
     '2.33.0': ['2.29.0','1.0.424'],
     '2.35.0': ['2.29.0','1.0.424'],
     '2.35.1': ['2.29.0','1.0.424'],
+    '2.35.4': ['2.29.0','1.0.424'],
     '2.30.2': ['2.29.0','1.0.424'],
   }[version] ?? ['2.28.39','1.0.412'];
   const old=app(oldId,...predecessor);
@@ -117,7 +124,8 @@ for (const [version, build, previousVersion, previousBuild] of [
   ['2.30.2', '1.0.427', '2.30.1', '1.0.426'],
   ['2.33.0', '1.0.431', '2.32.0', '1.0.430'],
   ['2.35.0', '1.0.433', '2.34.0', '1.0.432'],
-  ['2.35.1', '1.0.434', '2.35.0', '1.0.433']
+  ['2.35.1', '1.0.434', '2.35.0', '1.0.433'],
+  ['2.35.4', '1.0.437', '2.35.3', '1.0.436']
 ]) {
   test(`recovery update ${version} requires its own measured Tasks window and exact build`, t => {
     const f = fixture(t, version, build);
@@ -142,6 +150,10 @@ for (const [target, build, version, buildVersion] of [
   ['2.35.1', '1.0.434', '2.35.0', '1.0.433'],
   ['2.35.1', '1.0.434', '2.33.0', '1.0.431'],
   ['2.35.1', '1.0.434', '2.29.0', '1.0.423'],
+  ['2.35.4', '1.0.437', '2.35.3', '1.0.436'],
+  ['2.35.4', '1.0.437', '2.35.2', '1.0.435'],
+  ['2.35.4', '1.0.437', '2.35.1', '1.0.434'],
+  ['2.35.4', '1.0.437', '2.29.0', '1.0.423'],
   ['2.30.1', '1.0.426', '2.30.0', '1.0.425'],
   ['2.30.2', '1.0.427', '2.30.0', '1.0.425'],
   ['2.30.2', '1.0.427', '2.30.1', '1.0.426']

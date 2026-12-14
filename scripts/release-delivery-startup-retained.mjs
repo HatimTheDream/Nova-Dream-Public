@@ -218,6 +218,12 @@ export const RETAINED_2_35_1_STARTUP_SOURCES=Object.freeze({
   "qualified-parent.py": "87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66",
   "qualified-startup.py": "eae0e728174bd844be1ec78f46d02f7f1e7fb3cb81e89340c972594efedd7f08"
 });
+export const RETAINED_2_35_4_STARTUP_SOURCES=Object.freeze({
+  "contracts.py": "290bea87d62c4c458fe1ec708bf55ac9268f1e0c3113adc7a8381d3e75983872",
+  "produce-startup-inputs.py": "dc0a8b89f7d200ffd2497c2c9c7299fe2635dd4e2f362a447632dd381b8f3db0",
+  "qualified-parent.py": "87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66",
+  "qualified-startup.py": "0524577feff62a9a9c01d6aec6e1802f9c339ab6603d8de9f421e9ebaf8f9052"
+});
 // Match each complete producer family to one transition, even if two
 // releases share their installed predecessor and installation helpers.
 const retainedTargetReleases=[
@@ -225,6 +231,7 @@ const retainedTargetReleases=[
   {sources:RETAINED_233_STARTUP_SOURCES,prior:'2.29.0',version:'2.33.0',build:'1.0.431'},
   {sources:RETAINED_235_STARTUP_SOURCES,prior:'2.29.0',version:'2.35.0',build:'1.0.433'},
   {sources:RETAINED_2_35_1_STARTUP_SOURCES,prior:'2.29.0',version:'2.35.1',build:'1.0.434'},
+  {sources:RETAINED_2_35_4_STARTUP_SOURCES,prior:'2.29.0',version:'2.35.4',build:'1.0.437'},
 ];
 const retainedTargetRelease=sources=>retainedTargetReleases.find(row=>same(sources,row.sources));
 const parkedReleases=[

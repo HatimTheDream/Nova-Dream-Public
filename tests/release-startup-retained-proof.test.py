@@ -84,18 +84,21 @@ class RetainedTargetBinding(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
                 subject.retained_target_release(*args)
 
+    successors = {
+        0: (subject.RETAINED_235_SOURCES, '2.35.0', '1.0.433'),
+        1: (subject.RETAINED_2_35_1_SOURCES, '2.35.1', '1.0.434'),
+        4: (subject.RETAINED_2_35_4_SOURCES, '2.35.4', '1.0.437'),
+    }
+
     def successor(self, patch):
         _, binding, prior, donor = self.args()
-        sources, version, build = {
-            0: (subject.RETAINED_235_SOURCES, '2.35.0', '1.0.433'),
-            1: (subject.RETAINED_2_35_1_SOURCES, '2.35.1', '1.0.434'),
-        }[patch]
+        sources, version, build = self.successors[patch]
         for target in binding['targets'].values():
             target.update(version=version, buildVersion=build)
         return dict(sources), binding, prior, donor
 
     def test_retained_producers_cannot_swap_targets(self):
-        families = [self.args(), self.successor(0), self.successor(1)]
+        families = [self.args(), *(self.successor(patch) for patch in self.successors)]
         for current in families:
             sources, binding, prior, donor = current
             expected = binding['targets']['private']['version']
@@ -109,9 +112,11 @@ class RetainedTargetBinding(unittest.TestCase):
                     subject.retained_target_release(other[0], binding, prior, donor)
 
     def test_retained_235_requires_its_complete_unmixed_source_family(self):
-        for patch, previous in [(0, subject.RETAINED_233_SOURCES), (1, subject.RETAINED_235_SOURCES)]:
+        previous = subject.RETAINED_233_SOURCES
+        for patch, (sources, _, _) in self.successors.items():
             with self.subTest(patch=patch):
                 self.check_source_family(self.successor(patch), previous)
+            previous = sources
 
     def check_source_family(self, args, old):
         sources, binding, prior, donor = args
@@ -141,23 +146,25 @@ class RetainedTargetBinding(unittest.TestCase):
             cases['missing ' + edition] = lambda b, p, d, e=edition: b['targets'].pop(e)
             for field, value in (('version', '2.33.0'), ('buildVersion', '1.0.431'), ('buildVersion', 433)):
                 cases[(edition, field, value)] = lambda b, p, d, e=edition, k=field, v=value: b['targets'][e].update({k: v})
-        for patch in (0, 1):
+        for patch in self.successors:
             for case, change in cases.items():
                 args = self.successor(patch)
                 change(*args[1:])
                 with self.subTest(patch=patch, case=case), self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
                     subject.retained_target_release(*args)
 
-    def test_adjacent_patch_must_match_both_editions(self):
-        for patch in (0, 1):
-            other = self.successor(1 - patch)[1]['targets']
-            for edition in ('private', 'public'):
-                for field in ('version', 'buildVersion'):
-                    args = self.successor(patch)
-                    args[1]['targets'][edition][field] = other[edition][field]
-                    with self.subTest(patch=patch, edition=edition, field=field), self.assertRaisesRegex(
-                            RuntimeError, 'retained-target-release-binding'):
-                        subject.retained_target_release(*args)
+    def test_each_patch_must_match_both_editions(self):
+        for patch in self.successors:
+            for other, (_, version, build) in self.successors.items():
+                if patch == other:
+                    continue
+                for edition in ('private', 'public'):
+                    for field, value in (('version', version), ('buildVersion', build)):
+                        args = self.successor(patch)
+                        args[1]['targets'][edition][field] = value
+                        with self.subTest(patch=patch, other=other, edition=edition, field=field), \
+                                self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+                            subject.retained_target_release(*args)
 
 
 class Checks(unittest.TestCase):
