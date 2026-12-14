@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {sha256} from '../scripts/release-plan.mjs';
 import {DEFERRED_CAPTURE_STARTUP_SOURCES,DEFERRED_CAPTURE_STARTUP_HELPERS,
   COMPLETE_CAPTURE_STARTUP_SOURCES,COMPLETE_CAPTURE_STARTUP_HELPERS,PARKED_CAPTURE_STARTUP_HELPERS,
-  RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS,
+  RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_2_35_1_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS,
   verifyStartupRetainedProjection} from '../scripts/release-delivery-startup-retained.mjs';
 import {startupCommandFixture,helperBytes} from '../support/startup-command-fixture.mjs';
 
@@ -17,6 +17,7 @@ function projection(t,sources=DEFERRED_CAPTURE_STARTUP_SOURCES){
   const release = new Map([
     [RETAINED_233_STARTUP_SOURCES, {version:'2.33.0',buildVersion:'1.0.431'}],
     [RETAINED_235_STARTUP_SOURCES, {version:'2.35.0',buildVersion:'1.0.433'}],
+    [RETAINED_2_35_1_STARTUP_SOURCES, {version:'2.35.1',buildVersion:'1.0.434'}],
   ]).get(sources);
   if(release){
     // Only the projection contract is synthetic. No host records or signatures are produced.
@@ -115,6 +116,7 @@ test('a pristine restore can use its original retired-only evidence after a meas
 for (const [version, sources] of [
   ['2.33', RETAINED_233_STARTUP_SOURCES],
   ['2.35', RETAINED_235_STARTUP_SOURCES],
+  ['2.35.1', RETAINED_2_35_1_STARTUP_SOURCES],
 ]) test('synthetic '+version+' projection requires separate retained history and all three retired transitions',t=>{
   const proof=projection(t,sources);
   const {references,scenarios,deferredCaptureHistory:history}=proof;
