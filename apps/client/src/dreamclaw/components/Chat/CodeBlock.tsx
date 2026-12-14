@@ -1,63 +1,7 @@
 // Adapted from the fixed Nova Dream CodeBlock; see PROVENANCE.json.
 import { useState, useMemo, useEffect, useId, useRef, memo } from 'react';
-// The package entry point declares the types for individual Prism modules.
-import type {} from 'react-syntax-highlighter';
-import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light';
 import { Copy, Check, ChevronDown, ChevronUp } from '../../../icons';
-
-// ── Register only the languages we actually need (~50KB vs ~800KB) ──
-import javascript from 'react-syntax-highlighter/dist/esm/languages/prism/javascript';
-import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript';
-import python from 'react-syntax-highlighter/dist/esm/languages/prism/python';
-import bash from 'react-syntax-highlighter/dist/esm/languages/prism/bash';
-import json from 'react-syntax-highlighter/dist/esm/languages/prism/json';
-import css from 'react-syntax-highlighter/dist/esm/languages/prism/css';
-import html from 'react-syntax-highlighter/dist/esm/languages/prism/markup';
-import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml';
-import sql from 'react-syntax-highlighter/dist/esm/languages/prism/sql';
-import markdown from 'react-syntax-highlighter/dist/esm/languages/prism/markdown';
-import diff from 'react-syntax-highlighter/dist/esm/languages/prism/diff';
-import c from 'react-syntax-highlighter/dist/esm/languages/prism/c';
-import cpp from 'react-syntax-highlighter/dist/esm/languages/prism/cpp';
-import java from 'react-syntax-highlighter/dist/esm/languages/prism/java';
-import rust from 'react-syntax-highlighter/dist/esm/languages/prism/rust';
-import go from 'react-syntax-highlighter/dist/esm/languages/prism/go';
-import docker from 'react-syntax-highlighter/dist/esm/languages/prism/docker';
-import toml from 'react-syntax-highlighter/dist/esm/languages/prism/toml';
-import ini from 'react-syntax-highlighter/dist/esm/languages/prism/ini';
-import jsx from 'react-syntax-highlighter/dist/esm/languages/prism/jsx';
-import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx';
-
-SyntaxHighlighter.registerLanguage('javascript', javascript);
-SyntaxHighlighter.registerLanguage('js', javascript);
-SyntaxHighlighter.registerLanguage('typescript', typescript);
-SyntaxHighlighter.registerLanguage('ts', typescript);
-SyntaxHighlighter.registerLanguage('python', python);
-SyntaxHighlighter.registerLanguage('bash', bash);
-SyntaxHighlighter.registerLanguage('sh', bash);
-SyntaxHighlighter.registerLanguage('shell', bash);
-SyntaxHighlighter.registerLanguage('json', json);
-SyntaxHighlighter.registerLanguage('css', css);
-SyntaxHighlighter.registerLanguage('html', html);
-SyntaxHighlighter.registerLanguage('xml', html);
-SyntaxHighlighter.registerLanguage('yaml', yaml);
-SyntaxHighlighter.registerLanguage('yml', yaml);
-SyntaxHighlighter.registerLanguage('sql', sql);
-SyntaxHighlighter.registerLanguage('markdown', markdown);
-SyntaxHighlighter.registerLanguage('md', markdown);
-SyntaxHighlighter.registerLanguage('diff', diff);
-SyntaxHighlighter.registerLanguage('c', c);
-SyntaxHighlighter.registerLanguage('lsl', c); // LSL closest match
-SyntaxHighlighter.registerLanguage('cpp', cpp);
-SyntaxHighlighter.registerLanguage('java', java);
-SyntaxHighlighter.registerLanguage('rust', rust);
-SyntaxHighlighter.registerLanguage('go', go);
-SyntaxHighlighter.registerLanguage('dockerfile', docker);
-SyntaxHighlighter.registerLanguage('docker', docker);
-SyntaxHighlighter.registerLanguage('toml', toml);
-SyntaxHighlighter.registerLanguage('ini', ini);
-SyntaxHighlighter.registerLanguage('jsx', jsx);
-SyntaxHighlighter.registerLanguage('tsx', tsx);
+import { HighlightedCode } from './HighlightedCode';
 
 interface CodeBlockProps {
   language: string;
@@ -174,27 +118,17 @@ export const CodeBlock = memo(function CodeBlock({ language, code }: CodeBlockPr
         wrap={wrap}
         toggleWrap={() => setWrap(current => !current)}
       />
-      <SyntaxHighlighter
+      <HighlightedCode
         id={blockId}
         role="region"
         aria-label={`${displayLang} code${preview ? `, first ${PREVIEW_LINES} of ${lineCount} lines` : ''}`}
         tabIndex={wrap ? undefined : 0}
         language={displayLang}
-        useInlineStyles={false}
         showLineNumbers={lineCount > 3}
-        lineNumberStyle={{
-          color: 'var(--muted)',
-          fontSize: '0.78em',
-          paddingRight: '1em',
-          minWidth: '2.5em',
-          textAlign: 'right',
-          userSelect: 'none',
-        }}
         wrapLongLines={wrap}
-        customStyle={{ background: 'var(--surface)', margin: 0 }}
       >
         {preview ? excerpt : code}
-      </SyntaxHighlighter>
+      </HighlightedCode>
 
       {isLong && (
         <button

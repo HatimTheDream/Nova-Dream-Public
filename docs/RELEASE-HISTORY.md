@@ -9,6 +9,7 @@ Dates come from changelog headings. Where absent, the first verified source date
 
 | Name | Exact version | Exact build | Record | Update | Date | Build label |
 | --- | --- | --- | --- | --- | --- | --- |
+| Nova Dream 4.0 | 2.36.0 | 1.0.441 | Changelog and build | First Draft | 2026-12-14 | Build 441 |
 | Nova Dream 4.0 | 2.35.7 | 1.0.440 | Changelog and build | Reconnect | 2026-12-14 | Build 440 |
 | Nova Dream 4.0 | 2.35.6 | 1.0.439 | Changelog and build | Browser Desk | 2026-12-14 | Build 439 |
 | Nova Dream 4.0 | 2.35.5 | 1.0.438 | Changelog and build | Clear Day | 2026-12-14 | Build 438 |

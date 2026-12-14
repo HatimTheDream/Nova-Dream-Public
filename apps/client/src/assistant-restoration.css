@@ -12,44 +12,6 @@
 .assistant-workspace .message-text { font-size: 16px; line-height: 1.65; }
 .assistant-workspace .dc-reply-markdown p,.assistant-workspace .dc-reply-markdown li { font-size:inherit; line-height:inherit; }
 .assistant-workspace .message-author { font-size: 12px; margin-bottom: 8px; }
-.assistant-workspace .assistant-welcome { padding: 16px 0; }
-.assistant-workspace .assistant-welcome>img { width: 92px; height: 92px; margin-bottom: 14px; }
-.assistant-workspace .assistant-welcome h1 { font-size: calc(clamp(23px, 2.2vw, 30px) * var(--interface-text-scale)); line-height:1.2; text-wrap:balance; }
-.assistant-workspace .assistant-welcome p { margin-top: 10px; font-size: calc(15px * var(--interface-text-scale)); line-height:1.5; text-wrap:balance; }
-.assistant-workspace .suggestions { margin-top: 20px; }
-.assistant-workspace .suggestions:has(> #day-brief-scope) { max-width:32rem; margin-inline:auto; flex-direction:row; }
-.assistant-workspace .suggestions small { flex-basis:100%; text-wrap:balance; color:var(--muted); font-size:calc(13px * var(--interface-text-scale)); line-height:1.5; }
-.assistant-workspace .suggestions button { display:inline-flex; align-items:center; gap:7px; }
-.assistant-workspace .suggestions button .e3-icon { color:var(--violet); }
-:root .assistant-welcome .suggestions > button[aria-describedby="day-brief-scope"] {
-  --button-fill:color-mix(in srgb,var(--soft-gold) 65%,var(--surface));
-  --button-edge:var(--selection-edge); --button-border:var(--selection-edge);
-}
-.assistant-workspace .suggestions button[aria-describedby="day-brief-scope"] .e3-icon { color:rgb(var(--accent-rgb)); }
-/* The draft grows independently of viewport height. Keep the actions and
-   scope note visible before spending the remaining room on the welcome art. */
-.conversation-reading:has(> .assistant-welcome) { container:welcome / size; }
-@container welcome (height < 375px) {
-  .assistant-workspace .assistant-welcome { padding:0; }
-  .assistant-workspace .assistant-welcome>img { display:none; }
-  .assistant-workspace .assistant-welcome .suggestions { margin-top:12px; }
-}
-@container welcome (width >= 480px) and (318px <= height < 375px) {
-  .assistant-workspace .assistant-welcome>img { display:block; width:60px; height:60px; margin-bottom:12px; }
-}
-@container welcome (height < 285px) {
-  .assistant-workspace .assistant-welcome>p { display:none; }
-  .assistant-workspace .assistant-welcome h1 { margin:0; }
-}
-@container welcome (height < 215px) {
-  .assistant-workspace .assistant-welcome h1 { position:absolute; clip-path:inset(50%); height:1px; overflow:hidden; }
-  .assistant-workspace .assistant-welcome .suggestions { margin-top:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
-  :root .assistant-workspace .assistant-welcome .suggestions button { width:100%; padding-inline:3px; min-width:0; justify-content:center; align-self:stretch; }
-  /* Decorative Nova icons set display inline. Give their space to the labels. */
-  .assistant-welcome .suggestions button > .e3-icon[aria-hidden=true] { display:none !important; }
-  .assistant-workspace .suggestions small { grid-column:1/-1; }
-  .assistant-workspace .suggestions small { line-height:1.35; }
-}
 .assistant-workspace .direct-agent-recipient { display:flex; padding:4px 14px 0; }
 :root .assistant-workspace .direct-agent-recipient .composer-control-button { display:inline-flex; gap:8px; width:auto; padding:0 10px; border-radius:12px; color:var(--violet); background:transparent; }
 :root .assistant-workspace .direct-agent-recipient .composer-control-label { display:inline-flex; font-weight:600; }
@@ -163,7 +125,6 @@
   .assistant-workspace .composer { padding: 7px; border-radius: 18px; }
   .assistant-workspace .composer-actions>.button-row { gap: 4px; }
   .assistant-workspace .history-status { align-items: flex-start; flex-direction: column; gap: 10px; }
-  .assistant-workspace .assistant-welcome>img { width: 76px; height: 76px; }
 }
 @media (max-width: 380px) {
   .assistant-workspace .composer-region { padding-inline: 4px; }

@@ -1,3 +1,9 @@
+## [2.36.0] - 2026-12-14 · Nova Dream 4.0 — First Draft
+
+- In a new Chat, choose a time budget and the tasks you want to include, or explore an idea from three different angles. Add a suggestion to your draft, review it and undo the addition without losing the original selection.
+- Find agents by name or role, return to your writing after checking a recipient, and see separate starting points for projects, team work and the host browser in Work.
+- Keep the writing controls reachable on small screens and reduce the download for formatted replies and code previews.
+
 ## [2.35.7] - 2026-12-14 · Nova Dream 4.0 — Reconnect
 
 - Keep writing when Assistant goes offline. See whether access is read-only or a status check failed, open details when needed, and check again without restarting the host.

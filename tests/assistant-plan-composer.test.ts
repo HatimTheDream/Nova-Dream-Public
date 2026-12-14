@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -74,7 +74,26 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
   let storageFull = false;
   // This fixture models an already acknowledged draft. The real retained-save
   // tests cover dirty/in-flight saves, conflicts and unknown acknowledgements.
-  const journal = { get value() { return draft; }, revision: 1, dirty: false, saving: false, submitBlocked: false, retainForNavigation: () => true, change(update: Draft | ((value: Draft) => Draft)) { draft = typeof update === 'function' ? update(draft) : update; return !storageFull; }, flush: async () => {}, flushForSubmit: async () => ({ value: structuredClone(draft), revision: journal.revision, epoch: 'epoch' }) };
+  const journal = {
+    get value() { return draft; },
+    epoch: 'epoch', revision: 1, dirty: false, saving: false, submitBlocked: false,
+    retainForNavigation: () => true,
+    change(update: Draft | ((value: Draft) => Draft)) {
+      draft = typeof update === 'function' ? update(draft) : update;
+      return !storageFull;
+    },
+    flush: async () => {},
+    flushForSubmit: async () => ({ value: structuredClone(draft), revision: journal.revision, epoch: journal.epoch }),
+  };
+  // Commit a controlled field before layout effects. Journal changes between
+  // renders intentionally do not change the DOM seen by an earlier handler.
+  const frames: (() => void)[] = [];
+  const field = {
+    value: '', isConnected: true, focused: false, scrollTop: 0, scrollHeight: 120,
+    selectionStart: 0, selectionEnd: 0, closest: () => null, getClientRects: () => [{}],
+    focus() { this.focused = true; },
+    setSelectionRange(start: number, end: number) { this.selectionStart = start; this.selectionEnd = end; },
+  };
   let admission: 'pending' | 'accepted' | 'rejected' | 'unknown' = 'pending';
   let release!: () => void;
   let gate = new Promise<void>(resolve => { release = resolve; });
@@ -85,7 +104,7 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
     window: { visualViewport: null },
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { if (storageFull) throw Error('Browser storage is full'); storage.set(key, value); }, removeItem: (key: string) => storage.delete(key) },
     matchMedia: () => ({ matches: true }),
-    requestAnimationFrame: (run: () => void) => { run(); return 0; },
+    requestAnimationFrame: (run: () => void) => frames.push(run),
     fetch: async (path: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)); calls.push({ path, body });
       if (path === '/api/commands') { savedDrafts.set(body.entityId, structuredClone(body.payload)); return new Response(JSON.stringify({ id: body.entityId, revision: 2, value: body.payload })); }
@@ -120,7 +139,16 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
     let tree: any;
     for (let pass = 0; pass < 10; pass++) {
       state.index = 0; tree = (outer.type as any)({ ...outer.props, controller, journal, draftId: currentDraftId });
+      const input = nodes(tree).find(n => n.type === 'textarea' && n.props.id === 'assistant-draft');
+      if (input) {
+        input.props.ref.current = field;
+        if (field.value !== input.props.value) {
+          field.value = input.props.value;
+          field.setSelectionRange(field.value.length, field.value.length);
+        }
+      }
       for (const commit of state.layout.splice(0)) commit();
+      for (const run of frames.splice(0)) run();
       if (!state.effects.length) return tree;
       while (state.effects.length) state.effects.shift()!();
     }
@@ -137,7 +165,22 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
     assert.ok(menu); return nodes(menu.props.children(() => {})).filter(node => node.props?.role === 'menuitemradio');
   };
   return {
-    get draft() { return draft; }, captured, storage, calls, submitted, savedDrafts, render,
+    get draft() { return draft; }, captured, storage, calls, submitted, savedDrafts, render, field, file,
+    welcome() {
+      const welcome = nodes(render()).find(node => node.type?.name === 'AssistantWelcome');
+      assert.ok(welcome, 'Expected the new conversation welcome');
+      return welcome.props as { blocked: boolean; insert: (text: string, expected: Draft) => boolean; undo?: () => void };
+    },
+    project(id: string) {
+      props.snapshot.projects.push({ id, revision: 1, value: { name: id, space: 'chat', purpose: '' } });
+    },
+    offline() { controller.statusRead = 'error'; },
+    pendingSave() {
+      Object.assign(journal, { submitBlocked: true, pending: {
+        requestId: 'prior-save', epoch: journal.epoch, kind: 'draft', entityId: currentDraftId,
+        expectedRevision: journal.revision, payload: structuredClone(draft),
+      } });
+    },
     modeOptions,
     hasChip() { return nodes(render()).some(node => node.props?.className === 'work-mode-chip'); },
     selectMode(mode: WorkMode) { const option = modeOptions().find(node => node.key === mode); assert.ok(option); assert.equal(option.props.disabled, false); option.props.onClick(); },
@@ -222,6 +265,180 @@ function assertConsumed(f: ReturnType<typeof fixture>) {
   assert.equal(f.hasChip(), false, 'the sent feature must not remain as a composer chip');
   assert.equal(f.modeOptions().some(option => option.props['aria-checked']), false, 'the + menu must not imply a consumed feature applies to the next message');
 }
+
+const newChat = (t: TestContext) => fixture(t, 'new', false, undefined, 'chat');
+
+test('a starter appends offline without replacing selected writing, attachments or the chosen project', t => {
+  const f = newChat(t);
+  f.offline();
+  f.project('studio');
+  f.edit({ title: 'Workshop', text: 'Keep these notes.', projectId: 'studio', attachments: [f.file] });
+  const original = structuredClone(f.draft), prompt = 'Help me choose a first step.';
+  const welcome = f.welcome();
+  f.field.setSelectionRange(5, 10);
+  assert.equal(welcome.blocked, false);
+  assert.equal(welcome.insert(prompt, f.draft), true);
+  const after = f.welcome();
+  assert.deepEqual(f.draft, { ...original, text: original.text + '\n\n' + prompt });
+  assert.ok(f.field.focused);
+  assert.deepEqual([f.field.selectionStart, f.field.selectionEnd], [f.draft.text.length, f.draft.text.length]);
+  assert.equal(f.field.scrollTop, f.field.scrollHeight);
+  assert.ok(after.undo);
+  f.field.focused = false;
+  after.undo();
+  assert.deepEqual(f.draft, original);
+  assert.equal(f.welcome().undo, undefined);
+  assert.ok(f.field.focused);
+  assert.deepEqual([f.field.selectionStart, f.field.selectionEnd], [5, 10]);
+  assert.equal(f.calls.length, 0);
+});
+
+test('starter limits include the separator and a duplicate does not dirty an unchanged draft', t => {
+  const f = newChat(t);
+  const prompt = 'First step';
+  f.edit({ text: prompt });
+  const original = f.draft;
+  assert.equal(f.welcome().insert(prompt, original), false);
+  assert.equal(f.draft, original);
+  const limit = 100_000 - prompt.length - 2;
+  f.edit({ text: 'x'.repeat(limit + 1) });
+  const tooLong = f.draft;
+  assert.equal(f.welcome().insert(prompt, tooLong), false);
+  assert.ok(f.draft === tooLong);
+  f.edit({ text: 'x'.repeat(limit) });
+  assert.equal(f.welcome().insert(prompt, f.draft), true);
+  assert.equal(f.draft.text.length, 100_000);
+  assert.equal(f.calls.length, 0);
+});
+
+test('a stale starter cannot replace newer journal writing or move a brief to another project', t => {
+  const f = newChat(t);
+  f.project('one'); f.project('two');
+  f.edit({ projectId: 'one' });
+  const beforeTyping = f.draft, first = f.welcome();
+  f.edit({ text: 'New writing before the render.' });
+  const beforeSwitch = f.draft;
+  assert.equal(first.insert('Suggestion', beforeTyping), false);
+  assert.equal(f.draft, beforeSwitch);
+  const second = f.welcome();
+  f.edit({ projectId: 'two' });
+  const changed = f.draft;
+  assert.equal(second.insert('Project one tasks', beforeSwitch), false);
+  assert.equal(f.welcome().insert('Project one tasks', beforeSwitch), false);
+  assert.equal(f.draft, changed);
+  f.edit({ projectId: 'missing-project' });
+  const missing = f.welcome();
+  assert.equal(missing.blocked, true);
+  assert.equal(missing.insert('Suggestion', f.draft), false);
+  assert.equal(f.calls.length, 0);
+});
+
+test('a starter cannot overwrite text still being composed or edit a detached field', t => {
+  const f = newChat(t);
+  const before = f.draft, starter = f.welcome();
+  f.field.value = 'Still composing';
+  assert.equal(starter.insert('Suggestion', before), false);
+  assert.equal(f.field.value, 'Still composing');
+  f.field.value = before.text;
+  f.field.isConnected = false;
+  assert.equal(starter.insert('Suggestion', before), false);
+  assert.equal(f.draft, before);
+  assert.equal(f.calls.length, 0);
+});
+
+test('a queued starter focus cannot move the caret after the editor becomes blocked', t => {
+  const f = newChat(t);
+  assert.equal(f.welcome().insert('Start here.', f.draft), true);
+  const changed = f.draft;
+  f.pendingSave();
+  // React commits both changes before the next animation frame.
+  assert.equal(f.welcome().blocked, true);
+  assert.equal(f.field.focused, false);
+  assert.equal(f.field.scrollTop, 0);
+  assert.equal(f.draft, changed);
+  assert.equal(f.calls.length, 0);
+});
+
+test('a late Undo cannot discard newer writing or a deliberate feature selection', t => {
+  const f = newChat(t);
+  assert.equal(f.welcome().insert('Start here.', f.draft), true);
+  const first = f.welcome().undo;
+  assert.ok(first);
+  f.edit({ text: f.draft.text + ' Also check the venue.' });
+  const typed = f.draft;
+  first();
+  assert.equal(f.draft, typed);
+  assert.equal(f.welcome().insert('Try this.', f.draft), true);
+  const second = f.welcome().undo;
+  assert.ok(second);
+  f.selectMode('research');
+  const changed = f.draft;
+  second();
+  assert.equal(f.draft, changed);
+  assert.equal(f.draft.workMode, 'research');
+  assert.equal(f.calls.length, 0);
+});
+
+test('an unconfirmed save blocks the starter handler as well as its control', t => {
+  const f = newChat(t);
+  const before = f.draft, open = f.welcome();
+  f.pendingSave();
+  const welcome = f.welcome();
+  assert.equal(welcome.blocked, true);
+  assert.equal(open.insert('Add a task.', before), false);
+  assert.equal(welcome.insert('Add a task.', before), false);
+  assert.equal(f.draft, before);
+  assert.equal(f.calls.length, 0);
+});
+
+test('a pending first send blocks a starter before the next render', async t => {
+  const f = newChat(t);
+  const before = f.draft, starter = f.welcome();
+  await f.send();
+  assert.equal(starter.insert('Another topic.', before), false);
+  assert.equal(f.draft, before);
+  await f.finish('accepted');
+  assert.equal(f.submitted.length, 1);
+  assert.equal(f.submitted[0].text, before.text);
+});
+
+test('a retained first send blocks the starter and keeps the exact receipt for retry', async t => {
+  const f = newChat(t);
+  const before = f.draft, open = f.welcome();
+  await f.send();
+  const key = 'e3:start-chat:device', receipt = f.storage.get(key);
+  assert.ok(receipt);
+  await f.finish('unknown');
+  // The synchronous submit latch is now released. The next render has not run.
+  assert.equal(open.insert('Another topic.', before), false);
+  f.remount();
+  const retained = f.welcome();
+  assert.equal(retained.blocked, true);
+  assert.equal(retained.insert('Another topic.', before), false);
+  assert.equal(f.storage.get(key), receipt);
+  assert.equal(f.draft, before);
+  assert.equal(f.submitted.length, 1);
+});
+
+test('a consumed feature remains protected from starters until its original send settles', async t => {
+  const f = fixture(t, 'new', false, undefined, 'research');
+  const original = f.welcome();
+  assert.equal(original.blocked, true);
+  assert.equal(original.insert('New question.', f.draft), false);
+  await f.send();
+  assertConsumed(f);
+  const pending = f.welcome();
+  assert.equal(pending.blocked, true);
+  assert.equal(pending.insert('New question.', f.draft), false);
+  assert.deepEqual(f.draft, f.captured);
+  await f.finish('accepted');
+  assertConsumed(f);
+  assert.equal(f.welcome().insert('New question.', f.draft), true);
+  assert.equal(f.draft.workMode, 'chat');
+  assert.equal(f.draft.text, 'New question.');
+  assert.equal(f.submitted.length, 1);
+  assert.equal(f.submitted[0].workMode, 'research');
+});
 
 for (const mode of featureModes) {
   for (const kind of ['existing', 'queue', 'new'] as const) {

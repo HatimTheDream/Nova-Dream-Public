@@ -69,7 +69,7 @@ import { ConversationAccountPanel, useConversationAccount } from './Conversation
 import { UserRound } from './icons';
 import { TaskPrompt, TaskReturn, type TaskChatProps } from './TaskPrompt';
 import { changeTaskPrompt, matchesTaskReceipt, ownsTaskPrompt, resolveTask, submittedTask, taskReplyKey, type TaskChatSource, type TaskReceipt } from './task-chat';
-import { planDayBrief } from './assistant-day';
+import { useDraftStarter } from './useDraftStarter';
 import type { MessagePin } from '../../../packages/domain/message-pins';
 import type { ConversationHistory } from '../../../packages/domain/assistant';
 import { SidebarRow } from './SidebarRow';
@@ -91,7 +91,8 @@ import { AssistantRunHistory, focusConversationQuestion } from './AssistantRunHi
 import { transcriptCacheKey, transcriptPositionKey } from './transcript-position';
 import { useTranscriptScroll } from './useTranscriptScroll';
 import { VoicePanel } from './VoicePanel';
-import { NovaAssistantMark } from './NovaAssistantMark';
+import { AssistantWelcome } from './AssistantWelcome';
+import { AssistantRecipients } from './AssistantRecipients';
 import type { AppIconChoice } from '../../../packages/domain/contracts';
 import { groupVoiceMessages, voiceHistoryMessages, type TranscriptMessage } from './voice-transcript';
 import { VoiceMessage } from './VoiceMessage';
@@ -423,6 +424,9 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     const fit = () => {
       if (viewport.scale === 1) pane.style.setProperty('--chat-height', viewport.height + 'px');
       else pane.style.removeProperty('--chat-height');
+      const field = textarea.current;
+      if (field && field === document.activeElement && field.selectionStart === field.value.length)
+        field.scrollTop = field.scrollHeight;
     };
     fit();
     viewport.addEventListener('resize', fit);
@@ -484,6 +488,15 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     !conversation?.archived && !conversationWritePending(conversation) && journal.epoch === snapshot.epoch &&
     !deviceVoice.listening && !deviceVoice.reviewing && voiceState.phase === 'idle' &&
     dictation.phase === 'idle' && !dictation.preview;
+  const starter = useDraftStarter({
+    editor: textarea, draft, change: journal.change,
+    active: () => editorAlive.current && !submitting.current && !readLocal(`e3:start-chat:${snapshot.deviceId}`),
+    replace: text => dictatedDraft.current.replace(text), notice: setNotice,
+    blocked: !canQuotePage || !!source || !!conversation || filesPending || !!journal.conflict ||
+      controller.visible === false || controller.space !== 'chat' || !voiceEditor || workMode !== 'chat' ||
+      !!draft.idea || !!draft.refineSource || assistantSpace(draft) !== 'chat' ||
+      !!draft.projectId && !visibleProjects.some(item => item.id === draft.projectId && assistantSpace(item.value) === 'chat'),
+  });
   const quotePage = (text: string) => {
     const field = textarea.current;
     if (!canQuotePage || !field || field.value !== draft.text || !closePanel()) return;
@@ -770,8 +783,23 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   };
   const accountControl = useConversationAccount({ snapshot, connection: controller.connection, visible: controller.visible && !direct && controller.statusRead === 'ready', conversation: direct ? undefined : conversation, blocked: busy || !!active || callingHere || conversationWritePending(conversation) || !!conversation?.pendingResume || dictation.phase !== 'idle', onChange: async profileId => { if (conversation) await controller.selectAccount(conversation, profileId); } });
   const prerequisite = assistantPrerequisite(controller.connection, controller.statusRead, accountControl.status, accountControl.stale, direct ? undefined : conversation);
+  const taskPrompt = source && openSourceTask && clearTaskSource;
+  const inWelcome = !conversation && !taskPrompt;
+  const [choosing, setChoosing] = useState(false);
+  const recipients = controller.space === 'chat' && openAgentChat && (
+    <div className="recipient-picker">
+      <button type="button" className="composer-control-button composer-labeled-button recipient-open"
+        aria-label="Agents & groups" aria-haspopup="dialog" onClick={() => setChoosing(true)}>
+        <Users size={inWelcome ? 21 : 18}/>
+        <span className="composer-control-label"><span>Agents &amp; groups{inWelcome && <small>Choose a chat</small>}</span></span>
+      </button>
+    </div>
+  );
   const researchWorkflow = planReview?.kind === 'research' ? <Suspense fallback={null}><ResearchWorkflow key={`${snapshot.epoch}:${planReview.id}:${planReview.version}`} item={planReview} operations={operations} epoch={snapshot.epoch} connected={controller.statusRead === 'ready' && controller.connection.state === 'ready'} connectionGeneration={controller.connection.generation} questions={controller.questions?.items} ready={ready && !busy && !callingHere && !conversationWritePending(conversation) && conversation?.state === 'ready'} readOnly={!!conversation?.archived || !!reading} refresh={async () => { await controller.refresh(); if (conversation) await controller.loadHistory(conversation.id); }} stop={id => { if (id === active?.id) void cancel(); }} update={id => { if (id === active?.id) { setResearchUpdateId(id); textarea.current?.focus(); } }}/></Suspense> : null;
   return <div className={`assistant-workspace ${!groupTarget && (sidePanel || activityOpen) ? 'inspector-open' : ''}`}>
+    {choosing && openAgentChat && <AssistantRecipients snapshot={snapshot} groups={groups}
+      close={() => setChoosing(false)} onAgent={openAgentChat} onGroup={id => openGroup({ kind: 'group', groupId: id })}
+      create={newGroup} manage={onOpenApp && (() => onOpenApp({ module: 'agents' }))}/>}
     {organizingProject && snapshot.projects.find(item => item.id === organizingProject) && <ProjectOrganizationDialog snapshot={snapshot} project={snapshot.projects.find(item => item.id === organizingProject)!} close={() => setOrganizingProject(undefined)} refresh={refreshWorkspace}/>}
     <AssistantOrganizationRailFrame spaceSwitch={<AssistantSpaceSwitch value={controller.space} disabled={spaceSwitchDisabled} change={switchSpace}/>} newDraftLabel={controller.space === 'work' ? 'New work' : 'New chat'} open={organizationOpen} width={rail.width} setWidth={rail.setWidth} onToggle={toggleOrganization} onNewDraft={openNewDraft} onSearch={() => setSearchOpen(value => !value)}>
       <div className="organization original-organization-body">
@@ -806,7 +834,8 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
       {direct && conversation ? <><div className="conversation-header"><ChatTabs newDraftLabel="New chat" organizationOpen={organizationOpen} onToggleOrganization={toggleOrganization} onCreateConversation={openNewDraft} shortcutOwner={!reading && !groupTarget}/><div className="conversation-title"><strong>{conversation.title}</strong><span className="metadata">Read-only direct chat</span></div><button disabled={!!active || busy || conversation.archived} onClick={() => void controller.edit(conversation, { archived: true }).catch(keepError)}>Archive</button></div><DirectAgentStatus key={conversation.id} conversation={conversation} snapshot={snapshot} controller={controller} scope={{ epoch: snapshot.epoch, deviceId: snapshot.deviceId, windowId: retainedWindowId }} back={directBack} assign={busy || active ? undefined : assignFromChat}/></> : <>
       <div className="conversation-header"><ChatTabs newDraftLabel={controller.space === 'work' ? 'New work' : 'New chat'} organizationOpen={organizationOpen} onToggleOrganization={toggleOrganization} onCreateConversation={openNewDraft} shortcutOwner={!reading && !groupTarget}/><div className="conversation-title">{conversation ? <strong title={conversation.title}>{conversation.title}</strong> : <input aria-label="Conversation draft title" value={draft.title} onChange={e => journal.change(v => ({ ...v, title: e.target.value }))} maxLength={150}/>}<ConversationProjectControl snapshot={snapshot} draft={draft} conversation={conversation} blocked={!!journal.pending || !!journal.conflict || busy || !!active || conversationWritePending(conversation)} choose={id => { journal.change(value => ({ ...value, projectId: id })); }} edit={editProject} settings={() => setDialog('settings')}/></div><ConversationHeaderTools connectionDetails={() => openSettings('assistant')} visibilityBlocked={hiding => !conversation || conversationVisibilityBlocked(conversation, controller.operations, controller.removals, busy || hiding && callingHere, hiding)} blocked={!!active || busy || callingHere || conversationWritePending(conversation) || conversation?.state !== 'ready' || !conversation?.nativeId} edit={changes => controller.edit(conversation!, changes)} projects={visibleProjects} copyMessages={controller.history?.messages.length ? () => navigator.clipboard.writeText(controller.history!.messages.map(message => `${message.role}: ${message.authoredText ?? message.text}`).join('\n\n')) : undefined} conversation={conversation} conversations={controller.conversations} pins={pins} openVersion={openVersion} openPin={pin => { if (!setReading({ epoch: snapshot.epoch, conversationId: pin.conversationId, nativeId: pin.nativeId, messageId: pin.messageId, messageHash: pin.messageHash, role: pin.role })) return; rail.closeMobile(); setSidePanel(null); }} removePin={pin => controller.pinMessage(conversation!, { id: pin.messageId, role: pin.role, textHash: pin.messageHash, source: { nativeId: pin.nativeId } }, false).then(() => undefined)} settings={() => setDialog('settings')} sources={sourceCount || project || controller.memory?.entries.length ? () => setSidePanel({ kind: 'sources' }) : undefined} memory={() => setContextDialog({ kind: 'memory' })} exportDraft={exportDraft} runs={operations.length ? () => setSidePanel({ kind: 'history' }) : undefined} technical={conversation ? () => setContextDialog({ kind: 'technical' }) : undefined} queue={conversation && controller.queue?.some(q => q.conversationId === conversation.id) ? () => setQueueExpanded(true) : undefined} summary={{ space: controller.space, conversation, outputs: conversationFiles, sourceFiles, openFile, openFiles, addFiles, changes: openChanges, projectSettings: project ? () => editProject(project.id) : undefined, projectFolder: project?.value.workspace?.folder }} panelOpen={!!sidePanel || activityOpen} togglePanel={() => { if (sidePanel || activityOpen) closePanel(); else { workspace.dispatch({ type: 'visibility', visible: true }); rail.closeMobile(); } }}/></div>
       </>}
-      {controller.space === 'chat' && openAgentChat && <div className="direct-agent-recipient"><ComposerMenu kind="menu" label="Chat With An Agent" text="Chat With An Agent" placement="below" icon={<Users size={18}/>}>{close => <><button role="menuitem" onClick={() => { if (newGroup()) close(); }}><Users size={17}/>New Group</button>{groups.list.groups.filter(group => !group.archived && !group.trashed).map(group => <button key={group.id} role="menuitem" onClick={() => { if (openGroup({ kind: 'group', groupId: group.id })) close(); }}><Users size={16}/>{group.title}</button>)}{(snapshot.records?.agent ?? []).filter(agent => !agent.value.archived).map(agent => <button key={agent.id} role="menuitem" onClick={() => { if (openAgentChat(agent.id, agent.revision)) close(); }}>{agent.value.name}<small> · {agent.value.position || 'Saved agent'}</small></button>)}{!snapshot.records?.agent.some(agent => !agent.value.archived) && <p className="metadata">Create a saved agent in Team to open a direct chat.</p>}</>}</ComposerMenu>
+      {!inWelcome && recipients && <div className="direct-agent-recipient">
+        {recipients}
         {conversation && !direct && openSourceTask && <TaskReturn key={conversation.id} snapshot={snapshot} conversationId={conversation.id} operations={operations} open={openSourceTask}/>}
       </div>}
 <div className="conversation-scroll-region"><div className="conversation-reading" ref={setReadingParent} tabIndex={0} aria-label="Conversation history">
@@ -835,11 +864,9 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
           unavailable={busy || workMode !== 'chat' || !!retainedDispatch || filesPending || journal.submitBlocked || journal.epoch !== snapshot.epoch ||
             deviceVoice.listening || deviceVoice.reviewing || voiceState.phase !== 'idle' || dictation.phase !== 'idle' || !!dictation.preview}
           change={insertTaskPrompt} open={openSourceTask} close={() => { clearTaskSource(source); textarea.current?.focus(); }}/>
-          : <div className="assistant-welcome"><NovaAssistantMark choice={appIcon} width="92" height="92" alt="Nova at rest"/><h1>{controller.space === 'work' ? 'What would you like to get done?' : 'What’s On Your Mind?'}</h1><p>{controller.space === 'work' ? 'Bring a task. We’ll work through it together.' : 'Planning your day? Tell me how much time you have.'}</p><div className="suggestions">{controller.space==='work'?<><button onClick={newProject}>Open repository</button><button onClick={openTeam}>Team work</button><button onClick={()=>setSidePanel({kind:'browser'})}>Host browser</button></>:<>
-          <button aria-describedby="day-brief-scope" onClick={() => suggest(planDayBrief(snapshot, Date.now(), draft.projectId))}><List size={17}/>Plan My Day</button>
-          <button onClick={() => suggest('Help me develop this idea. Suggest one practical experiment and the biggest question to answer first. My idea is ')}><Target size={17}/>Explore An Idea</button>
-          <small id="day-brief-scope">Review up to 12 planned task titles and estimates {draft.projectId ? 'from this Chat project' : 'from Chat projects and tasks without a project'} before sending.</small>
-        </>}</div></div>}
+          : <AssistantWelcome {...starter} snapshot={snapshot} draft={draft} appIcon={appIcon}
+              work={controller.space === 'work'} recipients={recipients} project={newProject}
+              team={openTeam} browser={() => setSidePanel({ kind: 'browser' })}/>}
       </div>
       {(showLatest || controller.history?.hasNewer || controller.historyError) && conversation && <button className="jump-to-latest icon-button" aria-label="Latest messages" title="Latest messages" disabled={controller.loading} onClick={() => { scrollToLatest(); void controller.loadHistory(conversation.id, { latest: true }); }}><ArrowDown size={20}/></button>}</div>
       {!reading && !direct && <ModuleActionTray conversationId={conversation?.id} epoch={snapshot.epoch} deviceId={snapshot.deviceId} onOpenApp={onOpenApp} refreshWorkspace={async () => { await Promise.all([refreshWorkspace(), controller.refresh()]); }} working={!!active && active.state !== 'unknown'}/>}
@@ -882,7 +909,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
 
             </ComposerMenu><ComposerMenu label="Access / permissions" description={`${actualAccess ? accessLabels[actualAccess] : 'Access not confirmed'}${conversation?.pendingSettings?.permissionMode ? '; change awaiting confirmation' : ''}`} icon={<Shield size={20}/>} text={actualAccess ? accessLabels[actualAccess] : 'Access'} className="access-control">{() => <AccessDetails conversation={conversation} preference={accessPreference} blocked={!!active || busy || callingHere || conversationWritePending(conversation)} save={async mode => { if (conversation) return controller.edit(conversation, { permissionMode: mode }); if (!saveLocal(accessKey, mode)) throw Error('The access preference could not be saved.'); setAccessPreference(mode); }}/>}</ComposerMenu></div><div className="composer-tools-right">
             {conversation && !compactComposer && <ComposerMenu label="ChatGPT Account" icon={<UserRound size={20}/>} align="right">{close => <ConversationAccountPanel {...accountControl} openAccounts={() => { close(); openSettings('accounts'); }}/>}</ComposerMenu>}
-            <ComposerMenu label="Response settings" description={`${responseName}; ${effortLabel(response.thinking)} reasoning; ${response.fastMode === true ? 'Fast speed' : response.fastMode === false ? 'Standard speed' : response.fastMode === 'auto' ? 'Automatic speed' : 'Default speed'}${conversation?.pendingSettings ? '; change awaiting confirmation' : ''}`} icon={null} text={<><span className="response-model-name">{responseName}</span>{response.thinking && <em>{effortLabel(response.thinking)}</em>}<ChevronDown size={15}/></>} className="response-control" align="right">{() => <><ResponseControls models={controller.models} modelStatus={controller.modelStatus} retryModels={controller.retryModels} value={response} blocked={!!active || callingHere || conversationWritePending(conversation)} save={async next => { if (conversation) return controller.edit(conversation, next); if (!saveLocal(preferencesKey, next)) throw Error('The preferences could not be saved.'); setPreferences(next); }}/>{conversation && compactComposer && <ConversationAccountPanel {...accountControl}/>}</>}</ComposerMenu>
+            <ComposerMenu label="Response settings" description={`${responseName}; ${effortLabel(response.thinking)} reasoning; ${response.fastMode === true ? 'Fast speed' : response.fastMode === false ? 'Standard speed' : response.fastMode === 'auto' ? 'Automatic speed' : 'Default speed'}${conversation?.pendingSettings ? '; change awaiting confirmation' : ''}`} icon={null} text={<><span className="response-model-name">{compactComposer && !response.model ? 'Default' : responseName}</span>{response.thinking && <em>{effortLabel(response.thinking)}</em>}<ChevronDown size={15}/></>} className="response-control" align="right">{() => <><ResponseControls models={controller.models} modelStatus={controller.modelStatus} retryModels={controller.retryModels} value={response} blocked={!!active || callingHere || conversationWritePending(conversation)} save={async next => { if (conversation) return controller.edit(conversation, next); if (!saveLocal(preferencesKey, next)) throw Error('The preferences could not be saved.'); setPreferences(next); }}/>{conversation && compactComposer && <ConversationAccountPanel {...accountControl}/>}</>}</ComposerMenu>
             {!deviceVoice.open && <button
               className={`composer-control-button ${recording ? 'dictation-active' : ''}`}
               aria-label={dictationLabel}

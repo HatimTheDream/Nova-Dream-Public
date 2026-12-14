@@ -312,7 +312,16 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
       }
     } else if (!directNavigation.set(undefined, retainDirect, token)) { setDirectError(directNavigation.error); return false; }
     setDirectTarget(undefined); setDirectError(''); applyRoute(target.origin);
-    requestAnimationFrame(() => { const original = directFocus.current; if (original?.isConnected) original.focus(); else if (target.origin === 'agents') (document.getElementById(`direct-chat-hub-${target.recipient.agentId}`) ?? document.getElementById(`direct-chat-team-${target.recipient.agentId}`))?.focus(); });
+    requestAnimationFrame(() => {
+      const original = directFocus.current;
+      if (original?.isConnected) original.focus();
+      else if (target.origin === 'agents') {
+        const id = target.recipient.agentId;
+        (document.getElementById(`direct-chat-hub-${id}`) ?? document.getElementById(`direct-chat-team-${id}`))?.focus();
+      } else {
+        document.querySelector<HTMLButtonElement>('.assistant-workspace .recipient-open')?.focus({ preventScroll: true });
+      }
+    });
     return true;
   };
   const openContent = (id: string) => { if (!open('content')) return; setRecordTarget({ kind: 'content', id, nonce: crypto.randomUUID() }); };

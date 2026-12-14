@@ -71,11 +71,3 @@
 @media (max-width: 359px) {
   .assistant-workspace .conversation .composer-region { padding-inline: 6px; }
 }
-
-/* Once the user is writing, do not leave half a welcome prompt showing
-   through the narrow gap above the composer. */
-@container welcome (height < 132px) {
-  .conversation:has(#assistant-draft:not(:placeholder-shown), .dictation-recovery) .assistant-welcome:not(:focus-within) {
-    display: none;
-  }
-}

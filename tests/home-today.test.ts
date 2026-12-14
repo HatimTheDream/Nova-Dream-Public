@@ -4,7 +4,7 @@ import { defaultLayout, type Entity, type Snapshot, type Task } from '../package
 import type { TaskState } from '../packages/domain/tasks';
 import { homePlanChanges, homeQuickTask, homeTodayState, newHomePlan, readHomePlan, readHomeQuick, taskEstimate } from '../apps/client/src/home-today-state';
 import { createTaskActions, type TaskJournal } from '../apps/client/src/task-actions';
-import { planDayBrief } from '../apps/client/src/assistant-day';
+import { dayOptions, planDayBrief } from '../apps/client/src/assistant-day';
 
 const now = Date.parse('2026-10-19T23:00:00Z');
 const entity = <T>(id: string, value: T, revision = 1): Entity<T> => ({ id, value, revision, deviceId: 'fixture', updatedAt: new Date(now).toISOString() });
@@ -40,6 +40,66 @@ test('the day suggestion includes only planned unfinished titles and estimates f
  for (const id of [undefined,'work','deleted','unknown']) assert.doesNotMatch(planDayBrief(source, now, id), /work-only|removed|lost/);
  assert.doesNotMatch(planDayBrief(source, now, 'empty'), /Finish|other/);
  assert.deepEqual(source,original);
+});
+
+test('reviewed day options expose only titles and estimates, and use the selected time and tasks in Today order', () => {
+ const data = state(), projectId = 'private-project';
+ data.orders = [{ date: '2026-10-19', timezone: 'America/Los_Angeles', revision: 1, taskIds: ['omit', 'first-id', 'second-id'] }];
+ const title = 'Print "draft"\nthen file it';
+ const source = snapshot([
+  task('second-id', { projectId, title: 'Pack supplies' }),
+  task('first-id', { projectId, title, estimateMinutes: 45, notes: 'private note', dependencies: ['private-link'],
+   due: '2026-10-21', dueTime: '17:30', plannedTime: '14:00', timezone: 'Europe/Paris' }),
+  task('omit', { projectId, title: 'Excluded title', estimateMinutes: 80 }),
+  task('outside', { title: 'Different project', estimateMinutes: 90 }),
+ ], data);
+ source.projects = [entity(projectId, { name: 'Internal project', purpose: 'Private purpose' })];
+ const original = structuredClone(source);
+ const shown = dayOptions(source, now, projectId);
+ assert.deepEqual(shown.items, [
+  { id: 'omit', revision: 1, title: 'Excluded title', minutes: 80 },
+  { id: 'first-id', revision: 1, title, minutes: 45 },
+  { id: 'second-id', revision: 1, title: 'Pack supplies', minutes: 0 },
+ ]);
+ const selected = new Set(['second-id', 'outside', 'first-id']);
+ const text = planDayBrief(source, now, projectId, { shown, selected, time: 30 });
+ assert.match(text, /45 min estimated for 1 of 2 tasks\. I have 30 min\./);
+ assert.match(text, /up to 30 min on the first task/);
+ assert.deepEqual(text.split('\n').slice(1), ['• ' + JSON.stringify(title) + ' (45 min)', '• "Pack supplies"']);
+ assert.doesNotMatch(text, /Excluded|Different|private|Internal|first-id|second-id|2026-10-21|17:30|14:00|Paris|80 min|90 min/i);
+ assert.deepEqual(source, original);
+});
+
+test('unchecking all reviewed work shares no tasks, even when a time was supplied', () => {
+ const source = snapshot([task('hidden', { estimateMinutes: 55 })]);
+ const shown = dayOptions(source, now);
+ for (const time of [0, 15]) {
+  const empty = planDayBrief(source, now, undefined, { shown, selected: new Set(), time });
+  assert.doesNotMatch(empty, /hidden|55 min|•/);
+  assert.match(empty, /Leave my schedule unchanged/);
+  if (time) assert.match(empty, /^I have 15 min\. Ask what I want to finish today\./);
+  else assert.equal(empty, planDayBrief(snapshot([]), now));
+ }
+});
+
+test('a review must still match the exact revision, project, workspace, device, day and planning zone', () => {
+ const source = snapshot([task('same-title', { projectId: 'project' })]);
+ source.projects = [entity('project', { name: 'Project', purpose: '' })];
+ const shown = dayOptions(source, now, 'project');
+ const review = { shown, selected: new Set(['same-title']), time: 0 };
+ const brief = (s: Snapshot, at = now) => planDayBrief(s, at, 'project', review);
+ const changed = /plan changed/i;
+ assert.match(brief(source, Date.parse('2026-10-20T06:59:59Z')), /"same-title"/);
+ assert.throws(() => brief(source, Date.parse('2026-10-20T07:00:00Z')), changed);
+ assert.throws(() => brief({ ...source, tasks: [{ ...source.tasks[0], revision: 2 }] }), changed);
+ assert.throws(() => brief({ ...source, epoch: 'other' }), changed);
+ assert.throws(() => brief({ ...source, deviceId: 'another-device' }), changed);
+ // These changes preserve the visible titles and day. The old review is still out of scope.
+ assert.throws(() => planDayBrief(source, now, undefined, review), changed);
+ const otherZone = structuredClone(source);
+ otherZone.layout.value.timezone = 'America/Vancouver';
+ assert.equal(dayOptions(otherZone, now, 'project').date, shown.date);
+ assert.throws(() => brief(otherZone), changed);
 });
 
 test('the day brief calculates only the remaining estimates in Today order, including after reopening', () => {
@@ -82,6 +142,15 @@ test('the planning prompt totals only its visible tasks and uses the home day, i
  assert.match(before, /60 min estimated/);
  assert.doesNotMatch(before, /900|item22|item23|item24/);
  assert.equal(before.split('\n').length,13);
+ const shown = dayOptions(source, now);
+ assert.equal(shown.count, 15);
+ assert.equal(shown.items.length, 12);
+ const all = new Set(source.tasks.map(item => item.id));
+ assert.equal(planDayBrief(source, now, undefined, { shown, selected: all, time: 0 }), before);
+ const one = planDayBrief(source, now, undefined, { shown, selected: new Set(['item10', 'item22']), time: 60 });
+ assert.match(one, /this unfinished task\. 5 min estimated\. I have 60 min\./);
+ assert.match(one, /up to 5 min/);
+ assert.doesNotMatch(one, /first 12|item22|900/);
  assert.doesNotMatch(planDayBrief(source, Date.parse('2026-10-20T07:01:00Z')), /item/);
 });
 

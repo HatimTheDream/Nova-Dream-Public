@@ -3,7 +3,7 @@
 import { memo, Suspense, useId } from 'react';
 import { lazy } from '../../../preload-lazy';
 import ReactMarkdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { remarkReadGfm } from '../../../remark-read-gfm';
 import remarkBreaks from 'remark-breaks';
 import remarkUnderline from '../../processing/remarkUnderline';
 import { toSafeReplyUrl } from '../../processing/replyUrl';
@@ -11,7 +11,7 @@ import { RenderingFallback } from '../../../RenderingFallback';
 import '../../reply-markdown.css';
 
 const CodeBlock = lazy(() => import('./CodeBlock').then(module => ({ default: module.CodeBlock })));
-const assistantRemarkPlugins = [remarkGfm, remarkUnderline, remarkBreaks];
+const assistantRemarkPlugins = [remarkReadGfm, remarkUnderline, remarkBreaks];
 
 // The original streaming renderer balances unfinished fences for presentation.
 // The authored source is never changed by this display-only completion.
