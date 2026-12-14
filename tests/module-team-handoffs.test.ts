@@ -42,6 +42,39 @@ test('team tools retrieve only captured complete input without granting other mo
   assert.deepEqual(await f.service.invoke(f.input('team.handoffs.list')), listed);
 });
 
+test('a build agent loses task history when its live Tasks grant is revoked but retains project history', async t => {
+  const f = fixture(t);
+  const saveAgent = (access: AgentDesign['access'], expectedRevision: number) =>
+    f.store.mutate(f.device, {
+      requestId: randomUUID(), epoch: f.store.epoch, kind: 'agent', entityId: f.agent.id,
+      expectedRevision, payload: { ...f.agent.value, access },
+    });
+  const access = { tasks: 'edit', projects: 'edit' } as const;
+  const granted = saveAgent(access, f.agent.revision);
+  f.conversation.permissionMode = 'guarded';
+  f.store.internalWrite('team:conversation:' + f.conversation.id, {
+    ...f.binding, role: 'build', agentRevision: granted.revision, access,
+  });
+  const propose = (kind: string, changes: Record<string, unknown>) =>
+    f.service.invoke(f.input('records.save', { kind, expectedRevision: 0, changes }, true));
+  await propose('task', { title: 'Plan meeting', notes: 'Private agenda' });
+  await propose('project', { name: 'Design' });
+  const original = f.service.list(f.conversation.id);
+  const task = original.find(action => action.input.kind === 'task');
+  const project = original.find(action => action.input.kind === 'project');
+  assert(task?.state === 'pending' && project?.state === 'pending');
+  const read = (id?: string) => f.service.invoke(f.input('actions.read', id ? { id } : {}));
+  assert.deepEqual(await read(), original);
+  assert.deepEqual(await read(task.id), [task]);
+
+  saveAgent({ projects: 'edit' }, granted.revision);
+  assert.deepEqual(await read(task.id), []);
+  assert.deepEqual(await read(), [project]);
+  assert.deepEqual(await read(project.id), [project]);
+  assert.deepEqual(f.service.list(f.conversation.id), original);
+  assert.equal(f.assignedCalls, 0);
+});
+
 test('team tools reject foreign, future, uncaptured and revoked handoff references', async t => {
   const f = fixture(t), foreign = captureTeamHandoff(f.store, { epoch: f.store.epoch, teamId: randomUUID(), stage: 0, attempt: 1, operation: { ...f.prior, id: randomUUID() } });
   const future = captureTeamHandoff(f.store, { epoch: f.store.epoch, teamId: f.teamId, stage: 4, attempt: 1, operation: { ...f.prior, id: randomUUID() } });

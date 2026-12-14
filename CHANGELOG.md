@@ -1,3 +1,9 @@
+## [2.35.2] - 2026-12-14 · Nova Dream 4.0 — Review First
+
+- Review current and proposed settings together. See which device is affected, who receives an email and what an action will do, including on small screens with larger text.
+- Check an interrupted choice before retrying or cancelling. Preserve the original decision across reloads and coordinate open windows so a second choice cannot silently repeat the first.
+- Respect revoked agent access in saved action history. Hold device changes while Assistant is hidden and preserve uncertain results when status checks cannot confirm them.
+
 ## [2.35.1] - 2026-12-14 · Nova Dream 4.0 — Clear Inbox
 
 - Scan more mail with larger sender names, a single row menu and a compact selection bar. Return to the message you opened and keep your desktop reading pane preference.

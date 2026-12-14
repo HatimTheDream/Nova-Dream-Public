@@ -35,11 +35,15 @@ export function createSettingsOperations(store: Store): Record<string, Operation
       module: 'Settings',
       write: true,
       schema: changeSettings,
-      capture(input) {
+      capture(input, _owner, rememberBefore) {
         const current = store.readEntity('layout', 'layout');
         if (!current || current.revision !== input.expectedRevision) {
           throw new Fault(409, 'revision_conflict', 'Read the current settings before changing them.');
         }
+        // Save just the affected values from this exact revision, before an automatic
+        // change or a later edit makes the old values unavailable to the reviewer.
+        const keys = Object.keys(input.changes) as (keyof typeof current.value)[];
+        rememberBefore?.(Object.fromEntries(keys.map(key => [key, current.value[key]])));
         return { ...input, value: layoutSchema.parse({ ...current.value, ...input.changes }) };
       },
       preview: (input) => input.changes,

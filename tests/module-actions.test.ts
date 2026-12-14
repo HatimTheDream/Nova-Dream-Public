@@ -63,11 +63,40 @@ test('shared settings preserve unrelated values and reconcile a lost save withou
  const before=f.store.readEntity('layout','layout')!,mutate=f.store.mutate.bind(f.store);let writes=0,lose=true;
  f.store.mutate=(device,command)=>{const saved=mutate(device,command);writes++;if(lose){lose=false;throw Error('Lost settings response');}return saved;};
  const a=await f.invoke(f.input('settings.save',{expectedRevision:before.revision,changes:{theme:'dark'}}));assert.equal(a.state,'unknown');
+ assert.deepEqual(a.before,{theme:before.value.theme});
+ const stale=await f.decide({...a,revision:a.revision-1},'check');
+ assert.equal(stale.state,'unknown');
+ assert.equal(writes,1,'a check of an older revision cannot resume work');
  const changed=f.store.readEntity('layout','layout')!;assert.equal(changed.value.theme,'dark');assert.equal(changed.value.appIcon,'cream');assert.deepEqual(changed.value.nav,before.value.nav);assert.deepEqual(changed.value.widgets,before.value.widgets);
+ f.conversation.permissionMode = 'read-only';
+ await assert.rejects(f.decide(a, 'check'), /Access setting/);
+ assert.equal(f.service.list(f.conversation.id).find(row => row.id === a.id)?.state, 'unknown');
+ assert.equal(writes, 1);
+ f.conversation.permissionMode = 'workspace';
  const checked=await f.decide(a,'check');assert.equal(checked.state,'applied');assert.equal(f.store.readEntity('layout','layout')!.revision,changed.revision);
  await assert.rejects(f.invoke(f.input('settings.save',{expectedRevision:changed.revision,changes:{permissionMode:'full'}})));
  await assert.rejects(f.invoke(f.input('settings.save',{expectedRevision:changed.revision,changes:{}})));
  assert.equal(writes,2,'the second call replays its original Store receipt without a second revision');
+});
+
+test('an interrupted admission cannot apply a superseded pending proposal', async t => {
+  const f = fixture(t);
+  f.conversation.permissionMode = 'guarded';
+  const saved = f.store.readEntity('layout', 'layout')!;
+  const proposal = await f.invoke(f.input('settings.save', {
+    expectedRevision: saved.revision, changes: { theme: 'dark' },
+  }));
+  const request = { requestId: randomUUID(), epoch: f.store.epoch, actionId: proposal.id,
+    expectedRevision: proposal.revision, decision: 'apply' };
+  f.store.admit(f.device, request, { type: 'module-decision', ...request }, () => proposal);
+  for (const changed of [
+    { ...proposal, inputHash: 'e'.repeat(64) },
+    { ...proposal, revision: proposal.revision + 1 },
+  ]) {
+    f.store.internalWrite('modules:action:' + proposal.id, changed);
+    await assert.rejects(f.service.decide(f.device, request), /proposal changed/);
+    assert.deepEqual(f.store.readEntity('layout', 'layout'), saved);
+  }
 });
 test('source tools bind exact captured files and suppress late readings after their originating run is cancelled',async t=>{
  const f=fixture(t),file=f.store.upload(f.device,randomUUID(),f.store.epoch,'source.pdf',sourcePdf().toString('base64'));
@@ -128,13 +157,36 @@ test('review cancellation also cancels the provider preparation without sending,
  assert.equal((await f.decide(a,'cancel')).state,'cancelled');assert.equal(f.providerCalls.at(-1)[1].decision,'cancel');
  f.mailDelivery.confirm=async()=>{f.providerCalls.push(['send']);return {state:'uncertain'};};
  const b=await f.invoke(compose());assert.equal((await f.decide(b,'apply')).state,'unknown');await f.restart();
- const checked=await f.decide(f.service.list(f.conversation.id).find(a=>a.id===b.id)!,'check');assert.equal(checked.state,'applied');assert.equal(f.providerCalls.filter(c=>c[0]==='send').length,1);
+ const uncertain = f.service.list(f.conversation.id).find(a => a.id === b.id)!;
+ const lookup = f.mailDelivery.reconcile;
+ f.mailDelivery.reconcile = async () => { throw Error('offline'); };
+ assert.equal((await f.decide(uncertain, 'check')).state, 'unknown');
+ assert.equal(f.service.list(f.conversation.id).find(row => row.id === b.id)?.state, 'unknown');
+ f.mailDelivery.reconcile = lookup;
+ const checked=await f.decide(uncertain,'check');assert.equal(checked.state,'applied');assert.equal(f.providerCalls.filter(c=>c[0]==='send').length,1);
  assert.deepEqual(Object.keys(f.providerCalls.at(-1)[1]).sort(),['epoch','operationId']);
 });
 test('mail triage handles awaiting-confirmation and partial outcomes without claiming full success',async t=>{
  const f=fixture(t),input=f.input('inbox.organize',{action:'archive',targets:[{provider:'gmail',accountId:randomUUID(),generation:randomUUID(),threadId:'thread'}]});
  const a=await f.invoke(input);assert.equal(a.state,'pending');assert.equal((await f.decide(a,'apply')).state,'applied');
  f.mailTriage.confirm=async()=>({status:'partial',outcomes:[{state:'applied'},{state:'failed'}]});const b=await f.invoke({...input,toolCallId:randomUUID()});assert.equal((await f.decide(b,'apply')).state,'partial');
+});
+test('an interrupted preparation cannot restart after edit access is lost', async t => {
+ const f = fixture(t);
+ const prepare = f.mailDelivery.prepare;
+ f.mailDelivery.prepare = async () => { throw Error('offline'); };
+ const pending = await f.invoke(f.input('inbox.compose', {
+   accountId: randomUUID(), generation: randomUUID(), mode: 'draft',
+   message: { from: 'owner@example.test', to: [], subject: 'Kept', bodyText: 'Writing' },
+ }));
+ assert.equal(pending.state, 'unknown');
+ f.mailDelivery.prepare = prepare;
+ f.conversation.permissionMode = 'read-only';
+ await assert.rejects(f.decide(pending, 'check'), /Access setting/);
+ assert.equal(f.providerCalls.length, 0);
+ f.conversation.permissionMode = 'workspace';
+ assert.equal((await f.decide(pending, 'check')).state, 'pending');
+ assert.equal(f.providerCalls.length, 1);
 });
 test('preparation is deduplicated and late results never perform provider writes after access is revoked',async t=>{
  const f=fixture(t);let done!:()=>void,count=0;const wait=new Promise<void>(r=>done=r),prepare=f.mailDelivery.prepare;

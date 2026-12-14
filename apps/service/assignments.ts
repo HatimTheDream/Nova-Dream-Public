@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { computerControlGuidance } from '../../packages/domain/computer-control.js';
 import { agentMayUse } from '../../packages/domain/agent-capabilities.js';
 import type { ApprovalTarget } from './approvals.js';
-import type { ModuleInvocation } from '../../packages/domain/module-actions.js';
+import type { ModuleAction, ModuleInvocation } from '../../packages/domain/module-actions.js';
 import { assignmentStartSchema, assignmentStopSchema, assignmentAcknowledgeSchema, assignmentHoldsSlot, assignmentTerminal, type AssignmentAttempt, type AssignmentCapture, type AssignmentState } from '../../packages/domain/assignments.js';
 import { workerCapabilitiesSchema, workerReceiptSchema, workerStatusSchema, type WorkerIdentity, type WorkerReceipt, type WorkerStatus } from '../../packages/domain/worker.js';
 import { workerInputHash, workerNativeIdentity } from './worker-plugin/identity.js';
@@ -162,9 +162,23 @@ export class AssignmentService {
     if (!a.nativeSessionId) this.save({ ...a, nativeSessionId: input.nativeId });
     return { assignmentId: a.id, conversationId: a.id, operationId: a.id, deviceId: a.deviceId, guarded: true };
   }
+  private reviewPermissions(attemptId: string) {
+    const a = this.read(attemptId);
+    const current = this.store.readEntity('agent', a.agentId);
+    const mode = a.capture.plan.value.executionMode;
+    return (operation: string, input: Record<string, unknown>, write: boolean) =>
+      !a.connected && !(write && (mode === 'discussion' || mode === 'proposal')) &&
+      a.epoch === this.store.epoch && !!current && !current.value.archived &&
+      agentMayUse(a.capture.agent.value.access ?? {}, current.value.access ?? {}, operation, input, write) &&
+      this.sharedConversationRead(a, operation, input, write);
+  }
   canReviewModule(attemptId: string, operation: string, input: Record<string, unknown>, write: boolean) {
-    const a = this.read(attemptId), current = this.store.readEntity('agent', a.agentId);
-    return !a.connected && !(write && ['discussion','proposal'].includes(a.capture.plan.value.executionMode ?? '')) && a.epoch === this.store.epoch && !!current && !current.value.archived && agentMayUse(a.capture.agent.value.access ?? {}, current.value.access ?? {}, operation, input, write) && this.sharedConversationRead(a, operation, input, write);
+    return this.reviewPermissions(attemptId)(operation, input, write);
+  }
+  reviewableActions(attemptId: string, actions: ModuleAction[]) {
+    // One synchronous history read shares the same grants. Never cache them across requests.
+    const permitted = this.reviewPermissions(attemptId);
+    return actions.filter(a => a.assignmentId === attemptId && permitted(a.operation, a.input, true));
   }
   private sharedConversationRead(attempt: SavedAttempt, operation: string, input: Record<string, unknown>, write: boolean) {
     if (!attempt.autonomy) return true;

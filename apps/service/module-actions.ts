@@ -48,7 +48,30 @@ const sha=(value:unknown)=>createHash('sha256').update(canonical(value)).digest(
 function uuid(value:unknown){const s=sha(value);return `${s.slice(0,8)}-${s.slice(8,12)}-4${s.slice(13,16)}-a${s.slice(17,20)}-${s.slice(20,32)}`;}
 const stamp=()=>new Date().toISOString();
 const strip=(schema:z.ZodObject<any>)=>z.object(Object.fromEntries(Object.entries(schema.shape).filter(([key])=>!['requestId','epoch','writerId'].includes(key))) as any).strict();
-export type Operation={title:string;module:string;schema:z.ZodType;write?:boolean;external?:boolean;review?:boolean;ownerOnly?:boolean;capture?:(input:Record<string,any>,owner:{operationId:string;assignmentId?:string;conversationId:string;deviceId:string})=>Record<string,any>;preview?:(input:Record<string,any>)=>unknown;resultState?:(result:any)=>ModuleAction['state'];read?:(device:string,input:any,owner:{operationId:string;assignmentId?:string;conversationId:string})=>unknown|Promise<unknown>;run?:(action:ModuleAction)=>unknown|Promise<unknown>;prepare?:(action:ModuleAction)=>unknown|Promise<unknown>;confirm?:(action:ModuleAction,requestId:string)=>unknown|Promise<unknown>;cancel?:(action:ModuleAction,requestId:string)=>unknown|Promise<unknown>;check?:(action:ModuleAction,requestId:string)=>unknown|Promise<unknown>};
+type OperationOwner = { operationId: string; assignmentId?: string; conversationId: string; deviceId: string };
+
+export type Operation = {
+  title: string;
+  module: string;
+  schema: z.ZodType;
+  write?: boolean;
+  external?: boolean;
+  review?: boolean;
+  ownerOnly?: boolean;
+  capture?: (
+    input: Record<string, any>,
+    owner: OperationOwner,
+    rememberBefore?: (value: unknown) => void,
+  ) => Record<string, any>;
+  preview?: (input: Record<string, any>) => unknown;
+  resultState?: (result: any) => ModuleAction['state'];
+  read?: (device: string, input: any, owner: OperationOwner) => unknown | Promise<unknown>;
+  run?: (action: ModuleAction) => unknown | Promise<unknown>;
+  prepare?: (action: ModuleAction) => unknown | Promise<unknown>;
+  confirm?: (action: ModuleAction, requestId: string) => unknown | Promise<unknown>;
+  cancel?: (action: ModuleAction, requestId: string) => unknown | Promise<unknown>;
+  check?: (action: ModuleAction, requestId: string) => unknown | Promise<unknown>;
+};
 export type ModuleServices={store:Store;assistant:AssistantService;gateway:AssistantTransport;accounts:Accounts;calendar:CalendarService;calendarWrites:CalendarWriteService;crm:ContactCrm;mail:MailService;mailDelivery:MailDeliveryService;mailTriage:MailTriageService;assignments:AssignmentService;companions?:Companions;hostBrowser?:HostBrowser} & WorkspaceModuleServices;
 /** Model arguments never select an authority, device, epoch, conversation, or request receipt. */
 export class ModuleActions {
@@ -168,12 +191,20 @@ export class ModuleActions {
  private save(a:ModuleAction){return this.s.store.internalWrite('modules:action:'+a.id,{...a,revision:a.revision+1,updatedAt:stamp()});}
  private get(id:string){const a=this.s.store.internalRead<ModuleAction>('modules:action:'+id);if(!a||a.epoch!==this.s.store.epoch)throw new Fault(404,'module_action_missing','This action is unavailable.');return a;}
  private def(operation:string){const op=Object.hasOwn(this.operations,operation)?this.operations[operation]:undefined;if(!op)throw new Fault(400,'module_operation_missing','Use nova_read catalog to choose a supported operation.');return op;}
- private teamMayUse(conversationId:string,operation:string,input:Record<string,unknown>,write:boolean){
-  const binding=this.s.store.internalRead<TeamConversationAccess>('team:conversation:'+conversationId);if(!binding)return true;
-  const agent=this.s.store.readEntity('agent',binding.agentId);
-  if(binding.epoch!==this.s.store.epoch||!agent||agent.value.archived)return false;
-  if(operation==='team.review.submit')return write&&binding.role==='review';
-  return !(write&&binding.role!=='build')&&((operation==='team.handoffs.list'||operation==='team.handoffs.read'||operation==='team.reviews.read')?!write:agentMayUse(binding.access,agent.value.access??{},operation,input,write));
+ private teamPermissions(conversationId: string) {
+  const binding = this.s.store.internalRead<TeamConversationAccess>('team:conversation:' + conversationId);
+  if (!binding) return () => true;
+  const agent = this.s.store.readEntity('agent', binding.agentId);
+  if (binding.epoch !== this.s.store.epoch || !agent || agent.value.archived) return () => false;
+  return (operation: string, input: Record<string, unknown>, write: boolean) => {
+   if (operation === 'team.review.submit') return write && binding.role === 'review';
+   if (write && binding.role !== 'build') return false;
+   if (['team.handoffs.list', 'team.handoffs.read', 'team.reviews.read'].includes(operation)) return !write;
+   return agentMayUse(binding.access, agent.value.access ?? {}, operation, input, write);
+  };
+ }
+ private teamMayUse(conversationId: string, operation: string, input: Record<string, unknown>, write: boolean) {
+  return this.teamPermissions(conversationId)(operation, input, write);
  }
  private current(input:ModuleInvocation){
   if(this.closed||input.epoch!==this.s.store.epoch)throw new Fault(409,'workspace_changed','Reconnect to this workspace before using its tools.');
@@ -224,17 +255,11 @@ export class ModuleActions {
   if (!input.write && input.operation === 'actions.read') {
     const {id} = def.schema.parse(input.input) as {id?: string};
     const actions = owner.assignmentId ? this.listAssignment(owner.assignmentId) : this.list(owner.conversationId);
-    return actions.filter(action => {
-      if (id && id !== action.id) return false;
-      // Layout receipts include the entire merged record for replay. A revoked
-      // grant must not expose widgets from an earlier permitted request.
-      const layout = action.operation === 'settings.save' ||
-        (action.operation === 'records.save' && action.input.kind === 'layout');
-      if (!layout) return true;
-      return owner.assignmentId
-        ? this.s.assignments.canReviewModule(owner.assignmentId, action.operation, action.input, true)
-        : this.teamMayUse(owner.conversationId, action.operation, action.input, true);
-    });
+    // Recheck both captured and current grants, including direct ID lookups.
+    const selected = id ? actions.filter(action => action.id === id) : actions;
+    if (owner.assignmentId) return this.s.assignments.reviewableActions(owner.assignmentId, selected);
+    const permitted = this.teamPermissions(owner.conversationId);
+    return selected.filter(action => permitted(action.operation, action.input, true));
   }
   if(!input.write){const result=await def.read!(owner.deviceId,def.schema.parse(input.input),owner);this.current(input);
    if(input.operation.startsWith('team.handoffs.')||input.operation==='team.reviews.read'){const scope=this.teamHandoffs(owner),ids=input.operation==='team.handoffs.list'?(result as {handoffs:{id:string}[]}).handoffs.map(h=>h.id):[input.operation==='team.reviews.read'?(result as {operationId:string}).operationId:(result as {id:string}).id];if(ids.some(id=>!scope.ids.includes(id)))throw new Fault(403,'team_handoff_access','Access to this handoff changed before reading finished.');}
@@ -252,7 +277,7 @@ export class ModuleActions {
    const defaults=kind==='task'?{title:'',notes:'',status:'open',planned:'',due:'',timezone:zone}:kind==='project'?{name:'',purpose:'',attachments:[]}:kind==='routine'?{}:kind==='layout'?{}:blankRecord(kind as RecordKind,zone);
    before=current?.value;value={...value,id:entityId,changes:schemas[kind].parse({...defaults,...current?.value,...value.changes})};
   }
-  if(def.capture)value=def.capture(value,owner);
+  if (def.capture) value = def.capture(value, owner, prior => { before = prior; });
   const title=input.operation==='records.save'?`${value.expectedRevision?'Update':'Create'} ${value.kind}: ${String(value.changes.name??value.changes.title??(value.kind==='layout'?'Home & appearance':'Profile')).slice(0,150)}`:def.title;
   const a=this.save({id:actionId,epoch:input.epoch,conversationId:owner.conversationId,...(owner.assignmentId?{assignmentId:owner.assignmentId}:{}),operationId:owner.operationId,deviceId:owner.deviceId,operation:input.operation,input:value,inputHash,title,revision:0,createdAt:stamp(),updatedAt:stamp(),state:def.prepare?'preparing':'pending',phase:def.prepare?'prepare':undefined,external:!!def.external,before,preview:def.preview?def.preview(value):input.operation==='records.save'?value.changes:value} as ModuleAction);
   if(def.prepare)return this.tracked(a.id,()=>this.prepare(a));
@@ -307,41 +332,75 @@ export class ModuleActions {
   if(!this.teamMayUse(c.id,a.operation,a.input,true))throw new Fault(403,'team_agent_access','This team member no longer has permission for the proposed action.');
   return c;
  }
- async decide(device:string,raw:unknown){
-  const input=moduleDecisionSchema.parse(raw);if(input.epoch!==this.s.store.epoch)throw new Fault(409,'workspace_changed','Review this action after reconnecting.');
-  const a=this.get(input.actionId);this.reviewAccess(a,input.decision==='check');
-  const authorize=()=>{const c=this.reviewAccess(a);if(c.pendingSettings||(c.permissionMode??'read-only')==='read-only')throw new Fault(403,'workspace_read_only','Change this chat’s Access setting before applying edits.');};
-  if(input.decision==='check'){
-   if(a.state!=='unknown')return this.flights.get(a.id)??a;
-   return this.tracked(a.id,async()=>{
-    this.reviewAccess(a,true);const current=this.get(a.id),def=this.def(a.operation);if(current.state!=='unknown')return current;
-    try{
-     if(current.phase==='prepare')return this.prepare(current);
-     if(current.phase==='cancel')return this.cancel(current);
-     // Local services replay the original idempotency receipt. Provider checks
-     // only observe their original operation; they never resend uncertain writes.
-     if(!def.check){authorize();this.s.store.assertUpdateAdmission();}
-     const result=def.check?await def.check(current,uuid([a.id,'check',input.requestId])):await def.run!(current);
-     return this.result(current,result);
-    }catch(error){return this.failure(current,error);}
+ async decide(device: string, raw: unknown) {
+  const input = moduleDecisionSchema.parse(raw);
+  if (input.epoch !== this.s.store.epoch)
+   throw new Fault(409, 'workspace_changed', 'Review this action after reconnecting.');
+  const a = this.get(input.actionId);
+  this.reviewAccess(a, input.decision === 'check');
+  const authorize = () => { const c = this.reviewAccess(a); if (c.pendingSettings || (c.permissionMode ?? 'read-only') === 'read-only') throw new Fault(403, 'workspace_read_only', 'Change this chat’s Access setting before applying edits.'); };
+  if (input.decision === 'check') {
+   if (a.state !== 'unknown') return this.flights.get(a.id) ?? a;
+   return this.tracked(a.id, async () => {
+    this.reviewAccess(a, true);
+    const current = this.get(a.id), def = this.def(a.operation);
+    // A check may resume an interrupted phase. A stale check can only read the latest state.
+    if (current.state !== 'unknown' || current.revision !== input.expectedRevision) return current;
+    // An inconclusive lookup cannot establish that an earlier write failed.
+    if (current.phase === 'prepare') {
+      authorize();
+      this.s.store.assertUpdateAdmission();
+      return this.prepare(current);
+    }
+    if (current.phase === 'cancel') return this.cancel(current);
+    // Only local services replay the original idempotency receipt.
+    if (!def.check) {
+      authorize();
+      this.s.store.assertUpdateAdmission();
+    }
+    try {
+      const result = def.check
+        ? await def.check(current, uuid([a.id, 'check', input.requestId]))
+        : await def.run!(current);
+      return this.result(current, result);
+    } catch (error) {
+      // Unlike an offline provider, the local report store can prove
+      // that a finished review never wrote its immutable report.
+      if (error instanceof Fault && error.code === 'team_review_unconfirmed') {
+        return this.failure(current, error);
+      }
+      if (error instanceof Fault) throw error;
+      return current;
+    }
    });
   }
-  const admitted=this.s.store.admit(device,input,{type:'module-decision',...input},()=>{
-   const latest=this.get(a.id);
-   if(latest.revision!==input.expectedRevision||latest.state!=='pending')throw new Fault(409,'action_changed','Review the current saved action before applying it.');
-   if(input.decision==='apply')authorize();
+
+  const admitted = this.s.store.admit(device, input, { type: 'module-decision', ...input }, () => {
+   const latest = this.get(a.id);
+   if (latest.revision !== input.expectedRevision || latest.state !== 'pending')
+    throw new Fault(409, 'action_changed', 'Review the current saved action before applying it.');
+   if (input.decision === 'apply') authorize();
    return latest;
   });
-  const current=this.get(a.id);if(current.state!=='pending')return this.flights.get(a.id)??current;
-  if(input.decision==='cancel')return this.tracked(a.id,()=>this.cancel(admitted.value));
-  return this.apply(admitted.value,authorize);
+  const current = this.get(a.id);
+  if (current.state !== 'pending') return this.flights.get(a.id) ?? current;
+  // A saved admission is valid only for the proposal the owner actually reviewed.
+  if (current.revision !== admitted.value.revision || current.inputHash !== admitted.value.inputHash) {
+   throw new Fault(409, 'action_changed', 'This proposal changed. Review its latest details first.');
+  }
+  if (input.decision === 'cancel') return this.tracked(a.id, () => this.cancel(admitted.value));
+  return this.apply(admitted.value, authorize);
  }
- private async cancel(action:ModuleAction){
-  const a=this.save({...action,state:'applying',phase:'cancel'}),def=this.def(a.operation);
-  try{
-   if(def.cancel&&a.review)return this.result(a,await def.cancel(a,uuid([a.id,'cancel'])));
-   return this.save({...a,state:'cancelled',error:undefined});
-  }catch(error){return this.failure(a,error);}
+
+ private async cancel(action: ModuleAction) {
+  const a = this.save({ ...action, state: 'applying', phase: 'cancel' }), def = this.def(a.operation);
+  try {
+   if (def.cancel && a.review) return this.result(a, await def.cancel(a, uuid([a.id, 'cancel'])));
+   return this.save({ ...a, state: 'cancelled', error: undefined });
+  } catch (error) {
+   if (action.state !== 'unknown') return this.failure(a, error);
+   return this.save({ ...a, state: 'unknown', error: 'Cancellation is unconfirmed. Check the original request again.' });
+  }
  }
  acknowledgeAppAction(device:string,raw:unknown){
   const input=appActionReceiptSchema.parse(raw),a=this.get(input.actionId);

@@ -190,16 +190,34 @@ test('a late image hint wakes closed running and completed views after discovery
   }
 });
 
+test('an unrelated or duplicated review cannot surface in the current tray', async () => {
+  const proposal = { id: 'review', state: 'pending', revision: 1, conversationId: 'conversation', epoch: 'epoch' };
+  let items: any[] = [];
+  const app = host(ModuleActionTray, { conversationId: 'conversation', epoch: 'epoch', refreshWorkspace: async () => {} }, () => items);
+  try {
+    await app.flush();
+    for (const bad of [{ epoch: 'other' }, { conversationId: 'other' }, { assignmentId: 'other' }, {}]) {
+      items = [proposal, { ...proposal, ...bad, id: Object.keys(bad).length ? 'foreign' : proposal.id }];
+      await app.focus();
+      assert.equal(element(app.tree, node => node.type?.name === 'ActionCard'), undefined);
+      assert.ok(element(app.tree, node => node.props?.role === 'status'));
+    }
+    items = [proposal];
+    await app.focus();
+    assert.ok(element(app.tree, node => node.type?.name === 'ActionCard'));
+  } finally { app.close(); }
+});
+
 test('module-action discovery slows while empty and keeps pending checks and explicit refresh immediate', async () => {
   let items: any[] = [], workspaceReads = 0;
   const app = host(ModuleActionTray, { conversationId: 'conversation', epoch: 'epoch', refreshWorkspace: async () => { workspaceReads++; } }, () => items);
   try {
     await app.flush(); await app.advance(60000); assert.equal(app.calls.length, 3);
     assert.equal(workspaceReads, 0);
-    items = [{ id: 'action', state: 'pending', revision: 1 }];
+    items = [{ id: 'action', conversationId: 'conversation', epoch: 'epoch', state: 'pending', revision: 1 }];
     await app.focus(); const pending = app.calls.length; await app.advance(9000); assert.equal(app.calls.length, pending + 3);
     await app.visible(false); const hidden = app.calls.length; await app.advance(60000); assert.equal(app.calls.length, hidden);
-    items = [{ id: 'action', state: 'applied', revision: 2 }];
+    items = [{ id: 'action', conversationId: 'conversation', epoch: 'epoch', state: 'applied', revision: 2 }];
     const card = element(app.tree, node => node.type?.name === 'ActionCard');
     const refreshed = card.props.refresh(); await app.flush(); await refreshed;
     assert.equal(app.calls.length, hidden + 1, 'An explicit decision refresh does not wait for visibility or the idle timer');
@@ -215,7 +233,7 @@ test('an active assignment discovers new module reviews every three seconds with
   try {
     await app.flush(); await app.advance(10000); assert.equal(app.calls.length, 1);
     await app.update({ working: true }); assert.equal(app.calls.length, 2, 'Starting work refreshes before the old idle timer');
-    items = [{ id: 'review', state: 'pending', revision: 1 }];
+    items = [{ id: 'review', assignmentId: 'assignment', epoch: 'epoch', state: 'pending', revision: 1 }];
     await app.advance(3000); assert.equal(app.calls.length, 3);
     assert.equal(element(app.tree, node => node.type?.name === 'ActionCard').props.a.id, 'review');
     await app.update({ working: false });
@@ -227,10 +245,10 @@ test('an active assignment discovers new module reviews every three seconds with
 
 test('post-decision module refresh waits for fresh data after an in-flight read and rejects a previous conversation result', async () => {
   let reads = 0, resolve: ((value: unknown) => void) | undefined, workspaceReads = 0;
-  const pending = [{ id: 'review', state: 'pending', revision: 1 }];
+  const pending = [{ id: 'review', conversationId: 'conversation', epoch: 'epoch', state: 'pending', revision: 1 }];
   const app = host(ModuleActionTray, { conversationId: 'conversation', epoch: 'epoch', refreshWorkspace: async () => { workspaceReads++; } }, () => {
     reads++;
-    return reads === 2 || reads === 4 ? new Promise(accept => { resolve = accept; }) : reads === 3 ? [{ ...pending[0], state: 'applied', revision: 2 }] : pending;
+    return reads === 2 || reads === 4 ? new Promise(accept => { resolve = accept; }) : reads === 3 ? [{ ...pending[0], state: 'applied', revision: 2 }] : reads > 4 ? [{ ...pending[0], conversationId: 'next-conversation' }] : pending;
   });
   try {
     await app.flush(); await app.advance(3000);

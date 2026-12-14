@@ -54,3 +54,10 @@ export async function consumeAssistantAppAction(action: ModuleAction, window: Ap
   await window.acknowledge(action.id, outcome);
   });
 }
+
+export function isActiveReview(element: HTMLElement | null) {
+  if (!element?.isConnected || document.hidden || !document.hasFocus()) return false;
+  if (element.closest('[hidden],[inert]')) return false;
+  return !Array.from(document.querySelectorAll('dialog[open]'))
+    .some(dialog => !dialog.contains(element) && !dialog.closest('[hidden],[inert]'));
+}

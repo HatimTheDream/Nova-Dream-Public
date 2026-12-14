@@ -1,1 +1,229 @@
-.module-action-tray{min-height:0}.module-action details{margin:8px 0}.module-action details>summary{cursor:pointer;font-weight:600}.module-action dl{margin:8px 0}.module-action dl>div{display:grid;grid-template-columns:minmax(90px,25%) minmax(0,1fr);gap:12px;padding:5px 0}.module-action dt{color:var(--muted);font-size:.85rem}.module-action dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.module-action dd dl>div{display:block}.module-action ul{margin:0;padding-left:18px}.module-action .button-row{margin-top:8px}
+/* One scroll area for both the proposal and its controls. In chat it yields
+   space to the composer. Assignment history uses the full column width. */
+:root .approval-tray.module-action-tray {
+  container: module-actions / inline-size;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: min(42dvh, 380px);
+  margin: var(--space-2) auto;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-block: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  background: var(--surface);
+  box-shadow: none;
+  color: var(--text);
+  font-size: var(--text-secondary);
+  line-height: var(--leading-secondary);
+  overflow-wrap: anywhere;
+}
+:root .assistant-workspace .module-action-tray {
+  width: calc(100% - var(--space-2));
+  max-width: var(--assistant-reading-width);
+  margin-block: 0;
+}
+:root .module-action-tray > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--button-min-height);
+  padding: var(--space-2) var(--card-padding);
+  cursor: pointer;
+  list-style: none;
+  color: var(--text);
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+}
+.module-action-tray > summary::-webkit-details-marker { display: none; }
+.module-action-tray > summary::after {
+  content: "";
+  flex: none;
+  margin-inline-start: auto;
+  width: 8px;
+  height: 8px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.module-action-tray[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+.module-action-tray[open] > summary { border-bottom: 1px solid var(--line); }
+.module-action-tray > summary:hover { background: var(--canvas); }
+:root .module-action-tray > .approval-tray-content { max-height: none; overflow: visible; padding: 0; }
+:root .module-action-tray .module-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--card-padding);
+  font: inherit;
+}
+.module-action + .module-action { border-top: 1px solid var(--line); }
+.module-action .dc-action-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+.module-action .dc-action-heading h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-heading-sm);
+  line-height: var(--leading-heading-sm);
+  font-weight: 650;
+}
+.module-action .dc-action-status { color: var(--muted); font-weight: 550; }
+.module-action:is([data-state=pending],[data-state=partial],[data-state=unknown]) .dc-action-status { color: rgb(var(--accent-rgb)); }
+.module-action[data-state=applied] .dc-action-status { color: var(--green); }
+.module-action[data-state=failed] .dc-action-status { color: var(--danger); }
+:root .module-action-tray p { margin: 0; font-size: inherit; line-height: inherit; }
+.module-action .dc-action-pending, .module-preview .module-preview-context { color: var(--muted); }
+.module-action .dc-action-warning, .module-preview .module-preview-warning {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--control-radius);
+  background: color-mix(in srgb, var(--soft-gold) 62%, var(--surface));
+  color: var(--text);
+}
+.module-action-tray .dc-action-problem { color: var(--danger); }
+.module-action-tray > .approval-tray-content > .dc-action-problem { padding: var(--space-3) var(--card-padding); }
+
+/* Align names and values within the available card width, including a narrow
+   assignments panel on a wide display. Always show the complete change. */
+.module-preview {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.module-preview:empty { display: none; }
+.module-preview dl { margin: 0; }
+.module-preview > :is(.module-preview-fields,.module-preview-changes) > div {
+  display: grid;
+  grid-template-columns: minmax(100px, 22%) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  padding-block: 6px;
+}
+.module-preview dl > div + div { border-top: 1px solid var(--line); }
+.module-preview dt { color: var(--muted); }
+.module-preview dd { margin: 0; min-width: 0; color: var(--text); white-space: normal; }
+.module-preview ul { padding-inline-start: var(--space-4); margin: 0; }
+.module-preview :is(li + li, dd dl > div + div) { margin-block-start: var(--space-1); }
+.module-preview dd dl > div + div { border: 0; }
+.module-preview :is(.module-preview-value,.module-preview-before,.module-preview-after) {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.module-preview-changes dd:has(> .module-preview-before) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 0 var(--space-3);
+  align-items: start;
+}
+.module-preview-before { color: var(--muted); }
+.module-preview .module-preview-changes > .module-preview-short {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  background: var(--canvas);
+  border-radius: var(--control-radius);
+}
+.module-preview-short + .module-preview-short { margin-top: var(--space-1); }
+.module-preview-short dt { color: var(--text); font-weight: 550; }
+.module-preview .module-preview-short dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.module-preview-short :is(.module-preview-before,.module-preview-after) {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+.module-preview-short .module-preview-after {
+  background: var(--soft-gold);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--control-radius);
+}
+.module-preview-short .module-preview-arrow { font-size: 1.2em; }
+.module-preview-short svg { flex: none; }
+.module-preview-arrow { color: rgb(var(--accent-rgb)); }
+.module-preview-after { font-weight: 550; }
+.module-preview-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+:root .module-action .button-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--control-gap);
+  margin: 0;
+}
+:root .module-action .button-row:empty { display: none; }
+:root .module-action .button-row > button {
+  --button-depth: 0px;
+  --button-shadow-depth: 0px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--button-min-height);
+  padding: var(--space-2) var(--button-padding-x);
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  font-size: var(--type-control);
+  line-height: var(--leading-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+}
+:root .module-action .button-row .dc-action-primary {
+  --button-fill: var(--action);
+  background: var(--button-fill);
+  color: var(--action-ink);
+  font-weight: 650;
+}
+:root .module-action .button-row .text-button {
+  --button-fill: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 550;
+}
+:root .module-action .button-row .text-button:hover:not(:disabled) { background: var(--canvas); color: var(--text); }
+:root .module-action .button-row .dc-action-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--action) 85%, var(--soft-gold)); }
+:root .module-action-tray :is(button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:root .module-action-tray > summary:focus-visible { outline-offset: -4px; border-radius: var(--control-radius); }
+@container module-actions (max-width: 460px) {
+  :root .module-action-tray > summary, :root .module-action-tray .module-action { padding-inline: var(--space-3); }
+  .module-preview > :is(.module-preview-fields,.module-preview-changes) > div { grid-template-columns: minmax(0, 1fr); }
+  .module-preview-changes dd:has(> .module-preview-before) { grid-template-columns: minmax(0, 1fr); }
+  .module-action-tray .module-action .button-row > button { flex: 1 1 8em; }
+  .module-preview-changes > div:not(.module-preview-short) .module-preview-arrow { justify-self: start; transform: rotate(90deg); }
+}
+/* Keep every decision reachable with enlarged text and little vertical space.
+   Let the conversation scroll to the composer when both areas cannot fit. */
+:root .assistant-workspace .conversation:has(> .module-action-tray) {
+  overflow-y: auto;
+}
+@media (max-height: 560px) {
+  :root .assistant-workspace .conversation > .module-action-tray {
+    max-height: clamp(104px, calc(100dvh - 254px), 220px);
+  }
+}
+:root .assistant-workspace .conversation:has(> .module-action-tray) .conversation-scroll-region {
+  min-height: 84px;
+}
+@media (max-height: 770px) {
+  :root .assistant-workspace .module-action-tray {
+    max-height: min(34dvh, 240px);
+  }
+}

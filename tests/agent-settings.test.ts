@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -33,7 +33,7 @@ test('settings require a pinned grant, live access and Home access, including ge
   assert.equal(check(both, both, { widgets: [] }), true);
 });
 
-test('an assignment can propose dark mode, apply once after review and lose permission before another edit', async (t) => {
+async function assignmentFixture(t: TestContext, access: AgentAccess) {
   const dir = mkdtempSync(join(tmpdir(), 'nova-settings-'));
   const store = new Store(dir),
     epoch = store.epoch,
@@ -53,7 +53,7 @@ test('an assignment can propose dark mode, apply once after review and lose perm
     ...blankRecord('agent', 'UTC'),
     name: 'Studio helper',
     position: 'Designer',
-    access: design,
+    access,
   };
   const saveAgent = (access: AgentAccess, expectedRevision: number) =>
     store.mutate(device, {
@@ -64,7 +64,7 @@ test('an assignment can propose dark mode, apply once after review and lose perm
       expectedRevision,
       payload: { ...agent, access },
     });
-  saveAgent(design, 0);
+  saveAgent(access, 0);
   const plan = store.mutate(device, {
     epoch,
     requestId: randomUUID(),
@@ -110,6 +110,12 @@ test('an assignment can propose dark mode, apply once after review and lose perm
       decision: 'apply',
     });
   const saved = () => store.readEntity('layout', 'layout')!;
+  const ownerHistory = () => modules.listAssignment(attempt.id);
+  return { invoke, apply, saved, saveAgent, ownerHistory };
+}
+
+test('an assignment can propose dark mode, apply once after review and lose permission before another edit', async (t) => {
+  const { invoke, apply, saved, saveAgent } = await assignmentFixture(t, design);
   const before = saved();
   const catalog = (await invoke('catalog', {})) as { operations: { operation: string }[] };
   assert(catalog.operations.some((entry) => entry.operation === 'settings.save'));
@@ -121,10 +127,13 @@ test('an assignment can propose dark mode, apply once after review and lose perm
   const proposal = (await invoke('settings.save', edit, true, id)) as ModuleAction;
   assert.equal(proposal.state, 'pending');
   assert.deepEqual(proposal.preview, edit.changes);
+  assert.deepEqual(proposal.before, { theme: before.value.theme });
   assert.deepEqual(saved(), before);
   assert.equal((await apply(proposal)).state, 'applied');
   assert.deepEqual(saved().value, { ...before.value, theme: 'dark' });
-  await invoke('settings.save', edit, true, id);
+  const replay = (await invoke('settings.save', edit, true, id)) as ModuleAction;
+  assert.deepEqual(replay.before, proposal.before);
+  assert.equal(replay.state, 'applied');
   assert.equal(saved().revision, before.revision + 1);
   await assert.rejects(invoke('settings.save', edit, true), /current settings/);
   const change = (changes: object) =>
@@ -137,4 +146,30 @@ test('an assignment can propose dark mode, apply once after review and lose perm
   await assert.rejects(apply(pending));
   await assert.rejects(change({ theme: 'light' }));
   assert.equal(saved().value.theme, 'dark');
+});
+
+test('revoking Tasks hides its saved proposal from the assignment but preserves Settings and owner history', async (t) => {
+  const { invoke, saved, saveAgent, ownerHistory } = await assignmentFixture(t, {
+    ...design,
+    tasks: 'edit',
+  });
+  await invoke(
+    'records.save',
+    { kind: 'task', expectedRevision: 0, changes: { title: 'Plan meeting', notes: 'Private agenda' } },
+    true,
+  );
+  await invoke('settings.save', { expectedRevision: saved().revision, changes: { theme: 'dark' } }, true);
+  const original = ownerHistory();
+  assert.equal(original.length, 2);
+  const task = original.find((action) => action.input.kind === 'task');
+  const settings = original.find((action) => action.operation === 'settings.save');
+  assert(task?.state === 'pending' && settings?.state === 'pending');
+  assert.deepEqual(await invoke('actions.read', {}), original);
+  assert.deepEqual(await invoke('actions.read', { id: task.id }), [task]);
+
+  saveAgent(design, 1);
+  assert.deepEqual(await invoke('actions.read', { id: task.id }), []);
+  assert.deepEqual(await invoke('actions.read', {}), [settings]);
+  assert.deepEqual(await invoke('actions.read', { id: settings.id }), [settings]);
+  assert.deepEqual(ownerHistory(), original);
 });
