@@ -8,13 +8,14 @@ import {createInboxFollowups} from './dreamclaw/inbox-followups';
 import {nextFollowupProposal} from './dreamclaw/inbox-followups';
 import {keepCalendarTarget} from './calendar-target';
 import {createInboxFileJournal} from './dreamclaw/inbox-file-journal';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { AccountsState } from '../../../packages/domain/accounts';
 import type { Snapshot } from '../../../packages/domain/contracts';
 import { readLocal, request, saveLocal } from './api';
 import InboxPage from './dreamclaw/pages/Inbox';
 import { getInboxMailApi } from './dreamclaw/inbox-transport';
+import { checkInboxReview, prepareInboxSelection } from './dreamclaw/inbox-selection';
 import { createInboxWriting, InboxHostProvider, inboxFiles, type InboxHost, type InboxNotice } from './dreamclaw/inbox-host';
 import { createInboxTriageJournal } from './dreamclaw/inbox-triage-journal';
 import type { MailTriagePlan } from '../../../packages/domain/mail-triage';
@@ -24,6 +25,8 @@ import type { PageViewState } from './dreamclaw/types/missionControl';
 import './dreamclaw/styles.css';
 import './dreamclaw/inbox.css';
 import './dreamclaw/inbox-refinements.css';
+import './dreamclaw/inbox-reading.css';
+import './dreamclaw/inbox-compose.css';
 
 import { ModuleLoading } from './ModuleLoading';
 import type { InboxProps } from './OriginalInbox';
@@ -91,11 +94,21 @@ export default function InboxWorkspace({
   });
   const triageState = useStore(triage.store, state => state);
   const accountState = useRef<AccountsState | undefined>(initialAccounts);
+  const inboxRoot = useRef<HTMLDivElement>(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const displayedReadJob=useRef<Promise<unknown>|undefined>(undefined);
   const [showKeptWorkspace, setShowKeptWorkspace] = useState(false);
   const actionResult = (plan:MailTriagePlan) => ({plan,status:plan.status,message:plan.resultMessage??plan.summary,receipt:plan.receipt,errors:plan.errors});
   const deliveryStorageError = useStore(delivery.store, state => state.storageError);
   const live = useRef({ openSettings, openCalendar, snapshot, openContact, refresh }); live.current = { openSettings, openCalendar, snapshot, openContact, refresh };
+  const currentAccounts = () => mounted.current && live.current.snapshot.epoch === snapshot.epoch
+    && live.current.snapshot.deviceId === snapshot.deviceId ? accountState.current : undefined;
+  const visibleAccounts = () => inboxRoot.current && !inboxRoot.current.closest('[hidden], [inert]')
+    ? currentAccounts() : undefined;
   const preferencePrefix = `e3:original-inbox:${snapshot.deviceId}:${identity.id}:`;
   const [queryHandoff, setQueryHandoff] = useState<InboxSearchRequest>();
   const consumedQuery = useRef<string | undefined>(undefined);
@@ -109,7 +122,9 @@ export default function InboxWorkspace({
       if (!account) { setNotice({ severity: 'error', title: 'Refresh this mail account', body: 'Your writing remains in Inbox.' }); return; }
       setContactInput({ epoch: live.current.snapshot.epoch, source, messageId, generation: account.generation });
     },
-    portal, writing, delivery, files, triage, followups, source, epoch: snapshot.epoch, searchParams: new URLSearchParams(), view: readLocal<PageViewState>(preferencePrefix + 'view') ?? {},
+    portal, writing, delivery, files, followups, source, epoch: snapshot.epoch, searchParams: new URLSearchParams(), view: readLocal<PageViewState>(preferencePrefix + 'view') ?? {},
+    // The retained journal can outlive this workspace. Bind retry visibility to this mount only.
+    triage: { ...triage, check: id => checkInboxReview(id, visibleAccounts, triage) },
     patchPageView(_page, patch) { saveLocal(preferencePrefix + 'view', { ...readLocal<PageViewState>(preferencePrefix + 'view'), ...patch }); },
     preferences: {
       getItem(key) { try { return localStorage.getItem(preferencePrefix + key); } catch { return null; } },
@@ -145,18 +160,8 @@ export default function InboxWorkspace({
         await job;
       }, mailAssistant: {
       async senderState() { return {canManage:false}; },
-      async prepareSelection(input) {
-        // A deliberate toolbar/bulk action follows any read update already sent
-        // by this opening, so Mark unread cannot be overtaken by that update.
-        await displayedReadJob.current?.catch(()=>{});
-        const targets = input.targets.map(target => {
-          const account = accountState.current?.accounts.find(a => a.id === target.accountId);
-          if (!account || !['gmail','microsoft'].includes(target.provider)) throw new Error('This mail account changed. Refresh Inbox before reviewing it.');
-          return {...target,provider:target.provider as 'gmail'|'microsoft',generation:account.generation};
-        });
-        const action = input.action;
-        if (action==='unsubscribe'||action==='block-sender'||action==='unblock-sender') throw new Error('The original sender actions are still being connected. No mail was changed.');
-        return {success:true,plan:await triage.prepare({...input,action,targets})};
+      prepareSelection(input) {
+        return prepareInboxSelection(input, visibleAccounts, displayedReadJob.current, triage);
       },
       async apply(input) { return actionResult(await triage.act(input.planId,'apply',input.digest)); },
       async undo(input) { return actionResult(await triage.act(input.receiptId,'undo',input.digest)); },
@@ -182,10 +187,12 @@ export default function InboxWorkspace({
     void refresh(); const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 2500);
     return () => { active = false; clearInterval(timer); };
   }, [snapshot.epoch, snapshot.deviceId]);
-  return <InboxHostProvider host={{ ...host, scopeVersion, ...(queryHandoff ? { searchParams: new URLSearchParams({ search: queryHandoff.query }) } : {}) }}>
+  const storageWarning = storageError || deliveryStorageError || fileStorageError || triageState.storageError || followupState.storageError
+    ? 'Browser storage is full. Keep this window open to preserve your writing and mail status.' : undefined;
+  return <InboxHostProvider host={{ ...host, scopeVersion, storageWarning, ...(queryHandoff ? { searchParams: new URLSearchParams({ search: queryHandoff.query }) } : {}) }}>
     {contactInput && <MailContactDialog key={JSON.stringify(contactInput)} input={contactInput} journalKey={`e3:mail-contact:${snapshot.epoch}:${snapshot.deviceId}:${identity.id}:${JSON.stringify([contactInput.source, contactInput.messageId])}`} previousJournalKey={identity.previous ? `e3:mail-contact:${snapshot.epoch}:${snapshot.deviceId}:${identity.previous}:${JSON.stringify([contactInput.source, contactInput.messageId])}` : undefined} close={() => setContactInput(undefined)} refresh={refresh} opened={id => { setContactInput(undefined); openContact(id); }}/>}
-    <div className="dreamclaw-module dc-inbox-module">
-    {(connectionError || storageError || deliveryStorageError || fileStorageError || triageState.storageError || followupState.storageError) && <div className="inbox-host-notice" role="alert">{connectionError || 'Browser storage is full. Keep this window open to preserve your writing and mail status.'}</div>}
+    <div ref={inboxRoot} className="dreamclaw-module dc-inbox-module">
+    {(connectionError || storageWarning) && <div className="inbox-host-notice" role="alert">{connectionError || storageWarning}</div>}
     {notice && <div className="inbox-host-notice" role={notice.severity === 'error' ? 'alert' : 'status'}><span><strong>{notice.title}</strong> {notice.body}</span><button onClick={() => setNotice(undefined)} aria-label="Dismiss Inbox notice"><X size={18}/></button></div>}
     {Object.keys(followupState.records).length>0 && <details className="inbox-followup-history">
       <summary>Calendar follow-ups · {Object.keys(followupState.records).length}{Object.values(followupState.records).some(record=>record.pending)?' · check saved status':''}</summary>

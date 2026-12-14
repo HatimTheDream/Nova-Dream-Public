@@ -1,0 +1,149 @@
+/* A checkbox, the message and one menu remain separate focus and touch targets. */
+.dreamclaw-module .dc-inbox-list-pane { container:mail-list / inline-size; }
+.dreamclaw-module .dc-inbox-list-pane .dc-thread {
+  --hit:38px;
+  display:grid;
+  grid-template-columns:var(--hit) minmax(0,1fr) var(--hit);
+  align-items:center;
+  padding:5px 4px;
+  gap:0;
+  min-width:0;
+}
+.dreamclaw-module .dc-thread .dc-mail-row-select,
+:root .dreamclaw-module .dc-thread .dc-mail-row-actions > button {
+  --button-depth:0px; --button-shadow-depth:0px;
+  display:grid; place-items:center; cursor:pointer; color:var(--muted);
+  height:var(--hit); width:var(--hit); min-width:var(--hit); min-height:var(--hit);
+  margin:0; padding:0; background:transparent; border:0; box-shadow:none; border-radius:10px;
+}
+.dreamclaw-module .dc-thread .dc-mail-row-select input { width:17px; height:17px; margin:0; cursor:pointer; }
+.dreamclaw-module .dc-thread .dc-mail-row-actions { justify-self:end; }
+.dreamclaw-module .dc-thread .dc-mail-row-actions svg { width:18px; height:18px; }
+:root .dreamclaw-module .dc-thread .dc-mail-row-actions > button:is(:hover,[aria-expanded=true]),
+.dreamclaw-module .dc-thread .dc-mail-row-select:hover { color:var(--text); background:var(--raised); }
+:root .dreamclaw-module .dc-thread > button[data-inbox-thread] {
+  --button-depth:0px; --button-shadow-depth:0px;
+  display:grid; width:100%; min-width:0; height:auto; min-height:44px;
+  grid-template-columns:minmax(0,1fr) auto;
+  grid-template-areas:"sender date" "subject subject";
+  justify-content:stretch; align-content:center; align-items:baseline;
+  text-align:start; line-height:1.42; gap:2px 8px; margin:0; padding:3px 4px;
+  box-shadow:none; border:0; border-radius:0; background:transparent; text-transform:none; color:var(--text);
+}
+.dc-thread-identity { grid-area:sender; min-width:0; }
+.dc-thread-sender { display:flex; align-items:center; gap:6px; min-width:0; }
+.dc-thread-sender > :not(bdi) { flex:none; }
+.dc-thread-sender > [data-read-state=unread] { width:8px; height:8px; border-radius:50%; background:var(--focus); }
+.dc-thread-sender > [data-read-state=read] { position:absolute; width:1px; height:1px; overflow:hidden; }
+.dc-thread-sender svg { color:var(--focus); }
+.dc-thread bdi { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0; }
+.dreamclaw-module .dc-thread .dc-mail-sender { font-size:0.9375rem; font-weight:550; line-height:1.4; }
+.dc-thread-account, .dc-thread time, .dc-thread-count {
+  color:var(--muted); font-size:0.8125rem; font-weight:500; font-variant-numeric:tabular-nums;
+}
+.dc-thread time { grid-area:date; white-space:nowrap; }
+.dc-thread-content { grid-area:subject; min-width:0; }
+.dreamclaw-module .dc-thread .dc-mail-subject { color:var(--text); font-size:0.875rem; font-weight:500; }
+.dreamclaw-module .dc-thread[data-unread=true] :is(.dc-mail-sender,.dc-mail-subject) { font-weight:700; }
+.dc-thread-preview { color:var(--muted); font-weight:400; font-size:0.875rem; }
+.dc-thread[data-density=spacious] .dc-thread-preview { display:-webkit-box; white-space:normal; overflow-wrap:anywhere; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+.dreamclaw-module .dc-inbox-list-pane .dc-thread[data-density=spacious] { padding-block:12px; }
+.dc-thread[data-density=compact] .dc-thread-content { display:flex; align-items:baseline; gap:8px; }
+.dc-thread[data-density=compact] .dc-thread-preview { flex:1 1 0; }
+@container mail-list (max-width:480px) {
+  .dreamclaw-module .dc-inbox-list-pane .dc-thread { --hit:44px; padding-inline:0; }
+  .dc-thread[data-density=compact] .dc-thread-preview { display:none; }
+}
+@media (pointer:coarse) {
+  .dreamclaw-module .dc-inbox-list-pane .dc-thread { --hit:44px; }
+}
+@container mail-list (min-width:760px) {
+  :root .dreamclaw-module .dc-thread[data-density=compact] > button[data-inbox-thread] {
+    grid-template-areas:"sender subject date";
+    grid-template-columns:minmax(150px,24%) minmax(0,1fr) auto;
+    column-gap:16px;
+  }
+  .dc-thread[data-density=compact] .dc-thread-preview:not(:empty) { border-inline-start:1px solid var(--line); padding-inline-start:10px; }
+}
+.dreamclaw-module .dc-inbox-page-heading .dc-inbox-page-status,
+.dreamclaw-module :is(.dc-inbox-group-heading,.dc-inbox-page-range,.dc-inbox-select-page) {
+  font-size:0.8125rem; font-weight:500; line-height:1.4;
+}
+.dreamclaw-module .dc-inbox-page-heading .dc-inbox-page-status { letter-spacing:normal; }
+.dreamclaw-module .dc-inbox-page-heading h1 { line-height:1.25; }
+.dreamclaw-module .dc-inbox-list-toolbar .dc-inbox-select-page { cursor:pointer; min-width:36px; }
+.dreamclaw-module .dc-inbox-select-page input { width:17px; height:17px; margin:0; }
+@container mail-list (max-width:480px) {
+  .dreamclaw-module .dc-inbox-list-toolbar { padding:10px 10px 5px; }
+  .dreamclaw-module .dc-inbox-list-toolbar .dc-inbox-select-page { min-width:42px; min-height:44px; padding-left:3px; }
+  .dreamclaw-module .dc-inbox-list-toolbar .dc-inbox-select-page > span { position:absolute; width:1px; height:1px; clip-path:inset(50%); }
+  .dreamclaw-module .dc-inbox-list-toolbar [data-inbox-list-controls] :is(button,select) { min-height:40px; }
+}
+
+/* Selection tools never occupy a column of the thread list. */
+.dc-selection-bar {
+  position:relative; display:flex; align-items:center; flex-wrap:wrap;
+  width:100%; gap:4px; min-width:0; padding-left:8px; border-radius:12px;
+  background:var(--selection); color:var(--text); font-size:0.875rem; font-weight:600;
+}
+.dc-selection-bar > [role=status] { margin-right:auto; }
+:root .dreamclaw-module .dc-selection-bar :is(.dc-selection-actions > button,.dc-selection-tags > button),
+:root .dreamclaw-module .dc-selection-bar > button {
+  display:flex; align-items:center; justify-content:center; gap:5px; height:auto; min-height:44px; min-width:44px;
+  border:0; background:transparent; box-shadow:none; padding:5px 8px; color:var(--text);
+}
+.dreamclaw-module .dc-selection-bar .composer-control-label { display:inline; font-size:0.875rem; }
+.dreamclaw-module .dc-selection-tags .dc-tag-choices { right:0; left:auto; max-height:min(46dvh,420px); overflow:auto; }
+@container inbox-main (max-width:760px) {
+  .dreamclaw-module .dc-selection-tags > button > span:not(.dc-iconpark) { display:none; }
+  .dc-selection-bar { width:100%; }
+  .dc-inbox-page-identity > div:has(.dc-selection-bar) { display:block; }
+}
+
+.dreamclaw-module .dc-inbox-reader-pane .dc-inbox-reader-conversation-summary { font-size:0.8125rem; }
+:root .dreamclaw-module .dc-inbox-split[data-reading-layout=split] .dc-inbox-mobile-back { display:none; }
+:root .dreamclaw-module .dc-inbox-divider button[role=separator] {
+  width:100%; min-width:8px; height:100%; padding:0; border:0; background:transparent; box-shadow:none;
+}
+
+/* Keep previous, next, flag, reply and the menu on one small-screen line. */
+.dreamclaw-module .dc-inbox-reader-pane .dc-inbox-reader-meta { font-size:0.8125rem; letter-spacing:normal; text-transform:none; gap:6px; }
+.dreamclaw-module .dc-inbox-reader-meta > span { font-size:inherit; }
+.dreamclaw-module .dc-inbox-reader-pane .dc-inbox-reader-subject { font-size:1.125rem; line-height:1.35; overflow-wrap:anywhere; }
+.dreamclaw-module .dc-inbox-reader-pane :is(time,.dc-inbox-contact-link,[data-source-message] summary) { font-size:0.875rem; }
+.dreamclaw-module .dc-inbox-reader-pane .dc-inbox-reply-content :is(label,button,.dc-reply-recipients) { font-size:0.875rem; line-height:1.4; letter-spacing:normal; text-transform:none; }
+.dc-reply-recipients { margin-top:5px; overflow-wrap:anywhere; color:var(--muted); }
+.dc-reply-recipients bdi { color:var(--text); }
+.dc-reply-signature:empty { display:none; }
+@container inbox-main (max-width:800px) {
+  .dreamclaw-module .dc-inbox-reader-pane .dc-inbox-reader-header { padding:5px 6px 8px; }
+  .dreamclaw-module .dc-inbox-reader-header .dc-inbox-reader-header-content { gap:8px; }
+  .dreamclaw-module .dc-inbox-reader-header-content > div:first-child { gap:3px; padding-bottom:5px; }
+  .dreamclaw-module .dc-inbox-reader-header-content .dc-inbox-reader-actions { gap:2px; }
+  .dreamclaw-module .dc-inbox-reader-pane [data-inbox-reader-scroll] { padding:10px 12px; }
+  .dreamclaw-module .dc-inbox-reader-pane [data-source-message] { padding-block:4px; }
+  .dreamclaw-module .dc-inbox-reader-header .dc-iconpark svg { width:17px; height:17px; }
+}
+
+/* The owner must be able to read the exact sender, subject and destination before approval. */
+.dreamclaw-module .dc-mail-review [data-mail-action-status] {
+  overflow-wrap:anywhere; line-height:1.5;
+}
+.dreamclaw-module .dc-mail-review [data-mail-action-status] :is(div, p, li, summary, button) {
+  font-size:0.8125rem; line-height:1.5;
+}
+.dreamclaw-module .dc-mail-review [data-mail-action-status] .dc-review-subject { font-size:0.9375rem; }
+.dreamclaw-module .dc-mail-review [data-mail-action-status] h3 { font-size:1rem; }
+.dreamclaw-module .dc-mail-review [data-mail-action-status] header h3 + span {
+  font-size:0.75rem; letter-spacing:normal; text-transform:none;
+}
+.dreamclaw-module .dc-mail-review .dc-review-target > div:last-child { max-width:14rem; }
+@media (max-width:640px) {
+  .dreamclaw-module .dc-mail-review .dc-review-target { grid-template-columns:minmax(0,1fr); gap:6px; }
+  .dreamclaw-module .dc-mail-review .dc-review-target > div:last-child {
+    display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px;
+    text-align:start; max-width:none; padding-top:6px; border-top:1px solid var(--line);
+  }
+  .dreamclaw-module .dc-mail-review .dc-review-target > div:last-child > div { max-width:100%; }
+  .dreamclaw-module .dc-mail-review [data-mail-action-status] footer button { flex:1 1 auto; white-space:normal; }
+}

@@ -1,3 +1,9 @@
+## [2.35.1] - 2026-12-14 · Nova Dream 4.0 — Clear Inbox
+
+- Scan more mail with larger sender names, a single row menu and a compact selection bar. Return to the message you opened and keep your desktop reading pane preference.
+- See complete subjects and account details before confirming a change. A reconnected account cannot inherit a pending selection. Cancelling an untouched proposal leaves paused sync alone.
+- Keep the active field visible while composing, see storage warnings in the draft and return to the right reply mode. Skip background image requests for plain text mail.
+
 ## [2.35.0] - 2026-12-14 · Nova Dream 4.0 — Pick Up
 
 - Choose Ask Nova on a saved task to draft a first step or plan. Include notes only when you choose, undo the insertion and review the message before sending.

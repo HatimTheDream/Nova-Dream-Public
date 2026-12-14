@@ -29,6 +29,18 @@ export function selectInboxHydration<T extends { messageId: string; size?: numbe
 
 const defaultRead: Read = (input, signal) => request('mail/read', input, signal, 35000);
 
+// Only skip image warmup when the provider supplied an unambiguous text body.
+// Multipart mail can hide HTML inside a nested or attachment-backed MIME part.
+function plainTextOnly(provider: ConnectedAccount['provider'], message: NativeGmailThread['messages'][number] | NativeMicrosoftMailMessageView) {
+  if (provider === 'microsoft') {
+    return 'bodyText' in message && typeof message.bodyText === 'string'
+      && !message.bodyHtml && !message.attachments?.length;
+  }
+  const part = 'payload' in message ? message.payload : undefined;
+  return typeof part?.mimeType === 'string' && part.mimeType.toLowerCase() === 'text/plain'
+    && typeof part.body?.data === 'string' && !part.body.attachmentId && !part.filename && !part.parts?.length;
+}
+
 /** One immutable account/device generation. A reconnect replaces and aborts it. */
 export function createInboxMailApi(context: InboxMailContext, transport: Read = defaultRead, indexTransport: InboxIndexTransport | null = transport === defaultRead ? inboxIndexTransport : null) {
   const captured = structuredClone(context), controller = new AbortController();
@@ -225,12 +237,16 @@ export function createInboxMailApi(context: InboxMailContext, transport: Read = 
   };
   const preloadThread = async (input: { provider: ConnectedAccount['provider']; accountId: string; threadId: string; messageId?: string }) => {
     const owner = account(input.provider, input.accountId);
-    const page = await read<any>(owner, input.provider === 'google' ? { kind: 'gmail.thread', threadId: input.threadId } : { kind: 'microsoft.conversation', conversationId: input.threadId, ...(input.messageId ? { messageId: input.messageId } : {}) }, undefined, true);
+    const page = await read<{ thread?: NativeGmailThread; messages?: NativeMicrosoftMailMessageView[] }>(owner,
+      input.provider === 'google' ? { kind: 'gmail.thread', threadId: input.threadId }
+        : { kind: 'microsoft.conversation', conversationId: input.threadId, ...(input.messageId ? { messageId: input.messageId } : {}) },
+      undefined, true);
     const messages = input.provider === 'google' ? page.data.thread?.messages : page.data.messages;
     // Only the recent conversation set is warmed. Old mail continues indexing
     // independently, and image fetches retain the service's host/size boundaries.
     for (const message of (messages ?? []).slice(-20)) {
       assertCurrent();
+      if (plainTextOnly(input.provider, message)) continue;
       await loadImages({ ...input, messageId: message.id }).catch(() => { assertCurrent(); });
     }
   };

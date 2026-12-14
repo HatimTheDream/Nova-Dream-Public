@@ -271,6 +271,73 @@ test('startup-warmed mail is consumed by the reader once, then refresh goes back
   api.dispose(); await assert.rejects(api.gmail.getThread({ account: account.id, threadId: 'warm-thread' }), /connection changed/);
 });
 
+test('warming twelve plain messages skips image requests without discarding bodies or disabling explicit reads', async t => {
+  const account = owner('google'), scope = context([account]);
+  const text = 'Plain text https://example.test/banner.png';
+  const data = Buffer.from(text).toString('base64url');
+  const reads: string[] = [];
+  const api = createInboxMailApi(scope, async input => {
+    if (input.selector.kind !== 'gmail.thread') throw Error('Unexpected provider read');
+    const id = input.selector.threadId;
+    reads.push(id);
+    return result(input, { thread: { id, messages: [{ id, payload: { mimeType: 'text/plain', body: { data } } }] } });
+  });
+  t.after(api.dispose);
+  const images = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) =>
+    Response.json({ ...JSON.parse(String(init.body)), images: {}, unavailable: 0 }));
+  const source = { provider: account.provider, accountId: account.id };
+  const ids = Array.from({ length: 12 }, (_, i) => 'text-' + i);
+  for (const threadId of ids) await api.preloadThread({ ...source, threadId });
+  assert.equal(images.mock.callCount(), 0);
+  for (const threadId of ids) {
+    const opened = await api.gmail.getThread({ account: account.id, threadId });
+    assert.equal(describeNativeGmailThread(opened.thread!)[0].bodyText, text);
+  }
+  assert.deepEqual(reads, ids);
+  await api.loadImages({ ...source, threadId: ids[0], messageId: ids[0] });
+  assert.equal(images.mock.callCount(), 1);
+  api.dispose();
+  await assert.rejects(api.loadImages({ ...source, threadId: ids[0], messageId: ids[0] }), /connection changed/);
+  assert.equal(images.mock.callCount(), 1);
+});
+
+test('image warmup retains HTML, nested MIME, attachments and unknowns in the original last twenty per provider', async t => {
+  const gmail = owner('google'), outlook = owner('microsoft'), scope = context([gmail, outlook]);
+  const text = { mimeType: 'TEXT/PLAIN', body: { data: 'SGk' } };
+  const html = { mimeType: 'text/html', body: { attachmentId: 'external-html' } };
+  const api = createInboxMailApi(scope, async input => result(input, input.selector.kind === 'gmail.thread'
+    ? { thread: { id: 'thread', messages: [
+      { id: 'too-old', payload: html },
+      ...Array.from({ length: 16 }, (_, i) => ({ id: 'plain-' + i, payload: text })),
+      { id: 'html', payload: html },
+      { id: 'nested', payload: { ...text, parts: [html] } },
+      { id: 'file', payload: { ...text, body: { ...text.body, attachmentId: 'file' } } },
+      { id: 'unknown' },
+    ] } }
+    : { messages: [
+      { id: 'plain', bodyText: 'Hi', attachments: [] },
+      { id: 'html', bodyText: 'Hi', bodyHtml: '<p>Hi</p>' },
+      { id: 'file', bodyText: 'Hi', attachments: [{ id: 'photo', isInline: true }] },
+      { id: 'unknown' },
+    ] }));
+  t.after(api.dispose);
+  const requests: unknown[] = [], expected: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    requests.push({ url, method: init.method, body });
+    return Response.json({ ...body, images: {}, unavailable: 0 });
+  });
+  for (const account of [gmail, outlook]) {
+    await api.preloadThread({ provider: account.provider, accountId: account.id, threadId: 'thread' });
+    for (const messageId of account === gmail ? ['html', 'nested', 'file', 'unknown'] : ['html', 'file', 'unknown']) {
+      expected.push({ url: '/api/mail/images', method: 'POST', body: {
+        epoch: scope.epoch, accountId: account.id, generation: account.generation, threadId: 'thread', messageId,
+      } });
+    }
+  }
+  assert.deepEqual(requests, expected);
+});
+
 test('opening a warming message shares its request and a different account never consumes it', async () => {
   const first = owner('google'), second = owner('google'); const wait = deferred<void>(); let reads = 0;
   const api = createInboxMailApi(context([first, second]), async input => { reads++; await wait.promise; return result(input, { thread: { id: 'shared', messages: [] } }); });

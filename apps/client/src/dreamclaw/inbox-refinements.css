@@ -1,24 +1,3 @@
-/* Compact mail keeps two text lines, with visible actions beside the subject. */
-.dreamclaw-module .dc-mail-row-content { --dc-mail-row-action-height:32px; }
-.dreamclaw-module .dc-mail-row-actions { display:flex; flex:0 0 auto; align-items:center; gap:2px; }
-:root .dreamclaw-module .dc-inbox-workspace .dc-mail-row-actions > button { --button-depth:0px; --button-shadow-depth:0px; display:inline-flex; align-items:center; justify-content:center; width:32px; min-width:32px; height:var(--dc-mail-row-action-height); min-height:var(--dc-mail-row-action-height); padding:0; margin:0; border:0; border-radius:7px; background:transparent; box-shadow:none; color:var(--muted); opacity:1; }
-:root .dreamclaw-module .dc-mail-row-actions > button:hover:not(:disabled) { background:var(--raised); color:var(--text); }
-:root .dreamclaw-module .dc-mail-row-actions > button[aria-pressed=true] { color:var(--focus); }
-:root .dreamclaw-module .dc-mail-row-actions > button[data-mail-flag=active] svg { fill:color-mix(in srgb,var(--focus) 16%,transparent); }
-.dreamclaw-module .dc-inbox-list-pane { container-type:inline-size; container-name:mail-list; }
-.dreamclaw-module .dc-mail-sender-line { flex-wrap:nowrap; }
-.dreamclaw-module .dc-mail-sender { min-width:0; }
-.dreamclaw-module .dc-mail-sender-line > div { flex-shrink:0; }
-.dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-row-content { position:relative; }
-.dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-row-actions { position:absolute; inset-inline-end:10px; inset-block-end:3px; }
-.dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-subject-line { min-height:var(--dc-mail-row-action-height); align-items:center; padding-inline-end:106px; }
-.dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-preview-inline { display:block; min-width:0; }
-@container mail-list (max-width:480px) {
- .dreamclaw-module .dc-mail-provider { display:none; }
-}
-@media(pointer:coarse) {
- .dreamclaw-module .dc-mail-row-content { --dc-mail-row-action-height:44px; }
-}
 .composer-popover:has(>.dc-inbox-action-menu) { width:260px; max-width:calc(100vw - 24px); max-height:min(520px,calc(100dvh - 24px)); }
 :root .dc-inbox-action-menu > button { display:flex; align-items:center; justify-content:flex-start; gap:10px; width:100%; min-width:0; height:auto; min-height:44px; padding:9px 10px; border:0; border-radius:8px; box-shadow:none; background:transparent; text-align:left; font-size:13px; line-height:1.45; color:var(--text); }
 .dc-inbox-action-menu > button > span:not(.dc-iconpark) { flex:1; min-width:0; }
@@ -45,6 +24,11 @@
  .dreamclaw-module .dc-inbox-sync { grid-column:1 / 3; grid-row:2; align-self:center; }
  .dreamclaw-module .dc-inbox-sync > summary { justify-content:flex-start; min-height:32px; }
  .dreamclaw-module .dc-inbox-sync > summary > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+ .dreamclaw-module .dc-inbox-page-header:not(:has(.inbox-action-history)) { row-gap:0; }
+ .dreamclaw-module .dc-inbox-page-header:not(:has(.inbox-action-history)) :is(.dc-inbox-rail-toggle, button[aria-label=Compose]) { grid-row:1 / 3; align-self:center; }
+ .dreamclaw-module .dc-inbox-page-header:not(:has(.inbox-action-history)) .dc-inbox-sync { grid-column:2; min-width:0; }
+ .dreamclaw-module .dc-inbox-page-header:not(:has(.inbox-action-history)) .dc-inbox-sync summary { min-height:26px; }
+ .dreamclaw-module .dc-inbox-page-identity .dc-selection-bar { margin-top:6px; }
  .dreamclaw-module .inbox-action-history { grid-column:3; grid-row:2; justify-self:end; }
  .dreamclaw-module .inbox-action-history > div { position:absolute; top:calc(100% + 8px); left:auto; right:0; width:min(340px,calc(100vw - 90px)); max-height:45vh; }
 }
@@ -67,31 +51,17 @@
 .dreamclaw-module .dc-inbox-page-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 8px; }
 .dreamclaw-module .dc-inbox-page-status { display:inline-flex; }
 :root .dreamclaw-module .dc-inbox-reader-actions > button,
-:root .dreamclaw-module .dc-inbox-thread-menu > button,
-:root .dreamclaw-module .dc-inbox-workspace .dc-mail-row-actions > button { background:var(--mail-neutral-face); border:1px solid var(--line); flex:0 0 auto; }
+:root .dreamclaw-module .dc-inbox-thread-menu > button { background:var(--mail-neutral-face); border:1px solid var(--line); flex:0 0 auto; }
 .dreamclaw-module .dc-inbox-reader-actions { gap:4px; max-width:100%; }
 .dreamclaw-module .inbox-host-notice { padding:6px 12px; gap:8px; font-size:12px; }
 .dreamclaw-module .inbox-host-notice > span { min-width:0; overflow-wrap:anywhere; }
 .dreamclaw-module .inbox-host-notice > button { flex:0 0 auto; }
-@container mail-list (max-width:480px) {
- .dreamclaw-module .dc-mail-row-content { display:grid; grid-template-columns:20px minmax(0,1fr); gap:4px 8px; --dc-mail-row-action-height:44px; }
- .dreamclaw-module .dc-mail-row-content > button[data-inbox-thread] { grid-column:2; grid-row:1; width:100%; }
- .dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-subject-line { padding-inline-end:0; min-height:0; }
- .dreamclaw-module .dc-mail-row-content > .dc-mail-row-actions,
- .dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-row-actions { position:static; grid-column:2; justify-self:end; }
- :root .dreamclaw-module .dc-inbox-workspace .dc-mail-row-actions > button { width:44px; min-width:44px; }
-}
 @container inbox-main (max-width:800px) {
  :root .dreamclaw-module .dc-inbox-reader-header :is(.dc-inbox-reader-navigation,.dc-inbox-reader-actions,.dc-inbox-thread-menu) > button { flex:0 0 auto; width:44px; min-width:44px; height:44px; min-height:44px; }
  .dreamclaw-module .dc-inbox-main :is(input:not([type=checkbox]):not([type=radio]),textarea,select) { font-size:16px; }
 }
 @media(pointer:coarse) {
  :root .dreamclaw-module .dc-inbox-reader-header :is(.dc-inbox-reader-navigation,.dc-inbox-reader-actions,.dc-inbox-thread-menu) > button { flex:0 0 auto; width:44px; min-width:44px; height:44px; min-height:44px; }
- :root .dreamclaw-module .dc-inbox-workspace .dc-mail-row-actions > button { width:44px; min-width:44px; }
- .dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-subject-line { padding-inline-end:142px; }
-}
-@container mail-list (max-width:480px) {
- .dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-subject-line { padding-inline-end:0; }
 }
 
 /* Mail setup keeps both routes together, including a workspace retained on this device. */

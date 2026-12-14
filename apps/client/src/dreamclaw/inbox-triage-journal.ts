@@ -56,12 +56,18 @@ export function createInboxTriageJournal(scope:{epoch:string;deviceId:string;win
       update(id,{displayed,prepare:{epoch:scope.epoch,requestId:displayed.requestId,writerId:crypto.randomUUID(),action:'mark-read',targets:[input.target]},pending:'prepare'},true);
       store.setState({busy:true});try{return await dispatchDisplayed(id);}finally{store.setState({busy:false});}
     },
-    async prepare(input:Omit<Prepare,'requestId'|'writerId'|'epoch'>) {
+    async prepare(input:Omit<Prepare,'requestId'|'writerId'|'epoch'>, beforeOpen?: () => void) {
       if(store.getState().busy)throw new Error('Wait for the current mail review.');
       if(Object.values(store.getState().records).some(record=>record.pending))throw new Error('A mail review has an unconfirmed response. Check that saved review first.');
       const id=crypto.randomUUID(),prepare={...input,epoch:scope.epoch,requestId:crypto.randomUUID(),writerId:crypto.randomUUID()};
       update(id,{prepare,pending:'prepare'},true);
-      return track(async()=>{const plan=await dispatch(id,'prepare',prepare);keep({openId:plan.id});return plan;});
+      return track(async () => {
+        const plan = await dispatch(id, 'prepare', prepare);
+        // Keep a matched receipt even if the initiating view is no longer current.
+        beforeOpen?.();
+        keep({ openId: plan.id });
+        return plan;
+      });
     },
     async act(planId:string,decision:Confirm['decision'],digest:string) {
       if(store.getState().busy)throw new Error('Wait for the current mail review.');
@@ -71,14 +77,16 @@ export function createInboxTriageJournal(scope:{epoch:string;deviceId:string;win
       update(id,{...record,confirmation,pending:'confirm',error:undefined},true);
       return track(()=>dispatch(id,'confirm',confirmation));
     },
-    async check(recordId:string) {
+    async check(recordId: string, canOpen?: (targets: Prepare['targets']) => boolean) {
       const record=store.getState().records[recordId];if(!record)throw new Error('This saved review is unavailable.');
       return track(async()=>{
         if(record.pending)update(recordId,record,true);
         if(record.pending==='prepare'){
           const plan=record.displayed?(await dispatchDisplayed(recordId)).plan:await dispatch(recordId,'prepare',record.prepare);
           if(!plan)throw new Error('This conversation was already read. Refresh Inbox for its current status.');
-          keep({openId:plan.id});return plan;
+          // Recover the original receipt even if the view that requested it has gone away.
+          if (!canOpen || canOpen(record.prepare.targets)) keep({ openId: plan.id });
+          return plan;
         }
         if(record.pending==='confirm'&&record.confirmation) {
           try{return await dispatch(recordId,'confirm',record.confirmation);}catch(error){if(!(error instanceof ApiError&&error.status===409))throw error;}

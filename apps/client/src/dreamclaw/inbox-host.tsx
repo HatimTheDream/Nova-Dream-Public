@@ -10,7 +10,8 @@ import type { InboxWriting } from './inbox-writing';
 export { createInboxWriting } from './inbox-writing';
 import type { CalendarWrite } from './stores/calendarStore';
 import type { CalendarSettings } from './pages/Calendar/calendarTypes';
-import type { MailActionKind, MailActionPlan, MailActionReceipt, MailActionStatus } from './types/RenderBlock';
+import type { MailActionPlan, MailActionReceipt, MailActionStatus } from './types/RenderBlock';
+import type { InboxSelection } from './inbox-selection';
 import type { PageViewState } from './types/missionControl';
 import type { InboxDeliveryJournal } from './inbox-delivery-journal';
 
@@ -18,6 +19,7 @@ export type InboxNotice = { category?: string; severity?: string; title: string;
 type FileInput = { fileName: string; mimeType: string; base64: string };
 type ActionResult = { status: MailActionStatus; message: string; errors?: string[]; receipt?: MailActionReceipt };
 export type InboxHost = {
+  storageWarning?: string;
   openContact?(source: MailCalendarSource, messageId: string): void;
   source: InboxSource; followups: InboxFollowups; openCalendar(eventId: string): void;
   epoch: string; files:InboxFileJournal; delivery: InboxDeliveryJournal; triage: InboxTriageJournal;
@@ -33,7 +35,7 @@ export type InboxHost = {
     file: { saveAttachmentData(input: FileInput): Promise<{ success: boolean; canceled?: boolean; path?: string }>; openAttachmentData(input: FileInput): Promise<{ success: boolean; error?: string }> };
     mailAssistant?: {
       senderState(input: { provider: string; accountId: string; threadId: string }): Promise<{ sender?: string; blocked?: boolean; canManage?: boolean; error?: string }>;
-      prepareSelection(input: { action: MailActionKind; organization?: string; targets: { provider: string; accountId: string; threadId: string }[] }): Promise<{ success: boolean; plan?: MailActionPlan; clarification?: string; error?: string }>;
+      prepareSelection(input: InboxSelection): Promise<{ success: boolean; plan?: MailActionPlan; clarification?: string; error?: string }>;
       apply(input: { planId: string; digest: string }): Promise<ActionResult & {plan:MailActionPlan}>;
       undo(input: { receiptId: string; digest: string }): Promise<ActionResult & {plan:MailActionPlan}>;
       cancel(input: { planId: string; digest: string }): Promise<ActionResult & {plan:MailActionPlan}>;

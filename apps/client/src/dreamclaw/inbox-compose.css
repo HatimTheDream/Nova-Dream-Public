@@ -1,0 +1,174 @@
+/* Compose lives in the body portal, outside the Inbox workspace container. */
+.dc-inbox-portals > [role=presentation]:has(> .dc-inbox-compose) {
+  container: mail-compose / size;
+  top: var(--compose-top, 0px);
+  bottom: auto;
+  height: var(--compose-height, 100dvh);
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+           max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+}
+
+.dc-inbox-portals .dc-inbox-compose {
+  --compose-gutter: 20px;
+  --compose-input: var(--text-secondary);
+  --button-compact-depth: 2px;
+  min-width: 0;
+  max-height: min(760px, 100%);
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.dc-inbox-compose > :first-child,
+.dc-inbox-compose > .dc-inbox-compose-switcher,
+.dc-inbox-compose > .dc-inbox-compose-footer {
+  flex: none;
+  padding: 10px var(--compose-gutter);
+  border-color: var(--line);
+}
+.dc-inbox-compose > :first-child { gap: 8px; }
+#compose-mail-title { font-size: var(--text-heading-md); line-height: 1.35; letter-spacing: -.02em; }
+#compose-mail-description { margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+#compose-mail-description.dc-compose-warning { color: var(--danger); font-weight: 600; }
+
+/* Only the writing and review area scrolls during ordinary use. */
+.dc-inbox-compose > .dc-inbox-compose-switcher + div {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px var(--compose-gutter);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+.dc-inbox-compose > .dc-inbox-compose-switcher + div > [role=alert] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line));
+  font-size: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* Keep long addresses, account names and draft titles inside their columns. */
+.dc-inbox-compose fieldset :is(label, .grid) { min-width: 0; }
+.dc-inbox-compose fieldset > .grid > label,
+.dc-inbox-compose fieldset > label.block,
+.dc-inbox-compose label[for^=compose-mail-],
+.dc-inbox-compose .dc-inbox-file-heading h3 {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+  line-height: 1.4;
+}
+.dc-inbox-compose fieldset > div:has(#compose-mail-to),
+.dc-inbox-compose fieldset :is(.field-input, textarea),
+.dc-inbox-compose #compose-kept-message {
+  border: 1px solid var(--control);
+  border-radius: var(--control-radius);
+  background: var(--raised);
+}
+.dc-inbox-compose fieldset > div:has(#compose-mail-to) { padding: 1px 10px; }
+.dc-inbox-compose fieldset > div:has(#compose-mail-to):focus-within { border-color: var(--focus); }
+.dc-inbox-compose label[for^=compose-mail-] { width: 2em; }
+.dc-inbox-compose :is(select, .field-input, input[id^=compose-mail-], textarea) {
+  /* The imported fields include important size utilities. */
+  font-size: var(--compose-input) !important;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.45;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--text);
+}
+.dc-inbox-compose :is(select, .field-input, input[id^=compose-mail-]) { min-height: 44px !important; }
+.dc-inbox-compose select { text-overflow: ellipsis; }
+.dc-inbox-compose fieldset :is(select, .field-input) { display: block; margin-top: 5px; padding: 8px 10px; }
+.dc-inbox-portals .dc-inbox-compose fieldset textarea {
+  display: block;
+  margin-top: 5px;
+  min-height: clamp(120px, 25dvh, 200px);
+  padding: 10px 12px;
+  line-height: 1.55;
+  text-transform: none;
+}
+.dc-inbox-compose fieldset > label:has(input[type=checkbox]) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: var(--text-secondary);
+  line-height: 1.45;
+  color: var(--text);
+}
+.dc-inbox-compose fieldset input[type=checkbox] { flex: none; margin-top: 3px; }
+.dc-inbox-compose fieldset > label:has(input[type=checkbox]) > span > span { font-size: 13px; color: var(--muted); }
+.dc-inbox-compose :is(.dc-inbox-draft-format, .dc-mail-delivery) { font-size: var(--text-secondary); }
+
+:root .dc-inbox-compose :is(.dc-inbox-compose-footer, .dc-inbox-compose-switcher, .dc-inbox-file-heading) > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  height: auto;
+  padding: 7px 12px;
+  white-space: normal;
+  font-size: var(--text-secondary);
+  line-height: 1.35;
+}
+:root .dc-inbox-compose > :first-child > button,
+:root .dc-inbox-compose .dc-inbox-compose-footer > button:first-child,
+:root .dc-inbox-compose #compose-mail-to + button {
+  --button-depth: 0px;
+  --button-fill: transparent;
+  --button-border: transparent;
+  --button-border-hover: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  min-height: 44px;
+  padding-inline: 6px;
+}
+:root .dc-inbox-compose > :first-child > button { width: 44px; height: 44px; }
+:root .dc-inbox-compose #compose-mail-to + button { font-size: 13px; color: rgb(var(--accent-rgb)); }
+.dc-inbox-compose .dc-inbox-compose-footer { flex-wrap: wrap; gap: 8px; }
+.dc-inbox-compose .dc-inbox-compose-switcher > button { max-width: 52%; }
+.dc-inbox-compose :is(input, select, textarea, button, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@media (max-width: 620px), (pointer: coarse) {
+  .dc-inbox-portals .dc-inbox-compose { --compose-input: max(16px, var(--text-body)); }
+}
+@media (max-width: 520px), (max-height: 480px) {
+  .dc-inbox-portals > [role=presentation]:has(> .dc-inbox-compose) {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .dc-inbox-portals .dc-inbox-compose {
+    --compose-gutter: 12px;
+    height: 100%;
+    max-height: 100%;
+    border-radius: 0;
+    border: 0;
+  }
+  .dc-inbox-compose > .dc-inbox-compose-switcher { padding-block: 7px; }
+  .dc-inbox-compose .dc-inbox-compose-footer { gap: 6px; }
+  :root .dc-inbox-compose :is(.dc-inbox-compose-footer, .dc-inbox-compose-switcher) > button { padding-inline: 7px; gap: 4px; }
+  .dc-inbox-compose .dc-mail-delivery { padding: 12px; }
+}
+
+/* Keep warnings visible when the keyboard leaves very little vertical space. */
+@container mail-compose (max-height: 480px) {
+  .dc-inbox-portals .dc-inbox-compose { overflow-y: auto; }
+  .dc-inbox-compose > :first-child { padding-block: 4px; align-items: center; }
+  #compose-mail-description:not(.dc-compose-warning) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dc-inbox-compose > .dc-inbox-compose-switcher { padding-block: 4px; }
+  .dc-inbox-compose > .dc-inbox-compose-footer { padding-block: 6px; }
+  .dc-inbox-compose > .dc-inbox-compose-switcher + div { min-height: 96px; padding-block: 8px; overscroll-behavior: auto; }
+  .dc-inbox-portals .dc-inbox-compose fieldset textarea { min-height: 100px; }
+}

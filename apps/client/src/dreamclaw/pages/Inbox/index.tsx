@@ -8,13 +8,15 @@ import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
 import { useInboxHost, useInboxWriting } from '../../inbox-host';
 import { InboxDeliveryCard } from '../../InboxDeliveryCard';
-import { InboxRowActions, InboxThreadMenu, InboxReaderFlag } from '../../InboxThreadActions';
+import { InboxThreadMenu, InboxReaderFlag } from '../../InboxThreadActions';
+import { InboxThreadRow } from './InboxThreadRow';
+import { InboxSelectionActions } from './InboxSelectionActions';
+import { useComposeViewport } from './useComposeViewport';
 import { inboxSyncStatus } from '../../services/inbox/inboxSyncStatus';
 import {useInboxOutgoingFiles,type InboxOutgoingFiles} from '../../inbox-outgoing-files';
 import { inboxActiveCompose, inboxComposeSources, inboxWritingKey } from '../../inbox-writing';
 import {
   AlertCircle,
-  Archive,
   FileArchive,
   Ban,
   Check,
@@ -40,7 +42,6 @@ import {
   Image as ImageIcon,
   Loader2,
   Mail,
-  MailCheck,
   MailOpen,
   ListTree,
   Minus,
@@ -60,7 +61,6 @@ import {
   ShieldAlert,
   Tag,
   Trash2,
-  Undo,
   Unplug,
   X,
 } from '@dreamclaw/components/icons';
@@ -170,7 +170,7 @@ import {
   type InboxAttachmentKind,
 } from '@dreamclaw/services/inbox/attachmentPresentation';
 import { normalizeEmail, extractEmail, parseAddressList, isValidEmailAddress, sanitizeEmailHref, escapeHtml, buildManualSignatureHtml, buildReplyRecipients } from './inbox-address';
-import { formatMessageDate, formatThreadListDate, formatFollowUpDeadline, toCalendarDateValue, toCalendarTimeValue, ensureReplySubject } from './inbox-format';
+import { formatMessageDate, formatFollowUpDeadline, toCalendarDateValue, toCalendarTimeValue, ensureReplySubject } from './inbox-format';
 import { normalizeInboxBucket, normalizeInboxDensity, normalizeInboxCategoryFilter, bucketLabel, bucketDescription, bucketTone, providerTone, categoryLabel, triageCategoryLabel, categoryTone } from './inbox-classify';
 
 export type InboxBucket = 'all' | 'safe_review' | 'urgent' | 'needs_reply' | 'waiting' | 'fyi';
@@ -209,6 +209,7 @@ type InboxThreadItem = ThreadDigestCommon & {
   provider: InboxProvider;
   accountKey: string;
   accountId: string;
+  generation: string;
   accountLabel: string;
   bucket: Exclude<InboxBucket, 'all'>;
   safety: MailSafetyAssessment;
@@ -760,10 +761,10 @@ function buildEmailFrameDocument(html: string, revision: string): string {
         padding: 0;
         background: transparent;
         color: #111827;
-        font: 14px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+        font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
       }
       body {
-        padding: 0;
+        padding: 12px 14px;
         overflow-wrap: anywhere;
         word-break: break-word;
       }
@@ -1052,6 +1053,7 @@ function buildThreadItems(snapshots: AccountSnapshot[], pinnedThreadKeys: Set<st
         provider,
         accountKey: account.key,
         accountId: account.accountId,
+        generation: account.generation,
         accountLabel: account.label,
         bucket: classifyInboxBucket(thread, safety),
         safety,
@@ -1323,6 +1325,22 @@ export function InboxPage() {
   const accountPickerRef = useRef<HTMLDivElement | null>(null);
   const accountPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
   const composeDialogRef = useRef<HTMLDivElement | null>(null);
+  const reviewCompose = useComposeViewport(composeOpen, composeSource, composeDialogRef, composeScrollRef);
+  const replyPanelRef = useRef<HTMLDivElement>(null);
+  const paneFocus = useRef<'list' | 'reader' | null>(null);
+  useLayoutEffect(() => {
+    const destination = paneFocus.current;
+    paneFocus.current = null;
+    if (destination === 'reader' && readingLayout === 'reader') {
+      readingPaneRef.current?.focus({ preventScroll: true });
+    } else if (destination === 'list' && readingLayout === 'list') {
+      const list = threadListRef.current;
+      const item = list?.querySelector<HTMLButtonElement>('button[data-inbox-thread][aria-current=true]')
+        ?? list?.querySelector<HTMLButtonElement>('button[data-inbox-thread]');
+      item?.focus({ preventScroll: true });
+      item?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [readingLayout]);
   const composeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mailRailRef = useRef<HTMLElement | null>(null);
   const mailRailTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -1870,10 +1888,13 @@ export function InboxPage() {
 
   const pinnedThreadKeySet = useMemo(() => new Set(pinnedThreadKeys), [pinnedThreadKeys]);
 
-  const rawThreadItems = useMemo(
-    () => buildThreadItems(snapshots, pinnedThreadKeySet),
-    [pinnedThreadKeySet, snapshots],
-  );
+  const rawThreadItems = useMemo(() => {
+    const current = snapshots.filter(({ account }) => {
+      const owner = accountByKey.get(account.key);
+      return owner && owner.generation === account.generation;
+    });
+    return buildThreadItems(current, pinnedThreadKeySet);
+  }, [accountByKey, pinnedThreadKeySet, snapshots]);
   const suppressedThreadKeySet = useMemo(() => new Set(suppressedThreadKeys), [suppressedThreadKeys]);
   const allThreadItems = useMemo(
     () => rawThreadItems.filter((thread) => !suppressedThreadKeySet.has(getInboxThreadKey(thread))),
@@ -2028,8 +2049,6 @@ export function InboxPage() {
   const selectedThreadsCanModify = selectedThreadItems.every((thread) => accountByKey.get(thread.accountKey)?.canModify);
   const threadToolbarButtonClass =
     'inline-flex h-7 w-7 items-center justify-center rounded-md text-aegis-text-dim transition-colors hover:bg-[rgb(var(--aegis-overlay)/0.04)] hover:text-aegis-text focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-aegis-primary/35 disabled:cursor-not-allowed disabled:opacity-35';
-  const threadToolbarDangerButtonClass =
-    'inline-flex h-7 w-7 items-center justify-center rounded-md text-aegis-text-dim transition-colors hover:bg-red-500/8 hover:text-red-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-400/30 disabled:cursor-not-allowed disabled:opacity-35';
 
   useEffect(() => {
     if (linkedState.target) return;
@@ -2054,6 +2073,12 @@ export function InboxPage() {
       setSelectedThread({ provider: first.provider, accountKey: first.accountKey, threadId: first.id });
     }
   }, [activeFolder, availableAccounts, host.preferences, selectedThread, threadItems, linkedState.target]);
+
+  // Matching account and thread IDs may refer to a new connection.
+  useLayoutEffect(() => {
+    setSelectedThreadKeys([]);
+    setSuppressedThreadKeys([]);
+  }, [host.scopeVersion]);
 
   useEffect(() => {
     setThreadPage(1);
@@ -2185,6 +2210,17 @@ export function InboxPage() {
   const [replyBody, setReplyBody] = useInboxWriting<string>(replyJournalKey, 'replyBody', '');
   const [replyAll, setReplyAll] = useInboxWriting<boolean>(replyJournalKey, 'replyAll', false);
   const [showReplyComposer, setShowReplyComposer] = useInboxWriting<boolean>(replyJournalKey, 'showReplyComposer', false);
+  const openReply = (all = false) => {
+    if (all) setReplyAll(true);
+    setShowReplyComposer(true);
+    requestAnimationFrame(() => {
+      const panel = replyPanelRef.current;
+      if (!panel || panel.dataset.replySource !== replyJournalKey || !panel.getClientRects().length) return;
+      const body = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply body"]');
+      if (body?.getClientRects().length) body.focus();
+      else panel.focus({ preventScroll: true });
+    });
+  };
   const [includeSignature, setIncludeSignature] = useInboxWriting<boolean>(replyJournalKey, 'includeSignature', true);
 
   const replyFiles=useInboxOutgoingFiles(host.files,replyJournalKey,replyFileReview,showReplyComposer,host.scopeVersion);
@@ -2754,6 +2790,7 @@ export function InboxPage() {
         targets: threads.map((thread) => ({
           provider: thread.provider,
           accountId: thread.accountId,
+          generation: thread.generation,
           threadId: thread.id,
         })),
       });
@@ -3430,75 +3467,28 @@ export function InboxPage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {selectedThreadItems.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-aegis-border/70 bg-[rgb(var(--aegis-overlay)/0.03)] px-2 py-1.5 text-[10.5px]">
-                    <span className="font-medium text-aegis-text">
-                      {selectedThreadItems.length} selected
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleBulkThreadMutation('mark-read')}
-                      disabled={mutatingThread || !selectedThreadsCanModify}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-aegis-border px-2 py-1 text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.05)] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <MailCheck size={12} />
-                      Read
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleBulkThreadMutation('mark-unread')}
-                      disabled={mutatingThread || !selectedThreadsCanModify}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-aegis-border px-2 py-1 text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.05)] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Mail size={12} />
-                      Unread
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleBulkFlagToggle}
-                      disabled={mutatingThread || !selectedThreadsCanModify}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-aegis-border px-2 py-1 text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.05)] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Flag size={12} className={clsx(allSelectedFlagged && 'text-aegis-primary')} />
-                      {allSelectedFlagged ? 'Remove flag' : 'Flag'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleBulkPinToggle}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-aegis-border px-2 py-1 text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.05)]"
-                    >
-                      <Pin size={12} className={clsx(allSelectedPinned && 'text-amber-300')} />
-                      {allSelectedPinned ? 'Unpin' : 'Pin'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleBulkThreadMutation('archive')}
-                      disabled={mutatingThread || !selectedThreadsCanModify || activeFolder !== 'inbox'}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-aegis-border px-2 py-1 text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.05)] disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Archive size={12} />
-                      Archive
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleBulkThreadMutation(activeFolder === 'trash' ? 'restore' : 'delete')}
-                      disabled={mutatingThread || triageState.busy || !selectedThreadsCanModify}
-                      className={clsx("inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 disabled:cursor-not-allowed disabled:opacity-40", activeFolder === 'trash' ? "border-aegis-border text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.05)]" : "border-red-500/20 text-red-300 hover:bg-red-500/10")}
-                    >
-                      {activeFolder === 'trash' ? <Undo size={12} /> : <Trash2 size={12} />}
-                      {activeFolder === 'trash' ? 'Restore' : 'Delete'}
-                    </button>
-                    <div ref={nativeTagMenuRef} className="relative">
+                  <div className="dc-selection-bar">
+                    <span role="status">{selectedThreadItems.length} selected</span>
+                    <InboxSelectionActions pinned={allSelectedPinned} flagged={allSelectedFlagged}
+                      canModify={!mutatingThread && !triageState.busy && selectedThreadsCanModify}
+                      inTrash={activeFolder === 'trash'} inInbox={activeFolder === 'inbox'}
+                      onPin={handleBulkPinToggle} onFlag={handleBulkFlagToggle} onReview={handleBulkThreadMutation} />
+                    <div ref={nativeTagMenuRef} className="dc-selection-tags" onKeyDown={event => {
+                      if (event.key !== 'Escape' || !showNativeTagMenu) return;
+                      event.stopPropagation();
+                      setShowNativeTagMenu(false);
+                      event.currentTarget.querySelector('button')?.focus();
+                    }}>
                       <button
                         type="button"
                         onClick={toggleNativeTagMenu}
                         disabled={mutatingThread || !bulkSelectionScope || !selectedThreadsCanModify}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-aegis-border px-2 py-1 text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.05)] disabled:cursor-not-allowed disabled:opacity-40"
+                        aria-label={nativeTagActionLabel} title={nativeTagActionLabel} aria-expanded={showNativeTagMenu}
                       >
-                        <Tag size={12} />
-                        {nativeTagActionLabel}
+                        <Tag size={16} /><span>{nativeTagActionLabel}</span>
                       </button>
                       {showNativeTagMenu && bulkSelectionScope && (
-                        <div className="absolute left-0 z-20 mt-2 w-[min(300px,calc(100vw-32px))] rounded-xl border border-[rgb(var(--aegis-overlay)/0.18)] bg-aegis-menu-bg p-2 shadow-2xl">
+                        <div className="dc-tag-choices absolute left-0 z-20 mt-2 w-[min(300px,calc(100vw-32px))] rounded-xl border border-[rgb(var(--aegis-overlay)/0.18)] bg-aegis-menu-bg p-2 shadow-2xl">
                           <form
                             className="mb-2 rounded-lg border border-aegis-border/70 bg-aegis-elevated p-2"
                             onSubmit={(event) => {
@@ -3557,13 +3547,11 @@ export function InboxPage() {
                         </div>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedThreadKeys([])}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-aegis-border px-2 py-1 text-aegis-text-dim hover:bg-[rgb(var(--aegis-overlay)/0.05)]"
-                    >
-                      Clear
-                    </button>
+                    <button type="button" onClick={() => {
+                      setSelectedThreadKeys([]);
+                      setShowNativeTagMenu(false);
+                      selectPageCheckboxRef.current?.focus({ preventScroll: true });
+                    }} aria-label="Clear selection" title="Clear selection"><X size={16}/></button>
                   </div>
                 )}
               </div>
@@ -3745,6 +3733,7 @@ export function InboxPage() {
                       ref={selectPageCheckboxRef}
                       type="checkbox"
                       checked={allCurrentPageSelected}
+                          aria-label="Select page"
                       onChange={toggleCurrentPageSelection}
                       disabled={pagedThreadItems.length === 0}
                       className="h-3.5 w-3.5 rounded border-aegis-border bg-transparent"
@@ -3853,87 +3842,23 @@ export function InboxPage() {
                           <span className="tabular-nums text-aegis-text-dim">{thread.isPinned ? threadItems.filter(item => item.isPinned).length : threadItems.filter(item => !item.isPinned && inboxGroupKey(item, effectiveGrouping) === groupKey).length}</span>
                         </div>
                       )}
-                      <div
-                        data-inbox-row
-                        data-density={density}
-                        data-unread={unread ? 'true' : 'false'}
-                        data-active={active || rowSelected ? 'true' : 'false'}
-                        className={clsx(
-                          'w-full transition-colors',
-                          density === 'compact' ? 'py-2' : density === 'spacious' ? 'py-3.5' : 'py-2.5',
-                          active
-                            ? 'bg-aegis-primary/10'
-                            : 'hover:bg-[rgb(var(--aegis-overlay)/0.04)]',
-                        )}
-                      >
-                        <div className="dc-mail-row-content flex min-w-0 items-start gap-1.5 px-3">
-                          <div className="dc-mail-row-tools">
-                            <label className="dc-mail-row-select">
-                              <input
-                                type="checkbox"
-                                checked={rowSelected}
-                                onChange={() => toggleThreadSelection(thread)}
-                                aria-label={`Select thread ${thread.subject}`}
-                                className="mt-1.5 h-3.5 w-3.5 rounded border-aegis-border bg-transparent"
-                              />
-                            </label>
-
-                          </div>
-                          <button
-                            type="button"
-                            data-inbox-thread
-                            data-inbox-thread-date={thread.date}
-                            data-inbox-thread-pinned={thread.isPinned ? 'true' : 'false'}
-                            aria-current={active ? 'true' : undefined}
-                            onClick={() => {
-                              setSelectedThread({ provider: thread.provider, accountKey: thread.accountKey, threadId: thread.id });
-                              setCompactReaderOpen(true);
-                            }}
-                            className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
-                          >
-                            <span className="dc-mail-read-state" data-read-state={unread ? 'unread' : 'read'} role="img" aria-label={unread ? 'Unread' : 'Read'} title={unread ? 'Unread' : 'Read'}>
-                              {unread ? <Mail size={15} aria-hidden="true" /> : <MailOpen size={15} aria-hidden="true" />}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="dc-mail-sender-line flex items-center gap-2 leading-none">
-                                <span className="dc-mail-sender truncate text-[12px] font-semibold text-aegis-text">{senderLabel}</span>
-                                {thread.bucket === 'safe_review' && <ShieldAlert size={12} className="shrink-0 text-aegis-text-muted" aria-label="Held for safe review" />}
-                                {availableAccounts.length > 1 && (
-                                  <span title={receivingEmail} aria-label={`Account: ${receivingEmail}`} className="dc-mail-provider truncate text-[9px] uppercase tracking-[0.12em] text-aegis-text-dim">
-                                    {receivingEmail.split('@')[0]}
-                                  </span>
-                                )}
-                                <div className="ml-auto flex shrink-0 items-center gap-1.5">
-                                  <span className="text-[10px] text-aegis-text-dim tabular-nums">
-                                    {formatThreadListDate(thread.date)}
-                                  </span>
-                                </div>
-                              </div>
-                              <div className="dc-mail-subject-line mt-1 flex min-w-0 items-baseline gap-1.5 text-[12px] leading-[1.35]">
-                                <span className="dc-mail-subject truncate font-medium text-aegis-text">{thread.subject}</span>
-                                {preview && density === 'compact' && (
-                                  <span className="dc-mail-preview-inline min-w-0 flex-1 truncate text-aegis-text-muted">{preview}</span>
-                                )}
-                              </div>
-                              {preview && density !== 'compact' && (
-                                <div className={clsx(
-                                  'mt-1 text-[11.5px] text-aegis-text-muted',
-                                  density === 'spacious' ? 'line-clamp-2 leading-relaxed' : 'truncate',
-                                )}>
-                                  {preview}
-                                </div>
-                              )}
-                            </div>
-                            {thread.messageCount > 1 && (
-                              <div className="shrink-0 pt-0.5 text-[9.5px] text-aegis-text-dim">
-                                {thread.messageCount}
-                              </div>
-                            )}
-                          </button>
-                          <InboxRowActions pinned={thread.isPinned} flagged={thread.isFlagged} canModify={canModifyThread} busy={mutatingThread || triageState.busy} inTrash={activeFolder === 'trash'}
-                            onPin={() => handleToggleRowPin(thread)} onFlag={() => void handleToggleRowFlag(thread)} onDelete={() => void prepareInboxMailAction([thread], 'delete')} onRestore={() => void prepareInboxMailAction([thread], 'restore')} />
-                        </div>
-                      </div>
+                      <InboxThreadRow thread={thread} sender={senderLabel} preview={preview}
+                        account={availableAccounts.length > 1 ? receivingEmail : undefined}
+                        density={density} selected={rowSelected} current={active} reading={readerVisible} unread={unread}
+                        onSelect={() => toggleThreadSelection(thread)}
+                        onOpen={() => {
+                          if (!splitReaderVisible) paneFocus.current = 'reader';
+                          setSelectedThread({ provider: thread.provider, accountKey: thread.accountKey, threadId: thread.id });
+                          setCompactReaderOpen(true);
+                        }}
+                        actions={{
+                          pinned: thread.isPinned, flagged: thread.isFlagged, canModify: canModifyThread,
+                          busy: mutatingThread || triageState.busy, inTrash: activeFolder === 'trash',
+                          onPin: () => handleToggleRowPin(thread), onFlag: () => void handleToggleRowFlag(thread),
+                          onDelete: () => void prepareInboxMailAction([thread], 'delete'),
+                          onRestore: () => void prepareInboxMailAction([thread], 'restore'),
+                        }}
+                      />
                       </Fragment>
                     );
                   })}
@@ -3941,7 +3866,7 @@ export function InboxPage() {
               )}
             </div>
 
-            {!loading && (threadItems.length > 0 || scopedIndexSnapshots.length > 0) && (
+            {!loading && threadPageCount > 1 && (
               <div className="dc-inbox-list-footer flex items-center justify-between gap-2 border-t border-aegis-border/55 px-3 py-2 text-[11px] text-aegis-text-dim">
                 <span className="dc-inbox-page-range">{visibleThreadRange.start}–{visibleThreadRange.end} of {threadItems.length.toLocaleString('en-US')}</span>
                 {threadItems.length > 0 && <div className="dc-inbox-pagination flex flex-wrap items-center justify-end gap-1.5">
@@ -4017,9 +3942,8 @@ export function InboxPage() {
                         <button
                           type="button"
                           onClick={() => {
-                            setReadingPaneEnabled(false);
+                            paneFocus.current = 'list';
                             setCompactReaderOpen(false);
-                            window.requestAnimationFrame(() => threadListRef.current?.querySelector<HTMLButtonElement>('button[data-inbox-thread]')?.focus());
                           }}
                           aria-label="Back to inbox list"
                           className={clsx(threadToolbarButtonClass, 'dc-inbox-mobile-back')}
@@ -4062,97 +3986,22 @@ export function InboxPage() {
                       <div className="dc-inbox-reader-actions flex flex-wrap items-center gap-0.5">
                         <InboxReaderFlag flagged={selectedThreadItem.isFlagged} canModify={selectedAccount.canModify} busy={mutatingThread||triageState.busy} onFlag={()=>void handleToggleFlag()} className={threadToolbarButtonClass}/>
                         <button
-                          type="button"
-                          onClick={() => void handleThreadMutation(showsUnread(selectedThreadItem) ? 'mark-read' : 'mark-unread')}
-                          disabled={mutatingThread || !selectedAccount.canModify}
-                          aria-label={showsUnread(selectedThreadItem) ? 'Mark thread read' : 'Mark thread unread'}
-                          title={showsUnread(selectedThreadItem) ? 'Mark read' : 'Mark unread'}
-                          className={threadToolbarButtonClass}
-                        >
-                          {showsUnread(selectedThreadItem) ? <MailOpen size={12} /> : <Mail size={12} />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleThreadMutation('archive')}
-                          disabled={mutatingThread || !selectedAccount.canModify || activeFolder !== 'inbox'}
-                          aria-label="Archive thread"
-                          title="Archive"
-                          className={threadToolbarButtonClass}
-                        >
-                          <Archive size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleThreadMutation(activeFolder === 'trash' ? 'restore' : 'delete')}
-                          disabled={mutatingThread || triageState.busy || !selectedAccount.canModify}
-                          aria-label={activeFolder === 'trash' ? 'Restore Thread' : 'Delete thread'}
-                          title={activeFolder === 'trash' ? 'Review Restore To Original Folder' : 'Move To Trash'}
-                          className={activeFolder === 'trash' ? threadToolbarButtonClass : threadToolbarDangerButtonClass}
-                        >
-                          {activeFolder === 'trash' ? <Undo size={12} /> : <Trash2 size={12} />}
-                        </button>
-                        <button
-                          onClick={() => setShowReplyComposer(true)}
+                          onClick={() => openReply()}
                           disabled={!selectedAccount.canRead || !replySourceMessage}
-                          aria-label="Reply"
-                          title={replySourceMessage ? 'Reply' : 'Open this draft to edit it'}
+                          aria-label={replyAll ? 'Continue reply all' : 'Reply'}
+                          title={replySourceMessage ? (replyAll ? 'Continue reply all' : 'Reply') : 'Open this draft to edit it'}
                           className={threadToolbarButtonClass}
                         >
                           <Reply size={12} />
                         </button>
                         <InboxThreadMenu key={getInboxThreadKey(selectedThreadItem)} pinned={selectedThreadItem.isPinned} flagged={selectedThreadItem.isFlagged} canModify={selectedAccount.canModify} busy={mutatingThread || triageState.busy} inTrash={activeFolder === 'trash'}
                           onPin={handleTogglePin} onFlag={() => void handleToggleFlag()} onDelete={() => void handleThreadMutation('delete')} onRestore={() => void handleThreadMutation('restore')}
-                          canReply={selectedAccount.canRead && !!replySourceMessage} onReplyAll={() => { setReplyAll(true); setShowReplyComposer(true); }}
+                          unread={showsUnread(selectedThreadItem)} inInbox={activeFolder === 'inbox'}
+                          onRead={() => void handleThreadMutation(showsUnread(selectedThreadItem) ? 'mark-read' : 'mark-unread')}
+                          onArchive={() => void handleThreadMutation('archive')}
+                          canReply={selectedAccount.canRead && !!replySourceMessage} onReplyAll={() => openReply(true)}
                           sender={senderActionState} onSender={action => void handleSenderAction(action)} />
                       </div>
-                    </div>
-
-                    <div className="min-w-0" style={{ visibility: conversationPrepared ? 'visible' : 'hidden' }} aria-hidden={!conversationPrepared}>
-                      <div className="dc-inbox-reader-meta flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-[0.12em] text-aegis-text-dim">
-                        <span translate="no">{selectedThreadItem.provider === 'gmail' ? 'Gmail' : 'Outlook'}</span>
-                        <span className="dc-mail-read-label" data-read-state={showsUnread(selectedThreadItem) ? 'unread' : 'read'}>
-                          {showsUnread(selectedThreadItem) ? <Mail size={12} aria-hidden="true" /> : <MailOpen size={12} aria-hidden="true" />}
-                          {showsUnread(selectedThreadItem) ? 'Unread' : 'Read'}
-                        </span>
-                        {availableAccounts.length > 1 && (
-                          <>
-                            <span aria-hidden="true" className="opacity-40">•</span>
-                            <span className="max-w-[260px] truncate normal-case tracking-normal text-[11px]" translate="no">{selectedAccount.label}</span>
-                          </>
-                        )}
-                        {selectedThreadItem.bucket !== 'fyi' && (
-                          <span className={clsx('rounded-full border px-2 py-0.5 normal-case tracking-normal text-[10px]', bucketTone(selectedThreadItem.bucket))}>
-                            {bucketLabel(selectedThreadItem.bucket)}
-                          </span>
-                        )}
-                        <span className={clsx('rounded-full border px-2 py-0.5 normal-case tracking-normal text-[10px]', categoryTone((selectedThreadItem.category || 'other') as InboxCategoryFilter))}>
-                          {categoryLabel((selectedThreadItem.category || 'other') as InboxCategoryFilter)}
-                        </span>
-                        {selectedThreadItem.isPinned && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 normal-case tracking-normal text-[10px] text-aegis-text">
-                            <Pin size={10} />
-                            Pinned
-                          </span>
-                        )}
-                        {selectedThreadItem.isFlagged && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-aegis-primary/20 bg-aegis-primary/10 px-2 py-0.5 normal-case tracking-normal text-[10px] text-aegis-text">
-                            <Flag size={10} />
-                            Flagged
-                          </span>
-                        )}
-                        {senderActionState.blocked && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-2 py-0.5 normal-case tracking-normal text-[10px] text-aegis-text">
-                            <Ban size={10} />
-                            Sender blocked
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="dc-inbox-reader-subject mt-1.5 text-[17px] font-semibold leading-tight text-aegis-text text-pretty">{selectedThreadItem.subject}</h2>
-                      {formatInboxConversationSummary(selectedThreadItem.messageCount) && (
-                        <p className="dc-inbox-reader-conversation-summary mt-1 text-[11px] text-aegis-text-dim">
-                          {formatInboxConversationSummary(selectedThreadItem.messageCount)}
-                        </p>
-                      )}
                     </div>
                   </div>
                 ) : (
@@ -4192,6 +4041,57 @@ export function InboxPage() {
                   </div>
                 ) : (
                   <div data-email-prepared={conversationPrepared} aria-hidden={!conversationPrepared} inert={!conversationPrepared} style={{ visibility: conversationPrepared ? 'visible' : 'hidden' }} className="mx-auto w-full max-w-[960px] space-y-3">
+                    {selectedThreadItem && selectedAccount && (
+                      <div className="dc-reading-title min-w-0">
+                        <div className="dc-inbox-reader-meta flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-[0.12em] text-aegis-text-dim">
+                          <span translate="no">{selectedThreadItem.provider === 'gmail' ? 'Gmail' : 'Outlook'}</span>
+                          <span className="dc-mail-read-label" data-read-state={showsUnread(selectedThreadItem) ? 'unread' : 'read'}>
+                            {showsUnread(selectedThreadItem) ? <Mail size={12} aria-hidden="true" /> : <MailOpen size={12} aria-hidden="true" />}
+                            {showsUnread(selectedThreadItem) ? 'Unread' : 'Read'}
+                          </span>
+                          {availableAccounts.length > 1 && (
+                            <>
+                              <span aria-hidden="true" className="opacity-40">•</span>
+                              <span className="max-w-[260px] truncate normal-case tracking-normal text-[11px]" translate="no">{selectedAccount.label}</span>
+                            </>
+                          )}
+                          {selectedThreadItem.bucket !== 'fyi' && (
+                            <span className={clsx('rounded-full border px-2 py-0.5 normal-case tracking-normal text-[10px]', bucketTone(selectedThreadItem.bucket))}>
+                              {bucketLabel(selectedThreadItem.bucket)}
+                            </span>
+                          )}
+                          {selectedThreadItem.category && selectedThreadItem.category !== 'other' && (
+                            <span className={clsx('rounded-full border px-2 py-0.5 normal-case tracking-normal text-[10px]', categoryTone(selectedThreadItem.category as InboxCategoryFilter))}>
+                              {categoryLabel(selectedThreadItem.category as InboxCategoryFilter)}
+                            </span>
+                          )}
+                          {selectedThreadItem.isPinned && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 normal-case tracking-normal text-[10px] text-aegis-text">
+                              <Pin size={10} />
+                              Pinned
+                            </span>
+                          )}
+                          {selectedThreadItem.isFlagged && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-aegis-primary/20 bg-aegis-primary/10 px-2 py-0.5 normal-case tracking-normal text-[10px] text-aegis-text">
+                              <Flag size={10} />
+                              Flagged
+                            </span>
+                          )}
+                          {senderActionState.blocked && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-red-500/20 bg-red-500/10 px-2 py-0.5 normal-case tracking-normal text-[10px] text-aegis-text">
+                              <Ban size={10} />
+                              Sender blocked
+                            </span>
+                          )}
+                        </div>
+                        <h2 className="dc-inbox-reader-subject mt-1.5 text-[17px] font-semibold leading-tight text-aegis-text text-pretty">{selectedThreadItem.subject}</h2>
+                        {formatInboxConversationSummary(selectedThreadItem.messageCount) && (
+                          <p className="dc-inbox-reader-conversation-summary mt-1 text-[11px] text-aegis-text-dim">
+                            {formatInboxConversationSummary(selectedThreadItem.messageCount)}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {threadRefreshing && (
                       <div className="flex items-center gap-2 rounded-lg border border-aegis-border/55 bg-[rgb(var(--aegis-overlay)/0.025)] px-3 py-2 text-[11px] text-aegis-text-dim" role="status">
                         <Loader2 size={12} className="animate-spin motion-reduce:animate-none" />
@@ -4226,7 +4126,7 @@ export function InboxPage() {
                         >
                           <div className="flex items-start justify-between gap-3 text-[11px] text-aegis-text-dim">
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-[12px] font-semibold text-aegis-text-muted">
+                              <div className="truncate text-[15px] font-semibold text-aegis-text-muted">
                                 {host.openContact && selectedThreadItem && selectedAccount ? <button type="button" className="dc-inbox-contact-link" title="Open or create Contact" aria-label={`Open Contact for ${formatInboxSenderLabel(message.from)}`} onClick={() => host.openContact?.({ provider: selectedThreadItem.provider === 'gmail' ? 'google' : 'microsoft', accountId: selectedAccount.accountId, threadId: selectedThreadItem.id }, message.id)}>{formatInboxSenderLabel(message.from)}</button> : formatInboxSenderLabel(message.from)}
                               </div>
                               <details className="group mt-0.5 w-fit max-w-full">
@@ -4255,7 +4155,7 @@ export function InboxPage() {
                                 </dl>
                               </details>
                             </div>
-                            {(('labelIds' in message && message.labelIds.includes('DRAFT')) || ('isDraft' in message && message.isDraft)) && <button type="button" className="dc-inbox-edit-provider-draft" onClick={() => void openProviderDraft(message)} disabled={!selectedAccount?.canRead}><Edit3 size={14} aria-hidden="true"/>Edit draft</button>}
+                            {(('labelIds' in message && message.labelIds.includes('DRAFT')) || ('isDraft' in message && message.isDraft)) && <button type="button" className="dc-inbox-edit-provider-draft" onClick={event => { composeTriggerRef.current = event.currentTarget; void openProviderDraft(message); }} disabled={!selectedAccount?.canRead}><Edit3 size={14} aria-hidden="true"/>Edit draft</button>}
                             <time className="shrink-0 text-right tabular-nums" dateTime={message.date || undefined}>
                               {formatMessageDate(message.date)}
                             </time>
@@ -4292,16 +4192,17 @@ export function InboxPage() {
 
             {selectedThreadItem && selectedAccount && showReplyComposer && (
                 <GlassCard className="dc-inbox-reply shrink-0" contentClassName="dc-inbox-reply-content">
-                  <div className="flex h-full flex-col gap-4">
+                  <div ref={replyPanelRef} data-reply-source={replyJournalKey} tabIndex={-1} className="flex h-full flex-col gap-4">
                     <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
                       <div>
                         <div className="flex items-center gap-2 text-aegis-text">
                           <Reply size={15} className="text-aegis-primary" />
-                          <span className="text-[13px] font-semibold">Reply review</span>
+                          <span className="text-[13px] font-semibold">{replyAll ? 'Reply all' : 'Reply'}</span>
                         </div>
-                        <div className="mt-1 text-[11px] text-aegis-text-dim">
-                          Explicit draft and send actions stay here. Nothing sends without this step.
-                        </div>
+                            <div className="dc-reply-recipients">
+                              <div>To <bdi>{replyRecipients.to.join(', ') || 'No reply recipient inferred yet'}</bdi></div>
+                              {replyRecipients.cc.length > 0 && <div>Cc <bdi>{replyRecipients.cc.join(', ')}</bdi></div>}
+                            </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-aegis-text-dim">
@@ -4404,17 +4305,15 @@ export function InboxPage() {
                           </div>
                         )}
 
-                        <div className="rounded-xl border border-aegis-border bg-[rgb(var(--aegis-overlay)/0.03)] px-3 py-3 text-[11px] text-aegis-text-dim">
-                          <div className="font-medium text-aegis-text-muted">Recipients</div>
-                          <div className="mt-2 break-words">To: {replyRecipients.to.join(', ') || 'No reply recipient inferred yet'}</div>
-                          {replyRecipients.cc.length > 0 && <div className="mt-1 break-words">Cc: {replyRecipients.cc.join(', ')}</div>}
+                          {selectedAccount.supportsSignature && includeSignature && (
+                          <div className="dc-reply-signature">
                           {selectedAccount.supportsSignature && includeSignature && selectedAlias?.signature && (
                             <div className="mt-2 text-aegis-text-dim">Gmail signature from {selectedAlias.sendAsEmail} will be appended.</div>
                           )}
                           {selectedAccount.provider === 'microsoft' && includeSignature && microsoftSignatureDraft.trim() && (
                             <div className="mt-2 text-aegis-text-dim">Saved Outlook signature will be appended.</div>
                           )}
-                        </div>
+                        </div>)}
 
                         {(!replyDelivery || replyDelivery.editing) && <>
                         <button
@@ -4456,9 +4355,11 @@ export function InboxPage() {
             <div className="flex items-start justify-between gap-4 border-b border-aegis-border/70 px-4 py-3.5 sm:px-5">
               <div>
                 <h2 id="compose-mail-title" className="text-[16px] font-bold text-aegis-text">{composeDelivery?.review?.openedDraft ? 'Edit draft' : 'New message'}</h2>
-                <p id="compose-mail-description" className="mt-1 text-[10.5px] text-aegis-text-dim">
-                  Each message stays here when you switch or close. Review before sending.
-                </p>
+                {host.storageWarning ? <p id="compose-mail-description" className="dc-compose-warning" role="alert">
+                  {host.storageWarning}
+                </p> : <p id="compose-mail-description" className="mt-1 text-aegis-text-dim">
+                  Review your message before sending.
+                </p>}
               </div>
               <button
                 type="button"
@@ -4486,7 +4387,7 @@ export function InboxPage() {
             <div ref={composeScrollRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-5 scrollbar-thin">
               <InboxDeliveryCard key={composeSource} source={composeSource}/>
               {composeError && (
-                <div role="alert" className="rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2.5 text-[11px] text-red-200">
+                <div role="alert" data-compose-error tabIndex={-1} className="rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2.5 text-[11px] text-red-200">
                   {composeError}
                 </div>
               )}
@@ -4588,11 +4489,11 @@ export function InboxPage() {
             <div className="dc-inbox-compose-footer flex flex-wrap items-center justify-end gap-2 border-t border-aegis-border/70 px-4 py-3 sm:px-5">
               <button type="button" onClick={() => closeCompose(true)} className="inline-flex h-10 items-center justify-center rounded-xl border border-aegis-border px-4 text-[11px] font-semibold text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.05)] disabled:opacity-40">Close</button>
               {(!composeDelivery || composeDelivery.editing) && <>
-              <button type="button" onClick={() => void handleComposeDelivery('draft')} disabled={composeOpening || !!composeDelivery?.review?.superseded || composeBusy !== null || !composeSelectedAccount?.canDraft} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-aegis-border bg-aegis-elevated px-4 text-[11px] font-semibold text-aegis-text hover:bg-[rgb(var(--aegis-overlay)/0.06)] disabled:opacity-40">
+              <button type="button" onClick={() => void reviewCompose(() => handleComposeDelivery('draft'))} disabled={composeOpening || !!composeDelivery?.review?.superseded || composeBusy !== null || !composeSelectedAccount?.canDraft} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-aegis-border bg-aegis-elevated px-4 text-[11px] font-semibold text-aegis-text hover:bg-[rgb(var(--aegis-overlay)/0.06)] disabled:opacity-40">
                 {composeBusy === 'draft' ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Save size={14} />}
                 Save draft
               </button>
-              <button type="button" onClick={() => void handleComposeDelivery('send')} disabled={composeOpening || !!composeDelivery?.review?.superseded || composeBusy !== null || !composeSelectedAccount?.canSend} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-aegis-primary/30 bg-aegis-primary px-5 text-[11px] font-bold text-aegis-bg disabled:opacity-40">
+              <button type="button" onClick={() => void reviewCompose(() => handleComposeDelivery('send'))} disabled={composeOpening || !!composeDelivery?.review?.superseded || composeBusy !== null || !composeSelectedAccount?.canSend} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-aegis-primary/30 bg-aegis-primary px-5 text-[11px] font-bold text-aegis-bg disabled:opacity-40">
                 {composeBusy === 'send' ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Send size={14} />}
                 Send
               </button>
@@ -4603,7 +4504,7 @@ export function InboxPage() {
       , host.portal)}
       {pendingMailAction && createPortal(
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          className="dc-mail-review fixed inset-0 z-[80] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label="Review email action"
@@ -4618,14 +4519,17 @@ export function InboxPage() {
               <X size={15} />
             </button>
             <div className="px-5 pb-2 pr-16">
-              <div className="text-[13px] font-semibold text-aegis-text">Review provider changes</div>
-              <div className="mt-1 text-[11px] text-aegis-text-muted">
+              <div className="text-[16px] font-semibold text-aegis-text">Review provider changes</div>
+              <div className="mt-1 text-[13px] text-aegis-text-muted">
                 Your review and its results stay available in Action reviews.
               </div>
             </div>
             <MailActionCard
               plan={pendingMailAction}
               onSettled={async (next) => {
+                  // Cancelling a proposal before approval leaves the provider and index untouched.
+                  if (pendingMailAction.status === 'awaiting_confirmation' && next.status === 'cancelled'
+                    && !next.receipt && next.outcomes.every(item => item.state === 'pending')) return;
                 await loadInbox(true);
                 if (host.source.store.getState().target) await host.source.load(availableAccounts, host.scopeVersion, true);
                 await refreshSelectedSenderState();

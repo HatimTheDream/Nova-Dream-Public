@@ -157,7 +157,7 @@ export function MailActionCard({ messageId, plan, onPlanChange, onSettled }: Mai
                 <div key={`${scope.provider}:${plan.accountLabels?.[scope.accountId]??scope.accountId}`} className="rounded-lg border border-[rgb(var(--aegis-overlay)/0.08)] px-3 py-2.5">
                   <div className="flex items-center justify-between gap-3 text-[11px]">
                     <span className="font-semibold text-aegis-text">{scope.provider === 'gmail' ? 'Gmail' : 'Outlook'}</span>
-                    <span className="truncate text-aegis-text-muted">{plan.accountLabels?.[scope.accountId]??scope.accountId}</span>
+                    <span className="text-aegis-text-muted">{plan.accountLabels?.[scope.accountId]??scope.accountId}</span>
                   </div>
                   <div className="mt-2 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-[10px] text-aegis-text-muted">
                     <span>{scope.before}</span>
@@ -174,17 +174,17 @@ export function MailActionCard({ messageId, plan, onPlanChange, onSettled }: Mai
               {visibleTargets.map((target) => (
                 <div
                   key={`${target.provider}:${plan.accountLabels?.[target.accountId]??target.accountId}:${target.threadId}`}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-xl border border-[rgb(var(--aegis-overlay)/0.06)] bg-[rgb(var(--aegis-overlay)/0.025)] px-3 py-2"
+                  className="dc-review-target grid grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-xl border border-[rgb(var(--aegis-overlay)/0.06)] bg-[rgb(var(--aegis-overlay)/0.025)] px-3 py-2"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-[11px] font-semibold text-aegis-text">{target.subject}</div>
-                    <div className="mt-0.5 truncate text-[10px] text-aegis-text-muted">{target.from}</div>
+                    <div className="dc-review-subject text-[11px] font-semibold text-aegis-text">{target.subject || '(No subject)'}</div>
+                    <div className="mt-0.5 text-[10px] text-aegis-text-muted">{target.from}</div>
                     <div className="mt-1 text-[10px] text-aegis-text-dim">{target.before} → {target.after}</div>
                     {target.actionDetail && <div className="mt-1 text-[10px] leading-4 text-aegis-text-muted">{target.actionDetail}</div>}
                   </div>
                   <div className="text-right text-[9px] text-aegis-text-dim">
                     <div className="font-semibold uppercase tracking-wide">{target.provider === 'gmail' ? 'Gmail' : 'Outlook'}</div>
-                    <div className="max-w-40 truncate">{plan.accountLabels?.[target.accountId]??target.accountId}</div>
+                    <div className="max-w-40">{plan.accountLabels?.[target.accountId]??target.accountId}</div>
                     <div>{formatDate(target.date)}</div>
                   </div>
                 </div>
