@@ -3,7 +3,7 @@ import { moveItem } from '../../../packages/domain/contracts';
 import { containsPoint, reorderCommit, reorderGesture, reorderScrollDelta, reorderTarget, sameOrder, type ReorderBox } from './reorder-motion';
 
 type Visual = { node: HTMLElement; ghost: HTMLElement; left: number; top: number; x: number; y: number; animation?: Animation };
-type Drag<T extends string> = { id: T; x: number; y: number; point: { x: number; y: number }; pointer: number; target: HTMLElement; capture: HTMLElement; touch: boolean; surface: boolean; active: boolean; initial: T[]; order: T[]; timer?: ReturnType<typeof setTimeout>; frame?: number; lastFrame?: number; visual?: Visual; entered?: ReorderBox };
+type Drag<T extends string> = { id: T; scope?: string; x: number; y: number; point: { x: number; y: number }; pointer: number; target: HTMLElement; capture: HTMLElement; touch: boolean; surface: boolean; active: boolean; initial: T[]; order: T[]; timer?: ReturnType<typeof setTimeout>; frame?: number; lastFrame?: number; visual?: Visual; entered?: ReorderBox };
 const interactiveSurface = 'button,a,input,textarea,select,option,label,summary,.widget-options,[contenteditable]:not([contenteditable="false"]),[tabindex],[data-reorder-no-drag],[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="slider"],[role="spinbutton"],[role="textbox"],[role="option"],[role="listbox"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="treeitem"]';
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const box = (element: HTMLElement): ReorderBox => {
@@ -12,7 +12,7 @@ const box = (element: HTMLElement): ReorderBox => {
 };
 
 /** Opt-in motion adds a move handle and a surface hold; Alt+arrows stay equivalent. */
-export function useReorder<T extends string>(items: T[], save: (items: T[]) => boolean | void | Promise<boolean | void>, group: string, options: { motion?: boolean; touchHold?: boolean; hold?: boolean; axis?: 'vertical' | 'horizontal'; disabled?: boolean } = {}) {
+export function useReorder<T extends string>(items: T[], save: (items: T[]) => boolean | void | Promise<boolean | void>, group: string, options: { motion?: boolean; touchHold?: boolean; hold?: boolean; axis?: 'vertical' | 'horizontal'; disabled?: boolean; scope?: string } = {}) {
   const motion = Boolean(options.motion);
   const touchHold = Boolean(options.touchHold);
   const hold = Boolean(options.hold);
@@ -31,7 +31,7 @@ export function useReorder<T extends string>(items: T[], save: (items: T[]) => b
   const focusAfterMove = useRef<HTMLElement | null>(null);
   const suppressClick = useRef(false);
   const clickGuard = useRef<{ surface: HTMLElement; timer: ReturnType<typeof setTimeout> } | null>(null);
-  const latest = useRef({ items, save, disabled: options.disabled }); latest.current = { items, save, disabled: options.disabled };
+  const latest = useRef({ items, save, disabled: options.disabled, scope: options.scope }); latest.current = { items, save, disabled: options.disabled, scope: options.scope };
   const persist = (next: T[], id: T) => {
     if (latest.current.disabled || persistence.current.pending) return;
     const owner = persistence.current;
@@ -92,7 +92,7 @@ export function useReorder<T extends string>(items: T[], save: (items: T[]) => b
       clearClickGuard(); suppressClick.current = true;
       if (motion) clickGuard.current = { surface: drag.capture, timer: setTimeout(clearClickGuard, 500) };
       else setTimeout(() => { suppressClick.current = false; }, 0);
-      const next = motion ? reorderCommit(drag.initial, latest.current.items, drag.order, commit) : commit && !sameOrder(drag.order, latest.current.items) ? drag.order : null;
+      const next = reorderCommit(drag.initial, latest.current.items, drag.order, commit && drag.scope === latest.current.scope);
       if (next) {
         persist(next, drag.id);
       } else announce(commit && sameOrder(drag.initial, drag.order) ? 'Position unchanged.' : 'Move cancelled.');
@@ -155,10 +155,15 @@ export function useReorder<T extends string>(items: T[], save: (items: T[]) => b
     }
   };
   useLayoutEffect(() => {
+    // Cancel even a pending hold when the visible order or its owner changes.
+    const drag = state.current;
+    if (drag && (options.disabled || drag.scope !== options.scope || !sameOrder(drag.initial, items))) {
+      finish(false);
+      return;
+    }
     const container = containerRef.current;
     if (!motion || !container) return;
     container.dataset.reorderMotion = 'true';
-    if (state.current?.active && !sameOrder(state.current.initial, items)) { finish(false); return; }
     const elements = nodes(), next = new Map(elements.map(node => [node.dataset.reorderItem!, layoutBox(node)]));
     const moved = [...next].some(([id, rect]) => {
       const previous = positions.current.get(id);
@@ -255,7 +260,7 @@ export function useReorder<T extends string>(items: T[], save: (items: T[]) => b
       }
       if (ending.current) clearVisual(ending.current);
       const touch = event.pointerType === 'touch';
-      const drag: Drag<T> = { id, x: event.clientX, y: event.clientY, point: { x: event.clientX, y: event.clientY }, pointer: event.pointerId, target: event.currentTarget, capture: event.currentTarget.closest<HTMLElement>('[data-reorder-scroll]') ?? event.currentTarget, touch, surface, active: false, initial: [...latest.current.items], order: [...latest.current.items] };
+      const drag: Drag<T> = { id, scope: latest.current.scope, x: event.clientX, y: event.clientY, point: { x: event.clientX, y: event.clientY }, pointer: event.pointerId, target: event.currentTarget, capture: event.currentTarget.closest<HTMLElement>('[data-reorder-scroll]') ?? event.currentTarget, touch, surface, active: false, initial: [...latest.current.items], order: [...latest.current.items] };
       state.current = drag;
       if (surface || drag.touch || motion || hold) drag.timer = setTimeout(() => { if (state.current === drag) start(drag); }, 350);
     },

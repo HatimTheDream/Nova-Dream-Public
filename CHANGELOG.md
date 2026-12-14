@@ -1,3 +1,10 @@
+## [2.34.0] - 2026-12-14 · Nova Dream 4.0 — Quick Switch
+
+- See section names in the phone dock. Tap the current section to switch or edit the order without dragging. Keep your place when resizing the window.
+- Open Calendar from the Tasks date, add a task directly and see relevant actions in a compact menu. Subtask progress stays beside the task.
+- Jump from a spoken reply to a single set of voice controls. Finish dictating, review the draft and choose when to send.
+- Open Today during a temporary preview outage. Data Saver skips three background requests. Inbox ignores late replies from a previous workspace.
+
 ## [2.33.0] - 2026-12-14 · Nova Dream 4.0 — Follow Through
 
 - Follow a spoken answer with another turn using optional on-device listening. Review your words before sending. Stop or interrupt at any time.

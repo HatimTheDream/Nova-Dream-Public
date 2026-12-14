@@ -31,6 +31,7 @@ function host(route: ModuleId | 'settings' = 'home', initialWidth = 390, directi
   let width = initialWidth, allow = true, wideFocus = 0, dirty = true, cursor = 0, tree: any;
   const cells: any[] = [], effects: (() => void)[] = [], observed = new Set<() => void>();
   const listeners = new Map<string, Set<() => void>>();
+  const transferred: (ModuleId | 'settings' | undefined)[] = [];
   const opened: (ModuleId | 'settings')[] = [], scrolls: { left: number; behavior: string }[] = [];
   const moves: ModuleId[][] = [], holds: ModuleId[] = [];
   let cancelled = 0;
@@ -70,7 +71,7 @@ function host(route: ModuleId | 'settings' = 'home', initialWidth = 390, directi
   const props = { items: order.map(id => ({ id, label: id, icon })), route, updateAvailable: true,
     reorder: undefined as Parameters<typeof BottomNavigation>[0]['reorder'],
     open: (next: ModuleId | 'settings') => { opened.push(next); if (allow) { props.route = next; dirty = true; } return allow; },
-    returnToWideNavigation: () => { wideFocus++; doc.activeElement = null; },
+    returnToWideNavigation: (id?: ModuleId | 'settings') => { transferred.push(id); wideFocus++; doc.activeElement = null; },
   };
   const reorder: NonNullable<typeof props.reorder> = {
     order: [...order], dragging: null, saving: false, announcement: '', containerRef: { current: null }, suppressClick: { current: false },
@@ -119,7 +120,7 @@ function host(route: ModuleId | 'settings' = 'home', initialWidth = 390, directi
   };
   flush();
   return {
-    props, opened, scrolls, strip, dock, captures, classes, doc, buttons, reorder, moves, holds,
+    props, opened, transferred, scrolls, strip, dock, captures, classes, doc, buttons, reorder, moves, holds,
     get cancelled() { return cancelled; },
     get tree() { return tree; }, get wideFocus() { return wideFocus; }, get subscriptions() { return observed.size + [...listeners.values()].reduce((count, set) => count + set.size, 0); },
     setAllowed(value: boolean) { allow = value; },
@@ -347,4 +348,22 @@ test('wide navigation does not steal focus after an explicit outside focus, narr
  for(const leave of ['outside','narrow','window']){
   const h=host('settings',320);try{h.focus('Settings');if(leave==='outside'){h.focusOutside();h.doc.activeElement=null;}else if(leave==='narrow')h.blurDock();else{h.blur();h.doc.activeElement=null;}h.resize(900);assert.equal(h.wideFocus,0,leave);}finally{h.close();}
  }
+});
+
+test('captions identify every section and a width change follows focus instead of opening it', () => {
+  const h = host('home', 390);
+  try {
+    for (const [name, button] of h.buttons) {
+      const caption = nodes(button.props.children).find(n => n.props?.className === 'dock-caption');
+      assert.equal(caption?.props.children, name);
+      assert.equal(caption?.props['aria-hidden'], 'true');
+    }
+    h.focus('tasks');
+    h.resize(1000);
+    h.resize(390);
+    h.focus('Settings');
+    h.resize(1000);
+    assert.deepEqual(h.transferred, ['tasks', 'settings']);
+    assert.deepEqual(h.opened, []);
+  } finally { h.close(); }
 });

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { ModuleId } from '../../../packages/domain/contracts';
 import { Settings, type Icon } from './icons';
-import { NavigationLabels } from './NavigationLabels';
 import type { useReorder } from './useReorder';
 
 type Destination = { id: ModuleId; label: string; icon: Icon };
@@ -9,7 +8,7 @@ type Props = {
   items: Destination[];
   route: ModuleId | 'settings' | null;
   open: (route: ModuleId | 'settings') => boolean;
-  returnToWideNavigation: () => void;
+  returnToWideNavigation: (id?: ModuleId | 'settings') => void;
   updateAvailable?: boolean;
   reorder?: ReturnType<typeof useReorder<ModuleId>>;
 };
@@ -28,7 +27,7 @@ function reveal(strip: HTMLElement, button: HTMLElement | null, behavior: Scroll
 /** Saved order stays intact; swiping only changes which destinations are visible. */
 export function BottomNavigation({ items, route, open, returnToWideNavigation, updateAvailable = false, reorder }: Props) {
   const dock = useRef<HTMLElement>(null);
-  const dockHadFocus = useRef(false);
+  const dockFocus = useRef<ModuleId | 'settings' | undefined>(undefined);
   const localStrip = useRef<HTMLDivElement>(null);
   const strip = reorder?.containerRef ?? localStrip;
   const drag = useRef<Drag | null>(null);
@@ -64,8 +63,8 @@ export function BottomNavigation({ items, route, open, returnToWideNavigation, u
         stopDrag();
         // CSS can hide the dock and move focus to body before ResizeObserver
         // runs. Transfer that focus, but never take it from another control.
-        if (dock.current?.contains(document.activeElement) || dockHadFocus.current && (!document.activeElement || document.activeElement === document.body)) returnFocus.current();
-        dockHadFocus.current = false;
+        if (dock.current?.contains(document.activeElement) || dockFocus.current && (!document.activeElement || document.activeElement === document.body)) returnFocus.current(dockFocus.current);
+        dockFocus.current = undefined;
         return;
       }
       const focused = node.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
@@ -79,7 +78,7 @@ export function BottomNavigation({ items, route, open, returnToWideNavigation, u
       measure();
     } else resize();
     const observer = new ResizeObserver(resize);
-    const blur = () => { dockHadFocus.current = false; stopDrag(); };
+    const blur = () => { dockFocus.current = undefined; stopDrag(); };
     observer.observe(node);
     window.addEventListener('resize', resize);
     window.addEventListener('blur', blur);
@@ -102,8 +101,10 @@ export function BottomNavigation({ items, route, open, returnToWideNavigation, u
     }
   };
 
-  return <NavigationLabels suspended={Boolean(reorder?.dragging)}><nav ref={dock} className="bottom-navigation" data-reorder-host aria-label="Main navigation" aria-description="Swipe or drag to see more sections. Settings stays fixed beside the modules. Hold a module button to move it. Use arrow keys to move between buttons, or Alt and Left or Right to change module order." onFocusCapture={() => { dockHadFocus.current = true; }} onBlurCapture={event => {
-    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) || !event.relatedTarget && window.matchMedia('(max-width: 800px)').matches) dockHadFocus.current = false;
+  return <nav ref={dock} className="bottom-navigation" data-reorder-host aria-label="Main navigation" aria-description="Swipe or drag to see more sections. Settings stays fixed beside the modules. Use Edit Order in Switch Section or hold a module button to move it. Use arrow keys to move between buttons, or Alt and Left or Right to change module order." onFocusCapture={event => {
+    dockFocus.current = (event.target.dataset.reorderItem as ModuleId | undefined) ?? 'settings';
+  }} onBlurCapture={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) || !event.relatedTarget && window.matchMedia('(max-width: 800px)').matches) dockFocus.current = undefined;
   }} onKeyDown={event => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
     const buttons = buttonsIn(event.currentTarget), target = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null;
@@ -149,11 +150,25 @@ export function BottomNavigation({ items, route, open, returnToWideNavigation, u
       }}
       onFocusCapture={event => { if (!drag.current) reveal(event.currentTarget, event.target.closest<HTMLButtonElement>('button'), motion()); }}
       onContextMenu={event => { if (reorder?.dragging || reorder?.suppressClick.current) event.preventDefault(); }}>
-      {destinations.map(item => { const Icon = item.icon; return <button type="button" key={item.id} className={`bottom-navigation-item${route === item.id ? ' active' : ''}`} aria-label={item.label} aria-description="Hold to move. Alt and Left or Right also changes position." data-navigation-label={item.label} data-reorder-group="bottom-navigation" data-reorder-item={item.id} aria-current={route === item.id ? 'page' : undefined} {...reorder?.bind(item.id)} onClick={() => open(item.id)}><Icon size={20}/></button>; })}
+      {destinations.map(({ id, label, icon: Icon }) => (
+        <button type="button" key={id} className={`bottom-navigation-item${route === id ? ' active' : ''}`}
+          aria-label={label} aria-description="Hold to move. Alt and Left or Right also changes position."
+          data-navigation-label={label} data-reorder-group="bottom-navigation" data-reorder-item={id}
+          aria-current={route === id ? 'page' : undefined} {...reorder?.bind(id)} onClick={() => open(id)}>
+          <Icon size={21}/>
+          <span className="dock-caption" aria-hidden="true">{label}</span>
+        </button>
+      ))}
     </div>
     <div className="bottom-navigation-fixed">
-      <button type="button" className={`bottom-navigation-item${route === 'settings' ? ' active' : ''}`} aria-label="Settings" data-navigation-label={updateAvailable ? 'Settings · update available' : 'Settings'} aria-current={route === 'settings' ? 'page' : undefined} aria-description={updateAvailable ? 'Software update available' : undefined} onClick={() => open('settings')}><span className="bottom-navigation-settings-icon"><Settings size={20}/>{updateAvailable && <span className="settings-update-dot" aria-hidden="true"/>}</span></button>
+      <button type="button" className={`bottom-navigation-item${route === 'settings' ? ' active' : ''}`}
+        aria-label="Settings" data-navigation-label={updateAvailable ? 'Settings · update available' : 'Settings'}
+        aria-current={route === 'settings' ? 'page' : undefined} aria-description={updateAvailable ? 'Software update available' : undefined}
+        onClick={() => open('settings')}>
+        <span className="bottom-navigation-settings-icon"><Settings size={21}/>{updateAvailable && <span className="settings-update-dot" aria-hidden="true"/>}</span>
+        <span className="dock-caption" aria-hidden="true">Settings</span>
+      </button>
     </div>
     <span className="bottom-navigation-progress" aria-hidden="true" hidden={progress.size >= 100}><span style={{ width: `${progress.size}%`, insetInlineStart: `${progress.position}%` }}/></span>
-  </nav></NavigationLabels>;
+  </nav>;
 }

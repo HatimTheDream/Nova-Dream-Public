@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import type { AssistantOperation, ConversationHistory } from '../../../packages/domain/assistant';
 import { localDictation, type LocalDictation } from './local-dictation';
 import type { DeviceReader } from './read-aloud';
@@ -14,6 +14,7 @@ type Options = {
   history?: ConversationHistory;
   operations: AssistantOperation[];
   reader: DeviceReader;
+  playback?: ReactNode;
   blocked: boolean;
   allowFollowUp: boolean;
   append: (text: string) => boolean;
@@ -27,6 +28,7 @@ export function useDeviceVoice({
   history,
   operations,
   reader,
+  playback,
   blocked,
   allowFollowUp,
   append,
@@ -77,7 +79,7 @@ export function useDeviceVoice({
     release();
     setListening(false);
     setCaption('');
-    setMessage('Microphone off. Tap Talk when ready.');
+    setMessage('Microphone off.');
   };
 
   // Playback, submit and device availability all finish asynchronously. Use
@@ -155,7 +157,7 @@ export function useDeviceVoice({
       setSupported(false);
       setListenAfter(false);
       setListening(false);
-      setMessage('Offline dictation is unavailable here. Type your message instead.');
+      setMessage('Offline dictation is unavailable. Type instead.');
       return;
     }
     let captured = '';
@@ -183,7 +185,7 @@ export function useDeviceVoice({
         setMessage(
           error ||
             (captured
-              ? 'Review your words, then send. Drafts sync with Nova.'
+              ? 'Review your words. Drafts sync with Nova.'
               : 'No speech heard. Try again.')
         );
       },
@@ -250,27 +252,28 @@ export function useDeviceVoice({
   };
   return {
     open,
+    spoken,
     listening,
     close,
     talk,
     submitted,
-    panel: open && (
+    panel: !open ? playback : (
       <div ref={panel} className="device-voice" role="group" aria-label="Device voice">
-        <div>
+        {playback || <div>
           <strong>{spoken ? 'Replies aloud' : 'Device dictation'}</strong>
           <span role="status">
-            {message || (turn ? 'Waiting for this reply…' : 'Talk to interrupt or type a message.')}
+            {message || (turn ? 'Waiting for this reply…' : 'Talk or type to continue.')}
           </span>
           {caption && (
             <span className="device-voice-caption" aria-live="off" dir="auto">
               {caption}
             </span>
           )}
-        </div>
-        <button type="button" className="compact-action" onClick={() => void talk(spoken)}>
-          {listening ? 'Stop' : 'Talk'}
+        </div>}
+        <button type="button" autoFocus={listening} className="compact-action" onClick={() => void talk(spoken)}>
+          {listening ? 'Done' : 'Talk'}
         </button>
-        <button type="button" className="text-button" onClick={close}>
+        <button type="button" className="text-button" title="End voice and keep the draft" onClick={close}>
           End
         </button>
         {spoken && supported && (

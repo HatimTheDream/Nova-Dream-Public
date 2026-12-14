@@ -30,6 +30,10 @@ const hooks = registerHooks({
   },
 });
 const { Assistant } = await import('../apps/client/src/Assistant');
+const { useDeviceVoice } = await import('../apps/client/src/DeviceVoice');
+const { MessageActions } = await import('../apps/client/src/MessageActions');
+const { ReadAloudControls } = await import('../apps/client/src/ReadAloudControls');
+const { DeviceReader } = await import('../apps/client/src/read-aloud');
 hooks.deregister();
 
 type FileState = 'ready' | 'preparing' | 'uploading' | 'failed';
@@ -69,6 +73,40 @@ function renderComposer(files: FileState, existing = false, active = false, text
     for (const [key, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
   }
 }
+
+function readAction(archived: boolean, reading: boolean) {
+  return renderToStaticMarkup(createElement(MessageActions, {
+    conversation: { archived }, message: { id: 'reply', role: 'assistant' }, reading,
+    blocked: true, readAloud: assert.fail,
+  } as unknown as ComponentProps<typeof MessageActions>));
+}
+
+test('the active reply links to the single player, except in an archive without a composer', () => {
+  const reader = new DeviceReader();
+  function SpokenReply({ paused }: { paused: boolean }) {
+    const turn = { operationId: 'op', conversationId: 'chat', expires: Date.now() + 60000, listenAfter: true };
+    const voice = useDeviceVoice({
+      conversationId: 'chat', handoff: { current: turn }, operations: [], reader,
+      blocked: false, allowFollowUp: false, append: assert.fail,
+      playback: createElement(ReadAloudControls, {
+        reader, state: { messageId: 'reply', phase: paused ? 'paused' : 'speaking', route: 'device' },
+      }),
+    });
+    return voice.panel;
+  }
+  const active = readAction(false, true);
+  assert.match(active, /aria-label="Go to playback controls"/);
+  for (const paused of [true, false]) {
+    const html = active + renderToStaticMarkup(createElement(SpokenReply, { paused }));
+    assert.equal(html.match(/aria-label="Stop reading"/g)?.length, 1);
+    assert.match(html, /class="device-voice"[^>]*><div class="read-aloud-controls"/);
+    assert.ok(html.includes(paused ? '>Resume<' : '>Pause<'));
+    assert.match(html, /Listen after each reply/);
+    assert.doesNotMatch(html, /Waiting for this reply/);
+  }
+  assert.match(readAction(true, true), /aria-label="Stop reading"/);
+  assert.match(readAction(false, false), /aria-label="Read aloud"/);
+});
 
 test('new and existing composers block sending and voice while files are prepared, uploading or paused', () => {
   for (const existing of [false, true]) {

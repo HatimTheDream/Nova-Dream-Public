@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 const slot = Symbol.for('nova.test.reorder-persistence');
 const loader = registerHooks({
  resolve(name, context, next) { return name === 'react' && context.parentURL?.includes('/apps/client/src/useReorder') ? { url: 'nova-reorder-test:react', shortCircuit: true } : next(name, context); },
- load(url, context, next) { return url === 'nova-reorder-test:react' ? { format: 'module', shortCircuit: true, source: `const f=()=>globalThis[Symbol.for('nova.test.reorder-persistence')];export const useState=v=>f().state(v);export const useRef=v=>f().ref(v);export const useEffect=(fn,deps)=>f().effect(fn,deps);export const useLayoutEffect=()=>{};` } : next(url, context); },
+ load(url, context, next) { return url === 'nova-reorder-test:react' ? { format: 'module', shortCircuit: true, source: `const f=()=>globalThis[Symbol.for('nova.test.reorder-persistence')];export const useState=v=>f().state(v);export const useRef=v=>f().ref(v);export const useEffect=(fn,deps)=>f().effect(fn,deps);export const useLayoutEffect=fn=>fn();` } : next(url, context); },
 });
 const { useReorder } = await import('../apps/client/src/useReorder.js');
 class Hooks {
@@ -48,3 +48,26 @@ test('a delayed save cannot update an unmounted reorder owner',async()=>{
  const f=new Hooks();let resolve!:(value:boolean)=>void;const state=f.render(()=>useReorder(['a','b'],()=>new Promise<boolean>(done=>{resolve=done;}),'fixture'));state.move('a',1);f.dispose();const updates=f.updates;resolve(true);await settle();assert.equal(f.updates,updates);
 });
 test.after(()=>{loader.deregister();delete(globalThis as any)[slot];delete(globalThis as any).window;delete(globalThis as any).document;});
+
+test('an expired scope or new order cancels an uncommitted drag, including during a hold', () => {
+  for (const change of ['revision', 'order', 'pending']) {
+    const f = new Hooks(), writes: string[][] = [], target = new Surface();
+    let scope = 'today:1', items = ['a', 'b', 'c'];
+    const render = () => f.render(() => useReorder(items, next => { writes.push(next); }, 'fixture', { scope }));
+    try {
+      render().bind('a').onPointerDown({ button: 0, isPrimary: true, pointerType: 'mouse', pointerId: 1, clientX: 0, clientY: 0, currentTarget: target } as any);
+      if (change !== 'pending') {
+        emit('pointermove', { pointerId: 1, clientX: 20, clientY: 100 });
+        assert.equal(target.captured, true);
+      }
+      if (change === 'order') items = ['a', 'c', 'b'];
+      else scope = 'today:2';
+      render();
+      emit('pointermove', { pointerId: 1, clientX: 20, clientY: 100 });
+      emit('pointerup', { pointerId: 1 });
+      assert.equal(target.captured, false);
+      assert.deepEqual(render().order, items);
+      assert.deepEqual(writes, []);
+    } finally { f.dispose(); }
+  }
+});

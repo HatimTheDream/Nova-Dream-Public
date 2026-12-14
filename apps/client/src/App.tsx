@@ -26,14 +26,14 @@ import { lazy } from './preload-lazy';
 import { visited, warmFrequentView } from './workspace-warmup';
 import { prepareInitialViews } from './prepared-views';
 import { inboxLoadingPercent } from './inbox-startup-progress';
-import { Bell, Bot, CalendarDays, Check, CheckSquare2, ChevronDown, CircleHelp, CloudOff, ContentIcon, FileText, Home as HomeIcon, Inbox, Menu, MessageSquare, MoreHorizontal, Moon, Plus, Search, Settings, Sun, Users, UserRound, type Icon as AppIcon } from './icons';
+import { Bell, Bot, CalendarDays, Check, CheckSquare2, ChevronDown, CircleHelp, CloudOff, ContentIcon, FileText, Home as HomeIcon, Inbox, Menu, MessageSquare, MoreHorizontal, Moon, Plus, Search, Sun, Users, UserRound, type Icon as AppIcon } from './icons';
 import { defaultLayout, emptyDraft, moduleIds, type Command, type Entity, type Layout, type ModuleId, type Snapshot, type Task } from '../../../packages/domain/contracts';
 import { ApiError, commit, readLocal, saveLocal } from './api';
 import { retainedWindowId, useRetained, useWorkspace } from './useWorkspace';
 import { useReorder } from './useReorder';
-import { NavigationOptions } from './NavigationOptions';
+import { SectionSwitcher } from './SectionSwitcher';
+import { NavigationRail } from './NavigationRail';
 import { BottomNavigation } from './BottomNavigation';
-import { NavigationLabels } from './NavigationLabels';
 import { mayLeaveAssistantDraft } from './assistant-draft-navigation';
 import { mayLeaveHomeDraft } from './home-draft-navigation';
 import { mayLeaveSettingsDraft } from './settings-draft-navigation';
@@ -104,10 +104,12 @@ export function App() {
     let active = true, first = 0, second = 0;
     const snapshot = workspace.snapshot;
     const restricted = !workspace.online || workspace.access?.recoveryLocal || workspace.access?.recovery;
-    const parts = { modules: 0, inbox: 0, views: 0, art: 0 };
-    const report = () => { if (active) setPreparation(Math.min(99, Math.floor(10 + parts.modules * 15 + parts.inbox * 60 + parts.views * 10 + parts.art * 5))); };
+    const parts = { modules: 0, inbox: 0, views: 0 };
+    const report = () => { if (active) setPreparation(Math.min(99, Math.floor(10 + parts.modules * 15 + parts.inbox * 60 + parts.views * 15))); };
     report();
     if (restricted) { setPreparation(100); setHandoff('finishing'); return; }
+    const initial = new AbortController();
+    const network = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
     void (async () => {
       // Open the daily workspace without evaluating every editor and tool.
       // Inbox preparation below still completes before the handoff.
@@ -115,19 +117,24 @@ export function App() {
       if (!active) return;
       parts.modules = 1; report();
       await Promise.all([
-        restricted ? Promise.resolve() : import('./OriginalInbox').then(module => module.prepareInboxStartup(snapshot, progress => { parts.inbox = inboxLoadingPercent(progress) / 100; report(); })),
-        restricted ? Promise.resolve() : prepareInitialViews(snapshot).then(() => { parts.views = 1; report(); }),
+        import('./OriginalInbox').then(module => active ? module.prepareInboxStartup(snapshot, progress => {
+          parts.inbox = inboxLoadingPercent(progress) / 100;
+          report();
+        }) : undefined),
+        prepareInitialViews(snapshot, initial.signal, network?.saveData).then(() => { parts.views = 1; report(); }),
       ]);
       if (!active) return;
       setPreparation(100);
-      const network = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
       warmFrequentView(snapshot, {
         assistant: Assistant, settings: SettingsPage, calendar: Calendar, contacts: Contacts,
         content: RecordsPage, profile: RecordsPage, agents: RecordsPage
       }, network?.saveData);
       first = requestAnimationFrame(() => { second = requestAnimationFrame(() => { if (active) setHandoff('finishing'); }); });
-    })().catch(() => { if (active) setStartupError('A few things could not get ready. Reload the app to try again. Your saved work and kept writing remain available.'); });
-    return () => { active = false; cancelAnimationFrame(first); cancelAnimationFrame(second); };
+    })().catch(() => {
+      initial.abort();
+      if (active) setStartupError('A few things could not get ready. Reload the app to try again. Your saved work and kept writing remain available.');
+    });
+    return () => { active = false; initial.abort(); cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [workspace.snapshot?.epoch, workspace.snapshot?.deviceId, workspace.access?.requiresPairing, attempt]);
   // The handoff runs in sequence so the finish is unmissable: the bar eases
   // to 100 and holds long enough to register, then the startup screen
@@ -196,7 +203,6 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
   const [homeNavigationError, setHomeNavigationError] = useState('');
   const [switching, setSwitching] = useState(false);
   const [navMenu, setNavMenu] = useState<ModuleId | null>(null);
-  const navMenuTrigger = useRef<HTMLElement | null>(null);
   const navigationKey = `e3:navigation-visible:${snapshot.deviceId}`;
   const [navigationVisible, setNavigationVisible] = useState(() => readLocal<boolean>(navigationKey) ?? !matchMedia('(max-width: 650px)').matches);
   const navigationToggle = useRef<HTMLButtonElement>(null);
@@ -548,23 +554,23 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, []);
   const savedSearchDraft = searchPreview?.epoch === snapshot.epoch ? snapshot.drafts.find(item => item.id === searchPreview.id && item.revision === searchPreview.revision && !snapshot.draftRemovals?.some(row => row.draftId === item.id && row.revision >= item.revision)) : undefined;
-  const focusNavigation = () => { const selected = document.querySelector<HTMLButtonElement>('#main-navigation:not([hidden]) button[aria-current="page"]'); (selected ?? navigationToggle.current)?.focus(); };
-  const closeSwitcher = () => {
-    setSwitching(false);
-    if (matchMedia('(min-width:801px)').matches) requestAnimationFrame(focusNavigation);
+  const focusNavigation = (id?: Route) => {
+    const rail = document.querySelector('#main-navigation:not([hidden])');
+    const label = id && (id === 'settings' ? 'Settings' : modules[id].label);
+    const target = rail?.querySelector<HTMLButtonElement>(label ? `button[aria-label="${label}"]` : 'button[aria-current="page"]');
+    (target ?? navigationToggle.current)?.focus();
   };
+  const destinations = currentLayout.nav.map(id => ({ id, label: modules[id].label, icon: modules[id].icon }));
   const openDestination = (next: ModuleId | 'settings') => next === 'settings' ? openSettings() : open(next);
   const title = searchVisible ? 'Search' : route === 'settings' ? 'Settings' : modules[route].label;
   return <div className={`app-shell${taskWorkspace.state?.active ? ' task-details-open' : ''}`}><header className="topbar"><div className="topbar-leading"><button className="brand" aria-label="Nova Dream Home" onClick={() => open('home')}><NovaAppMark choice={appIcon}/></button><button ref={navigationToggle} className="icon-button navigation-toggle" aria-label={navigationVisible ? "Hide main navigation" : "Show main navigation"} title={navigationVisible ? "Hide main navigation" : "Show main navigation"} aria-expanded={navigationVisible} aria-controls="main-navigation" onClick={toggleNavigation}><Menu size={20}/></button><div className="breadcrumb">
-      <strong>{title}</strong>
-      <button className="section-switch" aria-label={title + ' · Switch Section'} aria-haspopup="dialog" onClick={() => setSwitching(true)}>
+      <button className="section-switch" aria-label={title + ' · Switch Section'} aria-haspopup="dialog" aria-expanded={switching} onClick={() => setSwitching(true)}>
         <strong>{title}</strong><ChevronDown size={16}/>
       </button>
     </div></div><div className="topbar-actions"><button className="icon-button reminder-bell" aria-label={`Reminders${reminderCount ? ` · ${reminderCount} waiting` : ''}`} title="Reminders" onClick={() => setRemindersOpen(true)}><Bell size={20}/>{reminderCount > 0 && <span className="reminder-dot"/>}</button><button ref={searchTrigger} className={`icon-button${searchVisible ? ' active' : ''}`} aria-label="Search saved work" aria-pressed={searchVisible} title="Search saved work (Ctrl or Command K)" onClick={beginSearch}><Search size={20}/></button><button className="icon-button" aria-label="Toggle color theme" title="Toggle color theme" onClick={() => layout.change(value => ({ ...value, theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }))}>{document.documentElement.dataset.theme === 'dark' ? <Sun size={20}/> : <Moon size={20}/>}</button></div></header>
-    <NavigationLabels placement="right" suspended={Boolean(nav.dragging)}><nav id="main-navigation" className="primary-rail" onKeyDown={event => {
-      if (event.defaultPrevented) return;
-      if (event.key === 'Escape' && !navMenu) { event.preventDefault(); closeNavigation(); }
-    }} data-reorder-host aria-label="Main navigation" hidden={!navigationVisible}><div className="rail-modules" ref={nav.containerRef} data-reorder-scroll>{nav.order.map(id => { const item = modules[id]; const Icon = item.icon; return <div key={id} className="nav-item-wrap" data-reorder-group="navigation" data-reorder-item={id}><button className={`nav-item ${item.color} ${!searchVisible && route === id ? 'active' : ''} ${nav.dragging === id ? 'dragging' : ''}`} aria-label={item.label} aria-description="Hold or drag to move. Alt and Up or Down also changes position." aria-current={!searchVisible && route === id ? 'page' : undefined} data-navigation-label={item.label} {...nav.bind(id)} onClick={() => { if (!nav.suppressClick.current) open(id); }} onContextMenu={event => { event.preventDefault(); if (!nav.dragging && !nav.suppressClick.current) { navMenuTrigger.current = event.currentTarget; setNavMenu(id); } }} onKeyDown={event => { if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); nav.move(id, nav.order.indexOf(id) + (event.key === 'ArrowUp' ? -1 : 1)); } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); navMenuTrigger.current = event.currentTarget; setNavMenu(id); } }}><span className="nav-icon"><Icon size="var(--app-module-glyph-size)"/></span></button></div>; })}</div><div className="rail-footer"><button className={`nav-item neutral ${!searchVisible && route === 'settings' ? 'active' : ''}`} aria-label="Settings" aria-description={snapshot.softwareUpdate ? "Software update available" : undefined} data-navigation-label={snapshot.softwareUpdate ? "Settings Â· update available" : "Settings"} aria-current={!searchVisible && route === 'settings' ? 'page' : undefined} onClick={() => openSettings()}><span className="nav-icon"><Settings size="var(--app-module-glyph-size)"/>{snapshot.softwareUpdate && <span className="settings-update-dot" aria-hidden="true"/>}</span></button></div>{navMenu && <NavigationOptions key={navMenu} label={modules[navMenu].label} index={nav.order.indexOf(navMenu)} count={nav.order.length} move={index => nav.move(navMenu, index)} close={() => setNavMenu(null)} trigger={navMenuTrigger.current}/>}</nav></NavigationLabels>
+    <NavigationRail modules={modules} nav={nav} current={searchVisible ? null : route}
+      visible={navigationVisible} close={closeNavigation} open={openDestination}
+      menu={navMenu} setMenu={setNavMenu} updateAvailable={!!snapshot.softwareUpdate}/>
     <LibraryWorkRoutes.Provider value={{ openWork: openLibraryAssignment, openDraft: openLibraryAssignment, openLibrary: returnToWorkLibrary }}><div className="workspace" data-route={searchVisible ? 'search' : route}>
       {!searchVisible && search.view?.open && !taskWorkspace.state?.active && <div className="global-search-return"><span>Search is kept</span><button onClick={() => returnSearch(searchReturn(search.view!))}>Back To Search</button></div>}
       {!searchVisible && (search.notice || search.error) && <div className="notice warning" role="alert">{search.notice || search.error}</div>}
@@ -591,15 +597,15 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
       {(['contacts', 'content', 'agents', 'profile'] as const).map(page => renderRoute(page) && <div key={page} className="global-search-origin" hidden={searchVisible || route !== page}><RenderingFallback fallback={<main className="page-scroll"><Empty title="This module could not load" action={<button onClick={() => location.reload()}>Reload workspace</button>}>Your saved records and kept writing remain available.</Empty></main>}><Suspense fallback={<ModuleLoading module={modules[page].label}/>}>{page === 'contacts' ? <Contacts openSettings={() => openSettings('accounts', 'contacts')} key={`${snapshot.epoch}:${snapshot.deviceId}`} snapshot={snapshot} refresh={refresh} editTask={editTask} target={recordTarget} openEmail={openEmail} openCalendar={() => open('calendar')}/> : <RecordsPage openAgentChat={(id, revision) => openAgentChat(id, revision)} openAssistantSettings={() => openSettings('assistant', page)} openWork={id=>{assistant.select(id,'work');open('assistant');}} openEmail={openEmail} outputs={assistant.outputs} openContent={openContent} openSource={openContentSource} page={page} snapshot={snapshot} refresh={refresh} editTask={editTask} target={recordTarget}/>}</Suspense></RenderingFallback></div>)}
       {!searchVisible && route !== 'assistant' && <VoicePanel appIcon={appIcon} floating controller={voice} openConversation={id => { assistant.select(id); open('assistant'); }}/> }
       {searchVisible && <SearchWorkspace search={search} snapshot={snapshot} open={target => openSearchTarget(target, search.view!.token)} close={() => closeSearch(search.view!.token)} queryIn={destination => queryFromSearch(destination, search.view!.token)}/>}
-    </div></LibraryWorkRoutes.Provider><BottomNavigation reorder={dock} items={currentLayout.nav.map(id => ({ id, label: modules[id].label, icon: modules[id].icon }))} route={searchVisible ? null : route} open={openDestination} updateAvailable={!!snapshot.softwareUpdate} returnToWideNavigation={focusNavigation}/><span className="sr-only" role="status">{nav.announcement}</span><span className="sr-only" role="status">{dock.announcement}</span>
-    {switching && <Dialog title="Switch Section" size="choice" close={closeSwitcher}>
-      <div className="section-choices">{[...currentLayout.nav, 'settings' as const].map(id => {
-        const { label, icon: Icon } = id === 'settings' ? { label: 'Settings', icon: Settings } : modules[id];
-        return <button key={id} aria-current={!searchVisible && route === id ? 'page' : undefined}
-          aria-description={id === 'settings' && snapshot.softwareUpdate ? 'Software update available' : undefined}
-          onClick={() => { closeSwitcher(); openDestination(id); }}><Icon size={18}/>{label}</button>;
-      })}</div>
-    </Dialog>}
+    </div></LibraryWorkRoutes.Provider>
+    <BottomNavigation reorder={dock} items={destinations} route={searchVisible ? null : route}
+      open={openDestination} updateAvailable={!!snapshot.softwareUpdate} returnToWideNavigation={focusNavigation}/>
+    <span className="sr-only" role="status">{nav.announcement}</span>
+    <span className="sr-only" role="status">{dock.announcement}</span>
+    {switching && <SectionSwitcher items={destinations} current={searchVisible ? null : route}
+      open={openDestination} close={() => setSwitching(false)} move={nav.move}
+      announcement={nav.announcement} updateAvailable={!!snapshot.softwareUpdate}/>}
+
     {homeNavigationError && !homeDestination && <Dialog title="Open Saved Source" close={() => setHomeNavigationError('')}><p role="alert">{homeNavigationError}</p></Dialog>}
     {homeDestination && <RenderingFallback fallback={<Dialog title="Saved Source" close={() => { keepHomeDestination(undefined); }}><Empty title="Source Could Not Load"><span role="alert">This preview could not load. Your saved source has not been changed.</span></Empty>{homeNavigationError && <p role="alert">{homeNavigationError}</p>}</Dialog>}><Suspense fallback={<Dialog title="Saved Source" close={() => { keepHomeDestination(undefined); }}><p role="status">Opening Saved Source…</p>{homeNavigationError && <p role="alert">{homeNavigationError}</p>}</Dialog>}><HomeDestination input={homeDestination} navigationError={homeNavigationError} discuss={acceptHomeHandoff} close={() => { keepHomeDestination(undefined); }} open={openHomeDestinationLink}/></Suspense></RenderingFallback>}
     {reminderError && <Dialog title="Reminder Original" close={() => { reminderRetry.current = undefined; setReminderError(''); }}><p role="alert">{reminderError}</p>{reminderRetry.current && <button onClick={() => reminderRetry.current?.()}>Back To Reminders</button>}</Dialog>}

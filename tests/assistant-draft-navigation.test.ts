@@ -268,6 +268,42 @@ test('setup reload seeds the exact original Work selection without adopting a ne
   assert.equal(calls, 0); assert.equal(f.storage.get('e3:conversation:device:work'), JSON.stringify('changed-pointer'));
 });
 
+test('a spoken reply handoff keeps one Send action and End preserves the typed draft', t => {
+  const f = fixture(t), time = '2026-12-14T00:00:00Z';
+  const conversation = { id: 'original', nativeId: 'native', nativeKey: 'key', connectionGeneration: 'generation', revision: 1, title: 'Original', state: 'ready', projectId: null, archived: false, model: null, thinking: null, createdAt: time, updatedAt: time };
+  const props = {
+    appIcon: 'red', snapshot: { ...f.snapshot, records: {} },
+    controller: { ...f.renderAssistant(), conversation, conversations: [conversation], connection: { state: 'ready', generation: 'generation', methods: [], grantedScopes: ['operator.write'] }, statusRead: 'ready' },
+    voice: { subscribe: () => () => {}, getSnapshot: () => ({ phase: 'idle', turns: [] }) },
+    contentActions: {}, refreshWorkspace: async () => {}, openSettings() {}, newProject() {}, editProject() {},
+  } as unknown as Parameters<typeof Assistant>[0];
+  const outer = f.renderer(() => Assistant(props))();
+  const renderBranch = f.renderer(() => (outer.type as any)(outer.props));
+  let branch = renderBranch();
+  branch.props.voiceHandoff.current = { conversationId: 'original', operationId: 'op', expires: Date.now() + 60000, listenAfter: true };
+  const renderEditor = f.renderer(() => (branch.type as any)(branch.props));
+  const nodes = (node: any): any[] => Array.isArray(node) ? node.flatMap(nodes) : node?.props ? [node, ...nodes(node.props.children)] : [];
+  const render = () => { branch = renderBranch(); return nodes(renderEditor()); };
+  let view = render();
+  const buttons = (label: string) => view.filter(n => n.type === 'button' && (n.props['aria-label'] ?? n.props.children) === label);
+  const field = () => view.find(n => n.props.id === 'assistant-draft');
+  assert.equal(buttons('Talk').length, 1);
+  assert.equal(buttons('Dictate a message').length, 0);
+  assert.equal(buttons('Device voice').length, 0);
+  assert.equal(buttons('Send message').length, 1);
+  assert.equal(buttons('Send message')[0].props.disabled, true);
+  field().props.onChange({ target: { value: 'Keep this unsent draft' } });
+  view = render();
+  // This fixture defers effects, including recovery of the pending upload list.
+  assert.ok(view.some(n => n.props.children === 'Preparing Files…'));
+  assert.equal(buttons('Send message')[0].props.disabled, true, 'typing must not bypass file recovery');
+  buttons('End')[0].props.onClick();
+  view = render();
+  assert.equal(buttons('Talk').length, 0);
+  assert.equal(buttons('Dictate a message').length, 1);
+  assert.equal(field().props.value, 'Keep this unsent draft');
+});
+
 test('actual Editor exposes the original Retry save after reload without a transient network error', async t => {
   const f = fixture(t), controller = f.renderAssistant(), time = '2026-10-21T00:00:00Z';
   const conversation = { id: 'original', nativeId: 'native', nativeKey: 'key', connectionGeneration: 'generation', revision: 1, title: 'Original', state: 'ready', projectId: null, archived: false, model: null, thinking: null, createdAt: time, updatedAt: time };

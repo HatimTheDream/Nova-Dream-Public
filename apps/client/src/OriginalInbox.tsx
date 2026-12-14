@@ -44,31 +44,48 @@ function acceptMailScope(snapshot: Snapshot, accounts: AccountsState) {
 }
 // Preparation starts on the Inbox route and survives navigation away. Reopening
 // attaches to the same work instead of starting a second preparation pass.
-let startup: { key: string; work: Promise<AccountsState>; progress: InboxStartupProgress; report?: (progress: InboxStartupProgress) => void; settled: boolean; accounts?: AccountsState } | undefined;
+type InboxStartup = {
+  key: string;
+  work: Promise<AccountsState>;
+  recheck?: Promise<AccountsState>;
+  progress: InboxStartupProgress;
+  report?: (progress: InboxStartupProgress) => void;
+  settled: boolean;
+  accounts?: AccountsState;
+};
+let startup: InboxStartup | undefined;
 export function prepareInboxStartup(snapshot: Snapshot, report?: (progress: InboxStartupProgress) => void): Promise<AccountsState> {
   const key = `${snapshot.epoch}:${snapshot.deviceId}`;
+  // Returning to the same device after a switch still creates a new owner.
+  // A refresh in the open Inbox can also retire the original account scope.
+  const scope = retainedScope;
+  const accept = (owner: InboxStartup, accounts: AccountsState) => {
+    if (startup !== owner || retainedScope !== scope) throw Error('The mail connection changed. Reopen this folder.');
+    return acceptMailScope(snapshot, accounts) !== scope?.key;
+  };
   if (startup?.key === key && startup.settled && startup.progress.phase === 'ready') {
     const prepared = startup;
-    return request<AccountsState>('accounts').then(accounts => {
-      const scope = retainedScope?.key;
-      if (acceptMailScope(snapshot, accounts) !== scope) {
-        if (startup === prepared) startup = undefined;
-        return prepareInboxStartup(snapshot, report);
+    if (report) prepared.report = report;
+    return prepared.recheck ??= request<AccountsState>('accounts').then(accounts => {
+      if (accept(prepared, accounts)) {
+        startup = undefined;
+        return prepareInboxStartup(snapshot, prepared.report);
       }
-      report?.(prepared.progress);
+      prepared.report?.(prepared.progress);
       return accounts;
-    });
+    }).finally(() => { prepared.recheck = undefined; prepared.report = undefined; });
   }
   if (startup?.key === key && !startup.settled) {
     if (report) { report(startup.progress); if (!startup.settled) startup.report = report; }
     return startup.work;
   }
-  const state: NonNullable<typeof startup> = { key, work: Promise.resolve(undefined as unknown as AccountsState), progress: { phase: 'accounts', completed: 0 } as InboxStartupProgress, report, settled: false };
+  const state: InboxStartup = { key, work: Promise.resolve(undefined as unknown as AccountsState), progress: { phase: 'accounts', completed: 0 }, report, settled: false };
   startup = state;
   const publish = (progress: InboxStartupProgress) => { state.progress = progress; state.report?.(progress); };
   publish(state.progress);
   const work = (async () => {
-    const accounts = await request<AccountsState>('accounts'); acceptMailScope(snapshot, accounts);
+    const accounts = await request<AccountsState>('accounts');
+    accept(state, accounts);
     const api = getInboxMailApi()!;
     const mailAccounts = accounts.accounts.filter(account => account.capabilities.mailRead && ['connected', 'refreshing'].includes(account.state));
     const firstPagesReady = () => {

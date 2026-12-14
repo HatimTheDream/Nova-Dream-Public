@@ -101,10 +101,12 @@ export async function request<T>(
       download?.({ loadedBytes: 0, totalBytes: 0, complete: true, cached: true });
       return result;
     }
-    const received = response.ok && download ? await readDownload(response, download) : undefined;
-    const json = received ? received.text : await response.text();
     if (!response.ok) {
       if ([401, 403].includes(response.status)) conditionalReads.clear();
+      // Keep an observed denial distinct from a timeout waiting for headers.
+      const json = await response.text().catch(() => {
+        throw new ApiError('unreadable_error', 'The service could not complete this request.', undefined, response.status);
+      });
       let result;
       try {
         result = JSON.parse(json);
@@ -121,6 +123,8 @@ export async function request<T>(
       if (result.code === 'client_update') conditionalReads.clear();
       throw apiFailure(result, response.status);
     }
+    const received = download ? await readDownload(response, download) : undefined;
+    const json = received ? received.text : await response.text();
     const result = (
       data === undefined
         ? conditionalReads.accept(url, ticket, response.headers.get('etag'), json)

@@ -390,8 +390,6 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
     observer.observe(region); return () => observer.disconnect();
   }, [draft.text, reading, conversation?.archived, showPlanDecision]);
   const updatingResearch = !!active && active.id === researchUpdateId && active.context.researchWorkflow === 'chat-research-v1' && !!active.nativeRunId && !active.cancelRequested && active.state !== 'unknown' && workMode === 'chat' && !draft.attachments.length && !filesPending;
-  const primaryAction = direct ? active ? 'stop' : 'send' : active ? hasFollowUp ? updatingResearch ? 'send' : 'queue' : 'stop' : hasFollowUp || filesPending ? 'send' : 'voice';
-  const primaryLabel = updatingResearch && primaryAction === 'send' ? 'Update research' : { voice: 'Device voice', send: 'Send message', queue: 'Queue message', stop: 'Stop reply' }[primaryAction];
   const voiceDisabled = !ready || busy || !!active || voiceState.phase !== 'idle' || !!draft.attachments.length || filesPending || dictation.phase !== 'idle' || !!dictation.preview || !!journal.conflict || journal.saving || conversationWritePending(conversation) || (!!conversation && conversation.state !== 'ready');
   const deviceVoice = useDeviceVoice({
     handoff: voiceHandoff,
@@ -399,6 +397,7 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
     history: controller.history,
     operations,
     reader: aloud,
+    playback: !reading && readingAloud.phase !== 'idle' && <ReadAloudControls reader={aloud} state={readingAloud}/>,
     blocked: !ready || voiceState.phase !== 'idle' || dictation.phase !== 'idle' || !!journal.conflict ||
       !!reading || !!direct || !!preview || !!groupTarget || (organizationOpen && !rail.desktop) ||
       !!conversation?.archived || showPlanDecision,
@@ -414,7 +413,7 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
       return fits && kept;
     }
   });
-  const dictationLabel = deviceVoice.listening ? 'Stop dictation' : dictation.phase === 'idle' ? 'Dictate a message' : dictation.phase === 'connecting' ? 'Cancel dictation' : 'Stop dictation';
+  const dictationLabel = dictation.phase === 'idle' ? 'Dictate a message' : dictation.phase === 'connecting' ? 'Cancel dictation' : 'Stop dictation';
   const keepError = (e: unknown) => setNotice(e instanceof Error ? e.message : 'This action could not be confirmed. Your work is kept.');
   const append = (source: Draft) => {
     if(source.idea&&draft.idea&&canonical(source.idea)!==canonical(draft.idea)){setNotice('This writing belongs to another Idea brief. Keep or send the current draft before opening it.');return;}
@@ -627,6 +626,8 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
   const addFiles = !conversation?.archived && !conversation?.deleted ? () => fileInput.current?.click() : undefined;
   const renderMessage = (message: ConversationMessage, options?: { hideTool?: boolean }) => {
     const source = resolveMessageActions(message, conversation!, controller.history, operations, pins);
+    const messageId = message.novaId ?? message.id;
+    const playing = readingAloud.messageId === messageId && readingAloud.phase !== 'error';
     const progressing = !!active && source.operation?.id === active.id;
     const reportOperation = researchReportOperation(message, operations, conversation!.id, controller.history?.nativeId, assistantSpace(conversation));
     const delivery = message.role === 'user' ? message.delivery === 'unknown' ? 'Delivery Unconfirmed' : message.delivery === 'failed' ? 'Reply Failed · Input Saved' : message.delivery === 'cancelled' ? 'Stopped · Input Saved' : ['prepared', 'dispatching'].includes(message.delivery ?? '') ? 'Sending…' : undefined : undefined;
@@ -642,10 +643,10 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
         message={message} previousUser={source.previousUser} conversation={conversation!} blocked={!!active || busy || callingHere || conversationWritePending(conversation)}
         canFork={source.canFork && controller.connection.methods.includes('sessions.fork')} fork={forkMessage} pinned={source.pinned}
         pin={() => controller.pinMessage(conversation!, message, !source.pinned).then(() => undefined)}
-        reading={readingAloud.messageId === (message.novaId ?? message.id) && ['preparing', 'speaking', 'paused'].includes(readingAloud.phase)} readAloud={() => {
-          if (readingAloud.messageId === (message.novaId ?? message.id)) return aloud.stop();
+        reading={playing} readAloud={() => {
+          if (playing) return aloud.stop();
           if (deviceVoice.open) deviceVoice.close();
-          aloud.start(message.novaId ?? message.id, message.authoredText ?? message.text);
+          aloud.start(messageId, message.authoredText ?? message.text);
         }}
         extras={message.role === 'assistant' && message.text.trim() ? <ReplyOutput open={openFile} message={message} conversation={conversation!} controller={controller} blocked={!!active || busy} refine={refine} contentActions={contentActions}/> : null}/>
       }
@@ -659,6 +660,8 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
     ? <WorkTranscript message={message} renderMessage={renderMessage} checkStatus={() => void controller.checkStatus()}/>
     : <><QuestionReceipts items={message.questionReceipts}/>{message.voiceParts || message.pendingVoice ? <VoiceMessage message={message} renderPart={part => renderMessage(part)}/> : renderMessage(message)}<QuestionReceipts items={message.questionReceiptsAfter}/></>;
   const recording = deviceVoice.listening || dictation.phase !== 'idle';
+  const primaryAction = direct ? active ? 'stop' : 'send' : active ? hasFollowUp ? updatingResearch ? 'send' : 'queue' : 'stop' : hasFollowUp || filesPending || deviceVoice.spoken ? 'send' : 'voice';
+  const primaryLabel = updatingResearch && primaryAction === 'send' ? 'Update research' : { voice: 'Device voice', send: 'Send message', queue: 'Queue message', stop: 'Stop reply' }[primaryAction];
   const toggleMic = () => {
     if (dictation.phase === 'connecting') return dictation.cancel();
     if (dictation.phase !== 'idle') return dictation.stop();
@@ -743,7 +746,7 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
       </div>
       {(showLatest || controller.history?.hasNewer || controller.historyError) && conversation && <button className="jump-to-latest icon-button" aria-label="Latest messages" title="Latest messages" disabled={controller.loading} onClick={() => { scrollToLatest(); void controller.loadHistory(conversation.id, { latest: true }); }}><ArrowDown size={20}/></button>}</div>
       {!reading && !direct && <ModuleActionTray conversationId={conversation?.id} epoch={snapshot.epoch} deviceId={snapshot.deviceId} onOpenApp={onOpenApp} refreshWorkspace={async () => { await Promise.all([refreshWorkspace(), controller.refresh()]); }} working={!!active && active.state !== 'unknown'}/>}
-      {conversation?.archived ? <div className="archive-footer"><Archive size={19}/><span>{conversation.deleted ? 'Deleted conversation. Your unsent draft is kept.' : 'This archive is read only. Your unsent draft is kept.'}</span><button onClick={() => void controller.edit(conversation, conversation.deleted ? { deleted: false } : { archived: false }).catch(keepError)}>{conversation.deleted ? 'Restore chat' : 'Restore conversation'}</button></div> : <div className="composer-region">{!reading && !direct && <ApprovalTray controller={controller} conversationId={conversation?.id} epoch={snapshot.epoch} working={!!active}/>} {!reading && <ReadAloudControls reader={aloud} state={readingAloud}/>}{!reading && !direct && <VoicePanel appIcon={appIcon} conversationId={conversation?.id} controller={voice} openConversation={id => { setReading(null); setPreview(null); controller.select(id); }}/> }
+      {conversation?.archived ? <div className="archive-footer"><Archive size={19}/><span>{conversation.deleted ? 'Deleted conversation. Your unsent draft is kept.' : 'This archive is read only. Your unsent draft is kept.'}</span><button onClick={() => void controller.edit(conversation, conversation.deleted ? { deleted: false } : { archived: false }).catch(keepError)}>{conversation.deleted ? 'Restore chat' : 'Restore conversation'}</button></div> : <div className="composer-region">{!reading && !direct && <ApprovalTray controller={controller} conversationId={conversation?.id} epoch={snapshot.epoch} working={!!active}/>} {!reading && !direct && <VoicePanel appIcon={appIcon} conversationId={conversation?.id} controller={voice} openConversation={id => { setReading(null); setPreview(null); controller.select(id); }}/> }
         {operations.some(op => op.steerTarget && !['completed', 'failed', 'cancelled'].includes(op.state)) && <div className="steering-status" role="status">{operations.some(op => op.steerTarget && op.state === 'unknown') ? 'Direction delivery is unconfirmed.' : 'Additional direction submitted.'}<button className="text-button" onClick={() => void controller.checkStatus()}>Check status</button></div>}
         {journal.conflict && <Conflict name="Draft" message={journal.conflict.message} current={journal.conflict.current?.value.text} reapplyLabel={journal.conflict.code === 'draft_removed' ? 'Keep as new draft' : undefined} reapply={journal.reapply} discard={journal.discard}/>}
         {!reading && <div className="composer-progress">{planOperation?.context.researchWorkflow !== 'chat-research-v1' && <StepsPill key={planOperation?.id} plan={currentPlan} operation={planOperation}/>}{!reading && !direct && conversation?.nativeId && goalSupported && <ChatGoalControl key={conversation.id} conversation={conversation} epoch={snapshot.epoch} refresh={controller.refresh} activityKey={latestGoal ? `${latestGoal.id}:${latestGoal.state}` : undefined}/>}</div>}
@@ -752,7 +755,7 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
         {showPlanDecision && <PlanReviewDecision review={planReviewController}/>}
         <div className={`composer${showPlanDecision ? ' plan-decision-composer' : ''}`} onDragOver={event => { if (!showPlanDecision && event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (!showPlanDecision && event.dataTransfer.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat. Your existing sources are kept.'); else void attachments.add(event.dataTransfer.files); } }}>
           {((workMode !== 'chat') || active && hasFollowUp) && <div className="composer-mode-row">{workMode !== 'chat' && <button className="work-mode-chip" aria-label={`Turn off ${workMode} mode`} title="Return to Chat" onClick={() => { composerMode.select('chat'); textarea.current?.focus(); }}>{workModes.find(mode => mode.id === workMode)?.label}<X size={13}/></button>}{active && hasFollowUp && <button className="text-button stop-reply" disabled={!active.nativeRunId || !!active.cancelRequested} onClick={() => void cancel()}><Square size={15}/>{active.cancelRequested ? 'Stopping…' : 'Stop reply'}</button>}{updatingResearch && <button className="text-button" onClick={() => setResearchUpdateId(undefined)}>Cancel update</button>}{!direct && active && !updatingResearch && draft.text.trim() && <button className="text-button steer-reply" disabled={dictation.phase !== 'idle' || !!dictation.preview || workMode === 'goal' || busy || conversationWritePending(conversation) || journal.submitBlocked || !!draft.attachments.length || filesPending || active.cancelRequested || !active.nativeRunId} onClick={() => void dispatchDraft('steer')}>Steer current reply</button>}</div>}
-          <label className="sr-only" htmlFor="assistant-draft">Message draft</label><textarea rows={1} id="assistant-draft" ref={textarea} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat.'); else void attachments.add(event.clipboardData.files); } }} value={draft.text} maxLength={100000} placeholder={draft.refineSource ? 'What would you like to change in this output?' : controller.space === 'work' ? 'Describe what you want to get done…' : 'Write what’s on your mind…'} onChange={e => editDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); const button = textarea.current?.closest('.composer')?.querySelector<HTMLButtonElement>('.send-button'); if (button && !button.disabled && (primaryAction === 'send' || primaryAction === 'queue')) button.click(); } }}/>
+          <label className="sr-only" htmlFor="assistant-draft">Message draft</label><textarea rows={1} id="assistant-draft" ref={textarea} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat.'); else void attachments.add(event.clipboardData.files); } }} value={draft.text} maxLength={100000} placeholder={draft.refineSource ? 'What would you like to change in this output?' : deviceVoice.listening ? 'Finish speaking to review your draft…' : controller.space === 'work' ? 'Describe what you want to get done…' : 'Write what’s on your mind…'} onChange={e => editDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); const button = textarea.current?.closest('.composer')?.querySelector<HTMLButtonElement>('.send-button'); if (button && !button.disabled && (primaryAction === 'send' || primaryAction === 'queue')) button.click(); } }}/>
           {attachmentIssue && <p id="assistant-source-issue" className="field-error" role="alert">{attachmentIssue.replace(/ (?:Use TXT, Markdown, JSON, CSV, PDF, PNG, JPEG or WebP\. )?Your draft and saved files are kept\.$/, '')} <button type="button" className="text-button" onClick={() => setSidePanel({ kind: 'sources' })}>Review sources</button></p>}
           {sourceCount > 10 && <p className="field-error" role="alert">{sourceCount} files selected; up to 10 can accompany a message. <button type="button" className="text-button" onClick={() => setSidePanel({ kind: 'sources' })}>Review sources</button></p>}
           <div className="attachment-list">{draft.attachments.map(file => <div className="attachment" key={file.id}><File size={17}/><button type="button" className="text-button attachment-open" title={file.name} onClick={() => openFile(file)}><span>{file.name}</span></button><span className="metadata">{Math.max(1, Math.ceil(file.size / 1024))} KB</span><Check size={15} className="success-text"/><button className="icon-button" aria-label={`Remove ${file.name}`} onClick={() => journal.change(v => { const next = { ...v, attachments: v.attachments.filter(a => a.id !== file.id) }; if (next.refineSource?.sha256 === file.sha256) delete next.refineSource; return next; })}><X size={15}/></button></div>)}{attachments.pending.map(file => <div className="pending-file" key={file.id}><strong>{file.name}</strong><span>{direct ? 'Kept on this device · uploads paused' : attachments.errors[file.id] || 'Kept on this device · uploading…'}</span>{(direct || attachments.errors[file.id]) && <div className="button-row">{!direct && <button onClick={() => void attachments.retry(file)}>Retry upload</button>}<button onClick={() => void attachments.remove(file.id)}>Remove</button></div>}</div>)}</div>
@@ -779,7 +782,7 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
             </ComposerMenu><ComposerMenu label="Access / permissions" description={`${actualAccess ? accessLabels[actualAccess] : 'Access not confirmed'}${conversation?.pendingSettings?.permissionMode ? '; change awaiting confirmation' : ''}`} icon={<Shield size={20}/>} text={actualAccess ? accessLabels[actualAccess] : 'Access'} className="access-control">{() => <AccessDetails conversation={conversation} preference={accessPreference} blocked={!!active || busy || callingHere || conversationWritePending(conversation)} save={async mode => { if (conversation) return controller.edit(conversation, { permissionMode: mode }); if (!saveLocal(accessKey, mode)) throw Error('The access preference could not be saved.'); setAccessPreference(mode); }}/>}</ComposerMenu></div><div className="composer-tools-right">
             {conversation && !compactComposer && <ComposerMenu label="ChatGPT Account" icon={<UserRound size={20}/>} align="right">{close => <ConversationAccountPanel {...accountControl} openAccounts={() => { close(); openSettings('accounts'); }}/>}</ComposerMenu>}
             <ComposerMenu label="Response settings" description={`${responseName}; ${effortLabel(response.thinking)} reasoning; ${response.fastMode === true ? 'Fast speed' : response.fastMode === false ? 'Standard speed' : response.fastMode === 'auto' ? 'Automatic speed' : 'Default speed'}${conversation?.pendingSettings ? '; change awaiting confirmation' : ''}`} icon={null} text={<><span className="response-model-name">{responseName}</span>{response.thinking && <em>{effortLabel(response.thinking)}</em>}<ChevronDown size={15}/></>} className="response-control" align="right">{() => <><ResponseControls models={controller.models} modelStatus={controller.modelStatus} retryModels={controller.retryModels} value={response} blocked={!!active || callingHere || conversationWritePending(conversation)} save={async next => { if (conversation) return controller.edit(conversation, next); if (!saveLocal(preferencesKey, next)) throw Error('The preferences could not be saved.'); setPreferences(next); }}/>{conversation && compactComposer && <ConversationAccountPanel {...accountControl}/>}</>}</ComposerMenu>
-            <button
+            {!deviceVoice.open && <button
               className={`composer-control-button ${recording ? 'dictation-active' : ''}`}
               aria-label={dictationLabel}
               title={dictationLabel}
@@ -789,7 +792,7 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
               onClick={() => void toggleMic()}
             >
               {recording ? <Square size={20}/> : <Mic size={20}/>}
-            </button>
+            </button>}
             <button
               className="primary send-button"
               aria-describedby={primaryAction !== 'voice' && attachmentIssue ? 'assistant-source-issue' : undefined}
