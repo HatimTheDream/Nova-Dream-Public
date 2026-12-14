@@ -1,5 +1,9 @@
 export type LocalDictation = {
-  start(onText: (finalText: string) => void, onEnd: (error?: string) => void): void;
+  start(
+    onText: (finalText: string) => void,
+    onEnd: (error?: string) => void,
+    preview?: { onAudio: () => void; onWords: (caption: string) => void }
+  ): void;
   stop(): void;
   abort(): void;
 };
@@ -37,7 +41,13 @@ export async function localDictation(language = navigator.language): Promise<Loc
     mic.lang = language;
     mic.continuous = mic.interimResults = false;
     if (mic.processLocally !== true) return;
-    const state = await Engine.available({ langs: [language], processLocally: true });
+    // A stalled availability probe must never open the mic much later.
+    const ready = Engine.available({ langs: [language], processLocally: true });
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), 5000);
+    });
+    const state = await Promise.race([ready, timeout]).finally(() => clearTimeout(timer));
     if (state === 'available') return oneTurn(mic);
   } catch {
     // Missing support or a blocked permissions policy keeps voice input off.
@@ -85,7 +95,7 @@ function oneTurn(mic: Recognizer): LocalDictation {
   }
 
   return {
-    start(onText, onEnd) {
+    start(onText, onEnd, preview) {
       if (phase !== 'ready') return;
       ended = onEnd;
       if (mic.processLocally !== true) return close('On-device dictation is unavailable.');
@@ -93,12 +103,16 @@ function oneTurn(mic: Recognizer): LocalDictation {
       mic.onaudiostart = () => {
         // Permission may arrive after the user has already left this turn.
         if (phase !== 'listening') return release();
+        preview?.onAudio();
         silence = setTimeout(stop, 7000);
       };
       mic.onspeechstart = () => clearTimeout(silence);
       mic.onresult = (event) => {
         if (phase === 'closed') return;
-        const text = Array.from(event.results)
+        const results = Array.from(event.results);
+        // Interim captions can change. Only a final transcript may enter the draft.
+        preview?.onWords(results.map((result) => result[0].transcript.trim()).join(' '));
+        const text = results
           .filter((result) => result.isFinal)
           .map((result) => result[0].transcript.trim())
           .join(' ');
@@ -121,6 +135,7 @@ function oneTurn(mic: Recognizer): LocalDictation {
         );
       timer = setTimeout(stop, 45000);
       try {
+        mic.interimResults = !!preview;
         mic.start();
       } catch {
         close('On-device dictation could not start.');

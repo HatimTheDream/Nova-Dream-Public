@@ -1,8 +1,8 @@
-import type { ReadAloud, ReadingState } from './read-aloud';
+import type { DeviceReader, ReadingState } from './read-aloud';
 import { X } from './icons';
 import './read-aloud.css';
 
-export function ReadAloudControls({ reader, state }: { reader: ReadAloud; state: ReadingState }) {
+export function ReadAloudControls({ reader, state }: { reader: DeviceReader; state: ReadingState }) {
   if (state.phase === 'idle') return null;
   const active = state.phase !== 'error';
   return <div className="read-aloud-controls" role="group" aria-label="Read aloud controls">

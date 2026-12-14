@@ -107,10 +107,7 @@ export function searchProjection(snapshot: Snapshot, library?: HomeLibraryState,
   }
   // Keep the existing explicit field allowlist; query '' is a projection, not a changed matching contract.
   for (const row of savedRecordMatches(snapshot, '', true)) {
-    const entity = snapshot.records?.[row.kind]?.find(item => item.id === row.id);
-    if (!entity) continue;
-    const value = entity.value as unknown as Record<string, unknown>;
-    add(row.kind, entity, row.title, row.text, { archived: row.archived, projectId: typeof value.projectId === 'string' ? value.projectId : null, location: row.label });
+    add(row.kind, row, row.title, row.text, { archived: row.archived, projectId: row.projectId, location: row.label });
   }
   if (library?.epoch === snapshot.epoch) {
     for (const row of library.collections) add('collection', row, row.title, row.subtitle, { archived: row.archived, location: 'Home · Library Collection' });
@@ -134,6 +131,16 @@ export function searchMatches(results: SearchResult[], query: string, filters: S
     && (!needle || `${row.title}\n${row.text}\n${row.location}`.toLocaleLowerCase().includes(needle)))
     .sort((a, b) => (filters.sort === 'match' ? score(b) - score(a) : 0) || b.updatedAt.localeCompare(a.updatedAt) || searchResultKey(a.target).localeCompare(searchResultKey(b.target)));
 }
+/** Only trim duplicate headings for display. Keep the entire saved text for matching and opening. */
+export function resultExcerpt(row: SearchResult, query: string) {
+  const heading = row.title.trim();
+  const text = row.text.trim();
+  if (text === heading) return '';
+  const body = heading && text.startsWith(heading) && /^\s/.test(text.slice(heading.length))
+    ? text.slice(heading.length).trimStart() : text;
+  return searchExcerpt(body, query);
+}
+
 export function searchExcerpt(text: string, query: string, limit = 240) {
   const clean = text.replace(/\s+/g, ' ').trim(), index = clean.toLocaleLowerCase().indexOf(query.trim().toLocaleLowerCase());
   const start = Math.max(0, index - 65); return `${start ? '…' : ''}${clean.slice(start, start + limit)}${clean.length > start + limit ? '…' : ''}`;

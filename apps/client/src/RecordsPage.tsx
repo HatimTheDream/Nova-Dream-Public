@@ -39,7 +39,7 @@ const AgentSkills = lazy(() => import('./AgentSkills'));
 type Page = 'contacts' | 'content' | 'agents' | 'profile';
 export type RecordTarget = {
   kind: RecordKind; id: string; nonce: string; attemptId?: string; admitted?: AdmittedRecordTarget;
-  fromChat?: { epoch: string; deviceId: string; conversationId: string; agentId: string; agentRevision: number };
+  fromChat?: { epoch: string; deviceId: string; conversationId: string; agentId: string; agentRevision: number; brief?: string };
 };
 const headings: Record<Page, { title: string; eyebrow: string; detail: string; kind: RecordKind }> = {
   contacts: { title: 'People, kept close.', eyebrow: 'Contacts', detail: 'Keep the context. Follow through on what matters.', kind: 'contact' },
@@ -154,7 +154,8 @@ export default function RecordsPage({ page, snapshot, refresh, editTask, target,
     }
     const kept = readIndex('assignment'); if (!kept || !canNavigate()) return;
     const id = request?.id ?? `assignment:${crypto.randomUUID()}`;
-    const value = { ...blankRecord('assignment', snapshot.layout.value.timezone), agentId, agentRevision: agent.revision, title: `Assignment for ${agent.value.name}` };
+    const value = { ...blankRecord('assignment', snapshot.layout.value.timezone), agentId, agentRevision: agent.revision,
+      title: `Assignment for ${agent.value.name}`, brief: source?.brief ?? '' };
     navigateIndex('assignment', kept, { ...kept.value, selected: id, drafts: [...kept.value.drafts, id], attempt: undefined, seenTarget: target?.nonce },
       { key: `e3:journal:${snapshot.deviceId}:${id}:${retainedWindowId}`, value: { value, revision: 0, epoch: snapshot.epoch, dirty: true } }, request?.nonce);
   };

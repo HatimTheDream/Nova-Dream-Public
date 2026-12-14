@@ -13,7 +13,7 @@ import { ApiError, request } from './api';
 import { ProfileIdentityEditor, type ProfileIdentitySection } from './ProfileIdentityEditor';
 import { SquareLynx } from './nova/square-lynx/SquareLynx';
 import { Check, Plus, Target } from './icons';
-import { profileAchievements, progressChange, type StudioBadge } from './profile-achievements';
+import { milestoneTask, profileAchievements, progressChange, type StudioBadge } from './profile-achievements';
 import { Dialog, Empty } from './ui';
 import { ProfileQuestEditor } from './ProfileQuestEditor';
 import { retainedWindowId } from './useWorkspace';
@@ -28,6 +28,48 @@ const dateLabel = (day: string) =>
   new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(
     new Date(`${day}T12:00:00Z`)
   );
+
+function StudioWeek({ progress }: { progress: ProfileProgress }) {
+  // Only this week is visible. The rolling seven days also include last week.
+  const { start } = currentProfileWeek(progress);
+  const week = progress.days.filter(({ day }) => day >= start && day <= progress.today);
+  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  return (
+    <span className="studio-week-strip">
+      {days.map((label, i) => {
+        const entry = week[i];
+        return (
+          <span key={label} className={entry?.day === progress.today ? 'today' : undefined}>
+            {entry && (
+              <span className="sr-only">
+                {label} {entry.count}.{' '}
+              </span>
+            )}
+            <span aria-hidden="true">{label.slice(0, 2)}</span>
+            <b aria-hidden="true" className={entry?.count ? 'credited' : undefined}>
+              {entry?.count ?? '–'}
+            </b>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function NextBadge({ next }: { next: ReturnType<typeof profileAchievements>['next'] }) {
+  return (
+    <span className="studio-next-badge">
+      {next ? (
+        <>
+          Next · <strong>{next.badge.title}</strong> · {next.hint}
+        </>
+      ) : (
+        'All milestones earned. Try a daily or weekly goal.'
+      )}
+    </span>
+  );
+}
+
 // Each die has its own silhouette. Both sizes share the same 24-unit engraving.
 const marks: Record<string, string> = {
   'first-finish': 'M10 3Q11 11 19 12Q11 13 10 21Q9 13 1 12Q9 11 10 3ZM18 2v5m-2.5-2.5h5M19 17v4m-2-2h4',
@@ -186,6 +228,10 @@ export default function ProfilePage({
   const viewOwner = useRef(viewSlot);
   viewOwner.current = viewSlot;
   const { tab, cadence, questFilter } = viewSlot.value;
+  const suggestion =
+    tab === 'milestones' && !error && progress && awards?.next?.action === 'task'
+      ? milestoneTask(snapshot, progress)
+      : undefined;
   const retainView = () => {
     if (viewOwner.current.invalid) return true;
     try {
@@ -227,6 +273,7 @@ export default function ProfilePage({
       return false;
     }
   };
+  const viewTabs = useRef<HTMLElement>(null);
   const setTab = (tab: ProfileView['tab']) =>
     changeView({
       tab,
@@ -428,18 +475,31 @@ export default function ProfilePage({
               </p>
               <details>
                 <summary>How Experience Works</summary>
+                <div className="profile-stats">
+                  <div>
+                    <strong>{progress.completedTasks}</strong>
+                    <span>{progress.imported ? 'New tasks completed' : 'Tasks completed'}</span>
+                  </div>
+                  <div>
+                    <strong>{progress.activeDays}</strong>
+                    <span>{progress.imported ? 'New days with a finish' : 'Days with a finish'}</span>
+                  </div>
+                  <div>
+                    <strong>{progress.personalQuests.filter((q) => q.complete).length}</strong>
+                    <span>Quests finished</span>
+                  </div>
+                </div>
                 <p className="studio-xp-math">
                   {progress.imported && `${progress.imported.xp.toLocaleString()} imported + `}
                   {awards.taskXp.toLocaleString()} from Tasks + {awards.bonus} from badges ={' '}
                   <b>{awards.studioXp.toLocaleString()} Studio XP</b>
                 </p>
                 <p>
-                  You have {awards.inLevel} of {awards.span} XP in this level. Studio Level {awards.level + 1}{' '}
-                  starts at {awards.nextLevelXp.toLocaleString()} XP.
+                  {awards.inLevel} of {awards.span} XP this level · Level {awards.level + 1} at{' '}
+                  {awards.nextLevelXp.toLocaleString()} XP
                 </p>
                 <p>
-                  Your saved balance is {progress.earnedXp.toLocaleString()} XP at base level {progress.level}
-                  . Badge bonuses count only in Studio.
+                  Base level {progress.level} · {progress.earnedXp.toLocaleString()} XP. Bonuses apply only in Studio.
                 </p>
                 {!awards.precise && <p>This balance is too large to add badge bonuses accurately.</p>}
                 {progress.imported && (
@@ -450,17 +510,16 @@ export default function ProfilePage({
                       dateStyle: 'medium',
                       timeZone: progress.timezone,
                     }).format(new Date(progress.imported.asOf))}
-                    . The {progress.imported.eventCount} preserved entries count once in that total. Earlier
-                    completions earn no new credit.
+                    . All {progress.imported.eventCount} entries count once. Earlier finishes earn no new XP.
                   </p>
                 )}
                 <p>
-                  Each new Task finish earns 10 XP. Reopening removes it and finishing again restores it to
-                  the original day. Each routine occurrence counts separately.
+                  Earn 10 XP per new finish, including each routine task. Reopening reverses that credit.
+                  Finishing again restores it to the original day.
                 </p>
                 <p>
-                  Each bonus counts once. A correction or Home Timezone change that drops you below a
-                  milestone removes its bonus until you meet the goal again. Rest days and Trash preserve XP.
+                  Bonuses count once while you meet the goal. Corrections or Home Timezone changes can
+                  reverse them. Rest days and Trash preserve XP.
                 </p>
               </details>
             </>
@@ -513,25 +572,15 @@ export default function ProfilePage({
       )}
       {progress && awards && (
         <>
-          {tab !== 'studio' && (
-            <div className="profile-stats">
-              <div>
-                <strong>{progress.completedTasks}</strong>
-                <span>{progress.imported ? 'New Tasks completed' : 'Tasks completed'}</span>
-              </div>
-              <div>
-                <strong>{progress.activeDays}</strong>
-                <span>{progress.imported ? 'New days with a finish' : 'Days with a finish'}</span>
-              </div>
-              <div>
-                <strong>{progress.personalQuests.filter((q) => q.complete).length}</strong>
-                <span>Personal quests finished</span>
-              </div>
-            </div>
-          )}
-          <nav className="record-tabs" aria-label="Profile views">
+          <nav ref={viewTabs} className="record-tabs" aria-label="Profile views">
             {(['studio', 'quests', 'week', 'milestones'] as const).map((t) => (
-              <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>
+              <button key={t} aria-pressed={tab === t} onClick={() => {
+                if (!setTab(t)) return;
+                // On short screens leave room for the selected view beneath the tabs.
+                const tabs = viewTabs.current;
+                if (tabs && tabs.getBoundingClientRect().bottom > window.innerHeight * 0.55)
+                  tabs.scrollIntoView({ block: 'start', inline: 'nearest' });
+              }}>
                 {t === 'studio'
                   ? 'My Studio'
                   : t === 'quests'
@@ -596,9 +645,8 @@ export default function ProfilePage({
                     <b>{awards.weekDays}</b> {awards.weekDays === 1 ? 'day' : 'days'}
                   </span>
                 )}
-                <span className="metadata">
-                  By first completion date · still credited · {progress.timezone}
-                </span>
+                <StudioWeek progress={progress} />
+                <span className="metadata">First finishes · {progress.timezone}</span>
               </button>
               <button className="card studio-earned" onClick={() => setTab('milestones')}>
                 <strong>
@@ -609,6 +657,7 @@ export default function ProfilePage({
                     <Badge key={item.id} item={item} small />
                   ))}
                 </span>
+                <NextBadge next={awards.next} />
               </button>
             </>
           )}
@@ -617,7 +666,7 @@ export default function ProfilePage({
               <section className="profile-periodic">
                 <div className="section-heading">
                   <div>
-                    <h2>Small steps. Real progress.</h2>
+                    <h2>Daily and Weekly Goals</h2>
                     <p className="metadata">
                       {cadence === 'daily'
                         ? dateLabel(progress.today)
@@ -680,15 +729,14 @@ export default function ProfilePage({
                     ))}
                 </div>
                 <p className="metadata">
-                  Quests update automatically from completed work. A fresh period starts at midnight;
-                  unfinished quests have no penalty.
+                  Goals update as you finish tasks. They reset at midnight or on Monday without penalty.
                 </p>
               </section>
               <section className="profile-personal">
                 <div className="section-heading">
                   <div>
                     <h2>Personal Quests</h2>
-                    <p>Turn an ambition into a few clear next steps.</p>
+                    <p>Link tasks or create new steps.</p>
                   </div>
                   <button className="primary" onClick={() => openWriter(kept ?? crypto.randomUUID())}>
                     <Plus size={17} />
@@ -831,24 +879,42 @@ export default function ProfilePage({
           )}
           {tab === 'milestones' && (
             <section className="badge-collection">
-              <h2>
-                Milestones · {awards.earned} of {awards.badges.length}
-              </h2>
-              <p>
-                The marked badges give Studio XP for distinct finishes and days with a finish. Days can be
-                weeks apart. Quests and temporary badges give no bonus.
-              </p>
+              <div className="studio-next">
+                <div>
+                  <h2>
+                    Milestones · {awards.earned} of {awards.badges.length}
+                  </h2>
+                  <NextBadge next={awards.next} />
+                </div>
+                {suggestion && (
+                  <button
+                    className="studio-next-task"
+                    title={suggestion.value.title}
+                    onClick={() => openTask(suggestion.id)}
+                  >
+                    Open Task
+                    <span className="preserve-case">{suggestion.value.title}</span>
+                  </button>
+                )}
+                {awards.next?.action === 'quests' && (
+                  <button
+                    onClick={() => changeView({ tab: 'quests', reviewId: null, questFilter: 'active' })}
+                  >
+                    View Quests
+                  </button>
+                )}
+              </div>
               <div className="profile-milestones">
-                {awards.badges.map((item) => (
+                {awards.gallery.map((item) => (
                   <Badge key={item.id} item={item} />
                 ))}
               </div>
               <div className="section-heading">
                 <div>
-                  <h2>Today And This Week</h2>
+                    <h2>Today and This Week</h2>
                   <p>
-                    First finishes in {progress.timezone}. Daily badges reset at midnight and weekly badges
-                    reset on Monday.
+                    First finishes in {progress.timezone}. Daily badges reset at midnight, weekly on Monday.
+                    No bonus XP.
                   </p>
                 </div>
                 <div className="button-row">

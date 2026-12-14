@@ -1,3 +1,11 @@
+## [2.33.0] - 2026-12-14 · Nova Dream 4.0 — Follow Through
+
+- Follow a spoken answer with another turn using optional on-device listening. Review your words before sending. Stop or interrupt at any time.
+- Start an assignment with a message you choose from your agent chat, or write a fresh brief. Enlarge a browser capture and scroll to a selected control without clicking it.
+- Find an achievable next milestone in My Studio and see your week at a glance.
+- Preview more saved work on small screens. Move through results with the arrow keys, inspect with Enter and return with Escape.
+- Scan compact Library rows and add a source to Up Next. Search releases its extra copy of Library data when closed.
+
 ## [2.32.0] - 2026-12-13 · Nova Dream 4.0 — Momentum
 
 - Start with one task on Today. Plan My Day totals known estimates, flags missing times and suggests a first work block you can edit before sending.

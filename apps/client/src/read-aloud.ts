@@ -93,21 +93,24 @@ const serverProvider: ReadingProvider = {
 };
 
 /** One owner for preparation, audio and device speech. Late results cannot restart a stopped reader. */
-export class ReadAloud {
-  private state: ReadingState = { phase: 'idle' };
+export class DeviceReader {
+  protected get localOnly() {
+    return true;
+  }
+  protected state: ReadingState = { phase: 'idle' };
   private listeners = new Set<() => void>();
   private generation = 0;
-  private abort?: AbortController;
-  private audio?: ReadingAudio;
+  protected abort?: AbortController;
+  protected audio?: ReadingAudio;
   private speech?: DeviceSpeech;
   private utterance?: SpeechSynthesisUtterance;
   private continueDevice?: () => void;
   private source?: { id: string; text: string };
-  private pauseRequested = false;
-  private chunks: string[] = [];
-  private language: string;
-  private options: Options;
-  constructor(options: Options = {}) {
+  protected pauseRequested = false;
+  protected chunks: string[] = [];
+  protected language: string;
+  protected options: Options;
+  constructor(options: Pick<Options, 'device' | 'language'> = {}) {
     this.options = options;
     this.language =
       options.language?.() ??
@@ -122,11 +125,11 @@ export class ReadAloud {
     };
   };
   getSnapshot = () => this.state;
-  private publish(state: ReadingState) {
+  protected publish(state: ReadingState) {
     this.state = state;
     for (const fn of this.listeners) fn();
   }
-  private live(generation: number) {
+  protected live(generation: number) {
     return generation === this.generation && !this.abort?.signal.aborted;
   }
   private cleanup() {
@@ -147,10 +150,10 @@ export class ReadAloud {
     this.chunks = [];
     this.publish({ phase: 'idle' });
   };
-  private begin(messageId: string, text: string, route: 'provider' | 'device') {
+  protected begin(messageId: string, text: string, route: 'provider' | 'device') {
     this.cleanup();
     this.source = { id: messageId, text };
-    this.chunks = speechChunks(speechText(text), this.options.localOnly ? 240 : 1600, this.language);
+    this.chunks = speechChunks(speechText(text), this.localOnly ? 240 : 1600, this.language);
     if (!this.chunks.length) {
       this.stop();
       return;
@@ -160,7 +163,7 @@ export class ReadAloud {
     this.publish({ phase: 'preparing', messageId, route });
     return this.live(generation) ? generation : undefined;
   }
-  private fail(generation: number, error: string, fallback: boolean) {
+  protected fail(generation: number, error: string, fallback: boolean) {
     if (!this.live(generation)) return;
     const source = this.source,
       route = this.state.route;
@@ -174,8 +177,156 @@ export class ReadAloud {
       canUseDevice: fallback && !!(this.options.device ?? devicePlatform)(),
     });
   }
-  start = (messageId: string, text: string) => {
-    if (this.options.localOnly) void this.startDevice(messageId, text);
+  start = (messageId: string, text: string, onFinish?: () => void) => {
+    void this.startDevice(messageId, text, onFinish);
+  };
+  protected async play(generation: number, audio: ReadingAudio) {
+    try {
+      await audio.play();
+    } catch (reason) {
+      if (!this.live(generation) || this.audio !== audio) return;
+      if (reason instanceof Error && reason.name === 'NotAllowedError') {
+        this.pauseRequested = true;
+        this.publish({
+          ...this.state,
+          phase: 'paused',
+          error: 'Audio is ready. Choose Resume to allow playback.',
+        });
+      } else
+        this.fail(
+          generation,
+          'Reading audio could not start. You can restart using your device voice.',
+          true
+        );
+    }
+  }
+  /** Explicit fallback; restarting is disclosed by the player, never substituted silently. */
+  useDeviceVoice = () => {
+    if (this.source) void this.startDevice(this.source.id, this.source.text);
+  };
+  protected async startDevice(messageId: string, text: string, onFinish?: () => void) {
+    const generation = this.begin(messageId, text, 'device');
+    if (generation === undefined) return;
+    let platform: SpeechPlatform | undefined;
+    try {
+      platform = (this.options.device ?? devicePlatform)();
+      await platform?.ready?.();
+    } catch {
+      this.fail(generation, 'Device speech could not prepare its voice.', false);
+      return;
+    }
+    if (!platform) {
+      this.fail(generation, 'Device speech is unavailable in this browser.', false);
+      return;
+    }
+    if (!this.live(generation)) return;
+    const language = platform.language ?? this.language;
+    const chunks = [...this.chunks];
+    let played = 0;
+    const next = () => {
+      if (!this.live(generation)) return;
+      if (this.pauseRequested) {
+        this.continueDevice = next;
+        this.publish({ ...this.state, phase: 'paused' });
+        return;
+      }
+      const text = chunks.shift();
+      if (text === undefined) {
+        // Stop, error and replacement all return to idle too. Follow up only
+        // after every chunk of this exact reading both started and ended.
+        const finished = played === this.chunks.length;
+        this.stop();
+        if (finished && this.generation === generation + 1) onFinish?.();
+        return;
+      }
+      // A default voice can be remote. Recheck the installed voices on every
+      // chunk, including after a pause or a change in system voice settings.
+      let utterance: SpeechSynthesisUtterance;
+      try {
+        const voices = platform.speech.getVoices?.() ?? [];
+        const candidates = this.localOnly ? voices.filter((voice) => voice.localService === true) : voices;
+        const voice = selectSpeechVoice(candidates, language);
+        utterance = platform.utterance(text);
+        utterance.lang = voice?.lang ?? language;
+        if (voice) utterance.voice = voice;
+        if (this.localOnly && (!voice || utterance.voice?.localService !== true)) {
+          this.fail(generation, `No installed voice is available for ${language}.`, false);
+          return;
+        }
+      } catch {
+        this.fail(generation, 'Device speech could not prepare its voice.', false);
+        return;
+      }
+      this.utterance = utterance;
+      const current = () => this.live(generation) && this.utterance === utterance;
+      let started = false;
+      utterance.onstart = () => {
+        if (!current()) return;
+        started = true;
+        this.publish({ ...this.state, phase: 'speaking' });
+      };
+      utterance.onpause = () => {
+        if (current()) this.publish({ ...this.state, phase: 'paused' });
+      };
+      utterance.onresume = () => {
+        if (current()) this.publish({ ...this.state, phase: 'speaking' });
+      };
+      utterance.onend = () => {
+        if (!current()) return;
+        if (started) played++;
+        this.utterance = undefined;
+        this.speech = undefined;
+        next();
+      };
+      utterance.onerror = (event) => {
+        if (current())
+          this.fail(
+            generation,
+            event.error === 'not-allowed'
+              ? 'Your device did not allow read aloud. Start it again from the reply.'
+              : 'Device reading stopped. Start it again from the reply.',
+            false
+          );
+      };
+      this.publish({ ...this.state, phase: 'preparing' });
+      if (!current()) return;
+      this.speech = platform.speech;
+      try {
+        platform.speech.speak(utterance);
+      } catch {
+        this.fail(generation, 'Device speech could not start.', false);
+      }
+    };
+    next();
+  }
+  toggle = () => {
+    if (this.state.phase === 'speaking') {
+      this.pauseRequested = true;
+      this.audio?.pause();
+      this.speech?.pause();
+    } else if (this.state.phase === 'paused') {
+      this.pauseRequested = false;
+      if (this.audio) void this.play(this.generation, this.audio);
+      else if (this.continueDevice) {
+        const next = this.continueDevice;
+        this.continueDevice = undefined;
+        next();
+      } else this.speech?.resume();
+    }
+  };
+}
+
+/** Optional provider playback. The Assistant imports only DeviceReader, so
+ * its bundle can omit this implementation and the network and audio adapters. */
+export class ReadAloud extends DeviceReader {
+  constructor(options: Options = {}) {
+    super(options);
+  }
+  protected override get localOnly() {
+    return !!this.options.localOnly;
+  }
+  override start = (messageId: string, text: string, onDeviceFinish?: () => void) => {
+    if (this.localOnly) void this.startDevice(messageId, text, onDeviceFinish);
     else void this.startProvider(messageId, text);
   };
   private async startProvider(messageId: string, text: string) {
@@ -267,131 +418,4 @@ export class ReadAloud {
       );
     }
   }
-  private async play(generation: number, audio: ReadingAudio) {
-    try {
-      await audio.play();
-    } catch (reason) {
-      if (!this.live(generation) || this.audio !== audio) return;
-      if (reason instanceof Error && reason.name === 'NotAllowedError') {
-        this.pauseRequested = true;
-        this.publish({
-          ...this.state,
-          phase: 'paused',
-          error: 'Audio is ready. Choose Resume to allow playback.',
-        });
-      } else
-        this.fail(
-          generation,
-          'Reading audio could not start. You can restart using your device voice.',
-          true
-        );
-    }
-  }
-  /** Explicit fallback; restarting is disclosed by the player, never substituted silently. */
-  useDeviceVoice = () => {
-    if (this.source) void this.startDevice(this.source.id, this.source.text);
-  };
-  private async startDevice(messageId: string, text: string) {
-    const generation = this.begin(messageId, text, 'device');
-    if (generation === undefined) return;
-    let platform: SpeechPlatform | undefined;
-    try {
-      platform = (this.options.device ?? devicePlatform)();
-      await platform?.ready?.();
-    } catch {
-      this.fail(generation, 'Device speech could not prepare its voice.', false);
-      return;
-    }
-    if (!platform) {
-      this.fail(generation, 'Device speech is unavailable in this browser.', false);
-      return;
-    }
-    if (!this.live(generation)) return;
-    const language = platform.language ?? this.language;
-    const chunks = [...this.chunks];
-    const next = () => {
-      if (!this.live(generation)) return;
-      if (this.pauseRequested) {
-        this.continueDevice = next;
-        this.publish({ ...this.state, phase: 'paused' });
-        return;
-      }
-      const text = chunks.shift();
-      if (text === undefined) {
-        this.stop();
-        return;
-      }
-      // A default voice can be remote. Recheck the installed voices on every
-      // chunk, including after a pause or a change in system voice settings.
-      let utterance: SpeechSynthesisUtterance;
-      try {
-        const voices = platform.speech.getVoices?.() ?? [];
-        const candidates = this.options.localOnly
-          ? voices.filter((voice) => voice.localService === true)
-          : voices;
-        const voice = selectSpeechVoice(candidates, language);
-        utterance = platform.utterance(text);
-        utterance.lang = voice?.lang ?? language;
-        if (voice) utterance.voice = voice;
-        if (this.options.localOnly && (!voice || utterance.voice?.localService !== true)) {
-          this.fail(generation, `No installed voice is available for ${language}.`, false);
-          return;
-        }
-      } catch {
-        this.fail(generation, 'Device speech could not prepare its voice.', false);
-        return;
-      }
-      this.utterance = utterance;
-      const current = () => this.live(generation) && this.utterance === utterance;
-      utterance.onstart = () => {
-        if (current()) this.publish({ ...this.state, phase: 'speaking' });
-      };
-      utterance.onpause = () => {
-        if (current()) this.publish({ ...this.state, phase: 'paused' });
-      };
-      utterance.onresume = () => {
-        if (current()) this.publish({ ...this.state, phase: 'speaking' });
-      };
-      utterance.onend = () => {
-        if (!current()) return;
-        this.utterance = undefined;
-        this.speech = undefined;
-        next();
-      };
-      utterance.onerror = (event) => {
-        if (current())
-          this.fail(
-            generation,
-            event.error === 'not-allowed'
-              ? 'Your device did not allow read aloud. Start it again from the reply.'
-              : 'Device reading stopped. Start it again from the reply.',
-            false
-          );
-      };
-      this.publish({ ...this.state, phase: 'preparing' });
-      if (!current()) return;
-      this.speech = platform.speech;
-      try {
-        platform.speech.speak(utterance);
-      } catch {
-        this.fail(generation, 'Device speech could not start.', false);
-      }
-    };
-    next();
-  }
-  toggle = () => {
-    if (this.state.phase === 'speaking') {
-      this.pauseRequested = true;
-      this.audio?.pause();
-      this.speech?.pause();
-    } else if (this.state.phase === 'paused') {
-      this.pauseRequested = false;
-      if (this.audio) void this.play(this.generation, this.audio);
-      else if (this.continueDevice) {
-        const next = this.continueDevice;
-        this.continueDevice = undefined;
-        next();
-      } else this.speech?.resume();
-    }
-  };
 }

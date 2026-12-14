@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   BrowserActionResult,
+  BrowserInput,
   BrowserObservation,
   HostBrowserState,
 } from '../../../packages/domain/host-browser';
@@ -8,8 +9,10 @@ import { readLocal, request, saveLocal } from './api';
 import './work-tools.css';
 import { validBrowserUrl } from '../../../packages/domain/work-input';
 import { workRequestRejected } from './work-request';
+import { indexBrowserSnapshot } from './browser-snapshot';
+import { Dialog } from './ui';
 
-type TabAction = { action: 'open'; url: string } | { action: 'close'; targetId: string };
+type TabAction = Extract<BrowserInput, { action: 'open' | 'close' | 'scroll' }>;
 type TabRequest = { requestId: string; epoch: string; input: TabAction };
 
 export function HostBrowserPanel({ epoch, active = true }: { epoch: string; active?: boolean }) {
@@ -23,6 +26,10 @@ export function HostBrowserPanel({ epoch, active = true }: { epoch: string; acti
   const [pending, setPending] = useState<TabRequest | undefined>(() => readLocal(key));
   const [query, setQuery] = useState(''),
     [readError, setReadError] = useState('');
+  const [selectedRef, setSelectedRef] = useState('');
+  const [usedSnapshot, setUsedSnapshot] = useState('');
+  const [enlarged, setEnlarged] = useState<string>();
+  const lifetime = useRef(0);
   const flight = useRef(false),
     poll = useRef<AbortController | null>(null),
     heading = useRef<HTMLElement>(null);
@@ -30,7 +37,12 @@ export function HostBrowserPanel({ epoch, active = true }: { epoch: string; acti
   function updateTabs(next: HostBrowserState) {
     setState(next);
     setReadError('');
-    if (!next.enabled) setObservation(undefined);
+    if (!next.enabled) {
+      setEnlarged(undefined);
+      setObservation(undefined);
+      setQuery('');
+      setSelectedRef('');
+    }
   }
   function stopPoll() {
     poll.current?.abort();
@@ -49,6 +61,14 @@ export function HostBrowserPanel({ epoch, active = true }: { epoch: string; acti
       if (poll.current === controller) poll.current = null;
     }
   }
+  // Leaving and returning to the same tab must retire earlier reads too.
+  useLayoutEffect(() => {
+    setEnlarged(undefined);
+    return () => {
+      lifetime.current++;
+      stopPoll();
+    };
+  }, [epoch, active]);
   useEffect(() => {
     if (!active) return;
     void refresh();
@@ -65,38 +85,65 @@ export function HostBrowserPanel({ epoch, active = true }: { epoch: string; acti
   }, [observation?.id]);
 
   // Ignore a second activation before React has rendered the disabled controls.
-  async function run(work: () => Promise<void>) {
+  async function run(work: (current: () => boolean) => Promise<void>) {
     if (flight.current) return;
+    const ticket = lifetime.current;
+    const current = () => lifetime.current === ticket;
     flight.current = true;
     stopPoll();
     setBusy(true);
     setError('');
     try {
-      await work();
+      await work(current);
     } catch (e) {
-      setError((e as Error).message);
+      if (current()) setError((e as Error).message);
     } finally {
       flight.current = false;
       setBusy(false);
     }
   }
   const enable = (enabled: boolean) =>
-    run(async () => {
-      updateTabs(
-        await request<HostBrowserState>(
-          'work/browser/configure',
-          { requestId: crypto.randomUUID(), epoch, enabled },
-          undefined,
-          40000
-        )
+    run(async (current) => {
+      const next = await request<HostBrowserState>(
+        'work/browser/configure',
+        { requestId: crypto.randomUUID(), epoch, enabled },
+        undefined,
+        40000
       );
+      if (current()) updateTabs(next);
     });
-  function releaseRequest() {
+  function releaseRequest(command: TabRequest) {
+    if (readLocal<TabRequest>(key)?.requestId !== command.requestId) {
+      setError('The kept browser request changed. Reopen this panel to check it.');
+      return;
+    }
     if (saveLocal(key, null)) setPending(undefined);
     else setError('Free browser storage to clear the kept request.');
   }
+  async function capture(current: () => boolean, target: string, previous?: BrowserObservation) {
+    setEnlarged(undefined);
+    const page = await request<BrowserObservation>(
+      'work/browser/observe?target=' + encodeURIComponent(target),
+      undefined,
+      undefined,
+      60000
+    );
+    if (!current()) return;
+    if (page.targetId !== target || !page.id || page.id === previous?.id)
+      throw Error('Refresh the tabs and inspect the page again.');
+    setObservation(page);
+    setSelectedRef('');
+    if (page.url !== previous?.url) setQuery('');
+  }
   const act = (input: TabAction) =>
-    run(async () => {
+    run(async (current) => {
+      if (
+        pending &&
+        (pending.epoch !== epoch ||
+          !pending.requestId ||
+          !['open', 'close', 'scroll'].includes(pending.input?.action))
+      )
+        throw Error('This browser request could not be verified. It was kept without sending.');
       if (
         !pending &&
         !(input.action === 'open'
@@ -110,44 +157,83 @@ export function HostBrowserPanel({ epoch, active = true }: { epoch: string; acti
         );
         return;
       }
+      if (
+        !pending &&
+        input.action === 'scroll' &&
+        (!canScroll ||
+          input.observationId !== observation?.id ||
+          input.targetId !== tab?.id ||
+          input.ref !== selectedRef ||
+          !options.some(([ref]) => ref === input.ref))
+      )
+        return;
       const cmd = pending ?? { requestId: crypto.randomUUID(), epoch, input };
-      if (!saveLocal(key, cmd)) throw Error('Free browser storage before changing tabs.');
+      const retained = readLocal<TabRequest>(key);
+      if (retained && JSON.stringify(retained) !== JSON.stringify(cmd))
+        throw Error('Another browser request is kept. Reopen this panel to check it.');
+      if (!saveLocal(key, cmd)) throw Error('Free browser storage before continuing.');
       setPending(cmd);
+      setResult(undefined);
+      const scroll = cmd.input.action === 'scroll' ? cmd.input : undefined;
+      if (scroll) setUsedSnapshot(scroll.observationId);
+      let response: BrowserActionResult;
       try {
-        const response = await request<BrowserActionResult>('work/browser/action', cmd, undefined, 40000);
-        setResult(response);
-        if (response.state !== 'running') releaseRequest();
-        if (
-          response.state === 'completed' &&
-          cmd.input.action === 'close' &&
-          observation?.targetId === cmd.input.targetId
-        )
-          setObservation(undefined);
-        await refresh();
+        response = await request<BrowserActionResult>('work/browser/action', cmd, undefined, 40000);
       } catch (e) {
-        if (workRequestRejected(e)) releaseRequest();
+        if (current() && workRequestRejected(e)) releaseRequest(cmd);
         throw e;
       }
+      if (!current()) return;
+      if (
+        response.id !== cmd.requestId ||
+        !['running', 'completed', 'failed', 'unknown'].includes(response.state)
+      )
+        throw Error('Check the original browser request to confirm its result.');
+      setResult(response);
+      if (response.state !== 'running') releaseRequest(cmd);
+      if (
+        response.state === 'completed' &&
+        cmd.input.action === 'close' &&
+        observation?.targetId === cmd.input.targetId
+      )
+        setObservation(undefined);
+      // Only follow this exact, acknowledged action with a read. An original
+      // request checked after changing tabs must not replace the current view.
+      if (
+        scroll &&
+        response.state === 'completed' &&
+        response.targetId === scroll.targetId &&
+        observation?.id === scroll.observationId &&
+        active
+      ) {
+        await capture(current, scroll.targetId, observation);
+        if (current()) setResult(undefined);
+      }
+      if (current() && active) await refresh();
     });
   const observe = (target: string) =>
-    run(async () => {
-      const page = await request<BrowserObservation>(
-        'work/browser/observe?target=' + encodeURIComponent(target),
-        undefined,
-        undefined,
-        60000
-      );
-      if (page.targetId !== target) throw Error('Refresh the tabs and inspect the page again.');
-      setObservation(page);
-      setQuery('');
-    });
+    run((current) => capture(current, target, target === observation?.targetId ? observation : undefined));
 
   const tab = state?.tabs.find((item) => item.id === observation?.targetId);
   const unavailable = !!readError || !state?.available || !tab;
   const moved = tab?.url !== observation?.url;
+  useEffect(() => {
+    if (unavailable || moved) setEnlarged(undefined);
+  }, [unavailable, moved]);
   const term = query.trim().toLowerCase();
-  const lines = observation?.text.split('\n') ?? [];
-  const matches = term ? lines.filter((line) => line.toLowerCase().includes(term)) : lines;
+  const { lines, controls } = useMemo(() => indexBrowserSnapshot(observation?.text), [observation?.text]);
+  const matches = useMemo(
+    () => (term ? lines.filter((line) => line.toLowerCase().includes(term)) : lines),
+    [lines, term]
+  );
+  const options = useMemo(
+    () => [...controls].filter(([, line]) => line.toLowerCase().includes(term)),
+    [controls, term]
+  );
+  const used = usedSnapshot === observation?.id;
+  const canScroll = active && state?.enabled && !unavailable && !moved && !used && !pending && !busy;
+  const screenshot =
+    observation?.image && 'data:' + observation.image.mimeType + ';base64,' + observation.image.data;
   return (
     <section className="host-browser-panel">
       <div className="section-heading">
@@ -248,18 +334,36 @@ export function HostBrowserPanel({ epoch, active = true }: { epoch: string; acti
           <p className="metadata">
             Captured {new Date(observation.at).toLocaleString()} · {observation.url}
           </p>
-          {(unavailable || moved) && (
+          {(unavailable || moved || used) && (
             <p role="status" className="notice">
               {unavailable
                 ? 'Previous snapshot. The tab is unavailable.'
-                : 'This tab has moved. The snapshot shows the previous page.'}
+                : moved
+                  ? 'This tab has moved. The snapshot shows the previous page.'
+                  : 'Previous snapshot. Observe again for current page controls.'}
             </p>
           )}
-          {observation.image && (
-            <img
-              alt="Observed page in the host browser"
-              src={'data:' + observation.image.mimeType + ';base64,' + observation.image.data}
-            />
+          {screenshot && (
+            <button
+              type="button"
+              className="browser-thumbnail"
+              aria-haspopup="dialog"
+              aria-label="Enlarge screenshot"
+              onClick={() => setEnlarged(observation.id)}
+            >
+              <img alt="Observed page in the host browser" src={screenshot} />
+              <span>Enlarge</span>
+            </button>
+          )}
+          {screenshot && active && !unavailable && !moved && enlarged === observation.id && (
+            <Dialog title="Captured screenshot" close={() => setEnlarged(undefined)}>
+              <p className="metadata">
+                {new Date(observation.at).toLocaleString()} · {observation.url}
+              </p>
+              <div className="browser-full-size" role="region" aria-label="Full-size screenshot" tabIndex={0}>
+                <img alt="Observed page in the host browser" src={screenshot} />
+              </div>
+            </Dialog>
           )}
           <details>
             <summary>Readable page &amp; element references</summary>
@@ -268,11 +372,51 @@ export function HostBrowserPanel({ epoch, active = true }: { epoch: string; acti
               aria-label="Filter captured lines"
               placeholder="Find text or references…"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSelectedRef('');
+              }}
             />
             <p className="metadata" role="status">
               {matches.length} of {lines.length} lines
             </p>
+            {options.length > 0 && !unavailable && !moved && !used && (
+              <div className="browser-scroll">
+                <select
+                  aria-label="Page element to show"
+                  value={selectedRef}
+                  disabled={!canScroll}
+                  onChange={(event) => setSelectedRef(event.target.value)}
+                >
+                  <option value="">Choose a page element</option>
+                  {options.map(([ref, line]) => (
+                    <option key={ref} value={ref}>
+                      {ref} ·{' '}
+                      {line
+                        .replace(/^\s*-\s*/, '')
+                        .split('[ref=')[0]
+                        .trim()
+                        .slice(0, 120)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!canScroll || !selectedRef}
+                  title="Scroll to this element and capture the page without clicking"
+                  onClick={() =>
+                    void act({
+                      action: 'scroll',
+                      ref: selectedRef,
+                      targetId: observation.targetId,
+                      observationId: observation.id,
+                    })
+                  }
+                >
+                  Show on page
+                </button>
+              </div>
+            )}
             <pre tabIndex={0}>{matches.join('\n')}</pre>
           </details>
         </div>

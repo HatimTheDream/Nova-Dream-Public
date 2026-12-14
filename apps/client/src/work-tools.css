@@ -19,17 +19,28 @@
 .browser-observation { border-top:1px solid var(--line); padding-top:14px; }
 .browser-observation strong { flex:1 1 9rem; min-width:0; }
 .browser-observation img { display:block; width:100%; border-radius:12px; border:1px solid var(--line); }
+:root .browser-thumbnail { position:relative; width:100%; height:auto; padding:0; border:0; cursor:zoom-in; }
+.browser-thumbnail span {
+  position:absolute; right:8px; bottom:8px; padding:4px 10px; border-radius:12px;
+  color:var(--text); background:var(--surface); border:1px solid var(--line); font-size:var(--text-secondary);
+}
+:root dialog.dialog:has(.browser-full-size) { width:max-content; }
+.browser-full-size { margin-top:12px; max-height:64dvh; overflow:auto; }
+.browser-full-size img { width:auto; max-width:none; }
 .browser-observation summary { min-height:44px; }
 .browser-observation input { margin-bottom:6px; }
+.browser-scroll { display:flex; flex-wrap:wrap; gap:8px; margin-block:8px; }
+.browser-scroll select { flex:1 1 11rem; min-width:0; text-overflow:ellipsis; }
+.browser-scroll button { flex:1 0 auto; }
 .browser-observation pre {
   margin:6px 0 0; padding:10px; border:1px solid var(--line); border-radius:var(--control-radius);
   background:var(--canvas); white-space:pre-wrap; overflow-wrap:anywhere; font-size:.85rem; line-height:1.6;
   max-height:min(50dvh, 26rem); overflow:auto;
 }
 @media (max-width:800px), (pointer:coarse) {
-  :root .host-browser-panel :is(input,button) { min-height:44px; }
+  :root .host-browser-panel :is(input,button,select) { min-height:44px; }
   :root .host-browser-panel .icon-button { min-width:44px; }
-  .host-browser-panel input { font-size:max(16px,var(--text-body)); }
+  .host-browser-panel :is(input,select) { font-size:max(16px,var(--text-body)); }
 }
 
 .team-work-panel{display:grid;gap:12px;min-width:0}.team-work-panel form,.team-work-panel fieldset,.team-stage-edit{display:grid;gap:12px}.team-work-panel label{display:grid;gap:6px}.team-work-panel select,.team-work-panel input,.team-work-panel textarea{width:100%;min-width:0}.team-stages{padding:0;list-style-position:inside;display:grid;gap:12px}.team-stages li{padding:12px;border:1px solid var(--line);border-radius:12px;display:grid;gap:8px}.team-stages p{margin:0}.team-work-panel .button-row{flex-wrap:wrap}

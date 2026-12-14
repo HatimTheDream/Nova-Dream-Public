@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Snapshot } from '../packages/domain/contracts';
 import { blankRecord } from '../packages/domain/workspace-records';
 import type { HomeLibraryState } from '../packages/domain/home-library';
-import { SearchNavigation, defaultSearchFilters, searchKey, searchProjection, searchMatches, searchReturn, matchesSearchReturn, readSearchView, sameSearchTarget } from '../apps/client/src/search-workspace';
+import { SearchNavigation, defaultSearchFilters, searchKey, resultExcerpt, searchProjection, searchMatches, searchReturn, matchesSearchReturn, readSearchView, sameSearchTarget } from '../apps/client/src/search-workspace';
 
 const scope = { epoch: 'epoch-one', deviceId: 'device-one', windowId: 'window-one' };
 const entity = (id: string, value: unknown, revision = 1) => ({ id, revision, value, deviceId: scope.deviceId, updatedAt: '2026-10-20T05:00:00Z' });
@@ -65,4 +65,12 @@ test('Search persistence refusal retains exact original navigation, query, batch
   assert.equal(readSearchView(storage.get(searchKey(scope)), { ...scope, epoch: 'other' }), undefined);
   assert.equal(reopened.close('session-one'), true);
   assert.equal(reopened.prepareReturn(searchReturn(original)), false);
+});
+
+test('previews trim a repeated heading without changing saved text or matching a partial word', () => {
+  const row = searchProjection(snapshot()).find(row => row.target.kind === 'contact')!;
+  assert.equal(resultExcerpt(row, 'contact'), 'Contact text');
+  assert.match(row.text, /Shared launch/);
+  assert.equal(resultExcerpt({ ...row, text: 'Shared launches follow.' }, ''), 'Shared launches follow.');
+  assert.equal(resultExcerpt({ ...row, text: row.title }, ''), '');
 });

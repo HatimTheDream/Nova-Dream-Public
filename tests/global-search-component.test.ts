@@ -638,3 +638,29 @@ test('conversation search pages through message and title matches and opens the 
     assert.equal(nodes(panel.tree).some(n => n.props.className === 'message-match'), false);
   } finally { f.close(); }
 });
+
+test('closed search skips projection and releases its Library copy while retaining the query', async () => {
+  const f = fixture(() => ({ epoch: scope.epoch, items: [], collections: [], resources: [],
+    ideaPreferences: { revision: 0, saved: [], hidden: [] } }));
+  try {
+    const owner = f.mount(({ data }) => useGlobalSearch(data), { data: snapshot() });
+    await owner.flush();
+    assert.equal(owner.tree.rows.length, 0);
+    assert.equal(f.calls.length, 0);
+    owner.tree.begin({ route: 'home', label: 'Home' });
+    await owner.flush();
+    assert.equal(owner.tree.rows.length, 3);
+    assert.equal(owner.tree.library.epoch, scope.epoch);
+    owner.tree.update({ query: 'Launch' });
+    await owner.flush();
+    owner.tree.close();
+    await owner.flush();
+    assert.equal(owner.tree.rows.length, 0);
+    assert.equal(owner.tree.library, undefined);
+    owner.tree.begin({ route: 'home', label: 'Home' });
+    await owner.flush();
+    assert.equal(owner.tree.view.query, 'Launch');
+    assert.equal(owner.tree.rows.length, 3);
+    assert.equal(f.calls.length, 2);
+  } finally { f.close(); }
+});

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { profileAchievements, progressChange } from '../apps/client/src/profile-achievements';
+import { milestoneTask, profileAchievements, progressChange } from '../apps/client/src/profile-achievements';
 import {
   buildProfileProgress,
   type ImportedProgress,
   type PersonalQuest,
 } from '../packages/domain/profile-progression';
 import type { TaskEvent } from '../packages/domain/tasks';
-import type { Entity, Task } from '../packages/domain/contracts';
+import { defaultLayout, type Entity, type Task } from '../packages/domain/contracts';
 
 const monday = '2026-10-19T12:00:00Z',
   tuesday = '2026-10-20T12:00:00Z';
@@ -254,4 +254,100 @@ test('a badge cannot round a maximum imported and earned balance beyond safe ari
   assert.equal(award.studioXp, Number.MAX_SAFE_INTEGER);
   assert.equal(award.bonus, 0);
   assert.equal(award.level, p.level);
+});
+
+test('milestone guidance follows confirmed first-credit days, corrections and a full collection', () => {
+  const start = profileAchievements(progress([], 500));
+  assert.equal(start.next?.badge.id, 'first-finish');
+  const first = event('a', 1, monday);
+  const sameDay = profileAchievements(progress([first], undefined, monday));
+  assert.equal(sameDay.next?.badge.id, 'return');
+  assert.equal(sameDay.next?.action, 'later');
+  const tomorrow = profileAchievements(progress([first]));
+  assert.equal(tomorrow.next?.action, 'task');
+  assert.equal(tomorrow.next?.badge.id, 'return');
+  const events = [first, ...['b', 'c', 'd'].map((id) => event(id, 1, tuesday))];
+  const fourth = profileAchievements(progress(events));
+  assert.equal(fourth.next?.badge.id, 'reliable-finisher');
+  assert.equal(fourth.next?.badge.bonus, 10);
+  assert.ok(fourth.shelf.includes(fourth.next!.badge));
+  assert.equal(fourth.gallery[0], fourth.next?.badge);
+  assert.equal(new Set(fourth.gallery).size, fourth.badges.length);
+  const fifth = event('e', 1, tuesday);
+  assert.notEqual(profileAchievements(progress([...events, fifth])).next?.badge.id, 'reliable-finisher');
+  assert.deepEqual(
+    profileAchievements(progress([...events, fifth, event('e', 2, tuesday, -10)])).next,
+    fourth.next
+  );
+
+  const all = progress(
+    Array.from({ length: 50 }, (_, i) => event(String(i), 1, `2026-10-${10 + (i % 10)}T12:00:00Z`))
+  );
+  assert.equal(profileAchievements(all).next?.action, 'quests');
+  const completed = all.milestones.find((m) => m.id === 'pathfinder')!;
+  completed.earned = true;
+  completed.progress = 1;
+  assert.equal(profileAchievements(all).next, undefined);
+});
+
+test('task hints follow Today order, skip unavailable and reopened tasks, and decline stale data', () => {
+  const p = progress([], 500);
+  const now = Date.parse(tuesday);
+  const row = (id: string, value: Partial<Task> = {}): Entity<Task> => ({
+    id,
+    revision: 1,
+    deviceId: 'device',
+    updatedAt: tuesday,
+    value: { title: id, notes: '', status: 'open', planned: '', due: '', ...value },
+  });
+  const eligible = row('ready', { status: 'active' });
+  const ineligible = [
+    row('done', { status: 'done' }),
+    row('skipped', { status: 'skipped' }),
+    row('blocked', { status: 'blocked' }),
+    row('waiting', { status: 'waiting' }),
+    row('future', { planned: '2026-10-21', status: 'active' }),
+    row('trashed', { trashed: true }),
+    row('reopened'),
+    row('dependency', { dependencies: ['waiting'] }),
+  ];
+  const snapshot: Parameters<typeof milestoneTask>[0] = {
+    epoch: p.epoch,
+    layout: {
+      id: 'layout',
+      revision: 1,
+      deviceId: 'device',
+      updatedAt: tuesday,
+      value: { ...defaultLayout, timezone: p.timezone },
+    },
+    tasks: [row('imported'), ...ineligible, row('another'), eligible],
+    taskState: {
+      earnedXp: 0,
+      presentation: { reopened: { completedAt: monday } },
+      orders: [
+        {
+          date: p.today,
+          timezone: p.timezone,
+          revision: 1,
+          taskIds: ['imported', ...ineligible.map((task) => task.id), eligible.id, 'another'],
+        },
+      ],
+      events: [...ineligible, eligible, row('another')].map(({ id }) => ({
+        ...event(id, 1, monday, 0),
+        from: null,
+        to: 'open',
+      })),
+      routineEvents: [],
+      occurrences: [],
+      focus: [],
+    },
+  };
+  assert.equal(milestoneTask(snapshot, p, now), eligible);
+  assert.equal(milestoneTask({ ...snapshot, tasks: [row('imported')] }, p, now), undefined);
+  assert.equal(milestoneTask({ ...snapshot, tasks: ineligible }, p, now), undefined);
+  assert.equal(milestoneTask({ ...snapshot, epoch: 'other' }, p, now), undefined);
+  assert.equal(milestoneTask(snapshot, p, Date.parse(monday)), undefined);
+  assert.equal(milestoneTask(snapshot, { ...p, timezone: 'Europe/Paris' }, now), undefined);
+  assert.equal(milestoneTask(snapshot, progress([event('one')], 500), now), undefined);
+  assert.equal(milestoneTask({ ...snapshot, taskState: undefined }, p, now), undefined);
 });

@@ -27,7 +27,7 @@ const loader = registerHooks({
    const fixture=()=>globalThis[Symbol.for('nova.test.home-library-lifecycle')];
    export const useState=value=>fixture().state(value);
    export const useRef=value=>fixture().ref(value);
-   export const useId=()=>fixture().id();
+   export const useMemo=compute=>compute();export const useId=()=>fixture().id();
    export const useCallback=(fn,deps)=>fixture().callback(fn,deps);
    export const useEffect=(fn,deps)=>fixture().effect(fn,deps);` };
   if (url === 'nova-home-test:api') return { format: 'module', shortCircuit: true, source: `const fixture=()=>globalThis[Symbol.for('nova.test.home-library-lifecycle')];
@@ -41,6 +41,7 @@ const loader = registerHooks({
   return next(url, context);
  },
 });
+const { librarySourceIndex } = await import('../apps/client/src/library-source-index');
 const { useHomeLibrary, HomeLibrary, previewLibraryLinks, UpNextShelf } = await import('../apps/client/src/HomeLibrary.js');
 // The hook and fixture share the exact mocked API error constructor.
 // @ts-expect-error test loader owns this virtual module
@@ -345,7 +346,7 @@ test('Up Next rendering and complete reordering keep hidden and unavailable exac
  const f=new Hooks(), references:HomeReference[]=Array.from({length:53},(_,index)=>({kind:'link' as const,id:'link:'+index,revision:1}));
  const resources:HomeResource[]=[{reference:references[0],title:'Old saved address',subtitle:'Earlier version',url:'https://example.test/old?q=1#part',availability:'changed',updatedAt:''}];
  let ordered: typeof references|undefined, removed: typeof references[number]|undefined, captures=0;
- const props={references,resources,query:'',mode:'cards' as const,blocked:false,inspect(){captures++;},remove(ref:typeof references[number]){removed=ref;},reorder(refs:typeof references){ordered=refs;}};
+ const props={references,lookup:librarySourceIndex({resources,collections:[]}).lookup,query:'',mode:'cards' as const,blocked:false,inspect(){captures++;},remove(ref:typeof references[number]){removed=ref;},reorder(refs:typeof references){ordered=refs;}};
  const render=()=>f.render(()=>UpNextShelf(props));
  try {
   let tree=render();assert.equal(captures,0);assert.equal(elements(tree).filter(el=>el.props.item).length,40);

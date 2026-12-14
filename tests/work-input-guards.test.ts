@@ -19,7 +19,9 @@ const hooks = registerHooks({
     if (url === 'nova-test:work-input-react') return { format: 'module', shortCircuit: true, source: `
       export * from ${JSON.stringify(reactUrl)};
       export const useEffect = () => {};
+      export const useLayoutEffect = setup => globalThis[Symbol.for('nova.test.work.input-hooks')].layout?.(setup);
       export const useCallback = value => value;
+      export const useMemo = read => read();
       export const useRef = value => ({ current: value });
       export const useState = initial => {
         const fixture = globalThis[Symbol.for('nova.test.work.input-hooks')], index = fixture.index++;
@@ -57,8 +59,9 @@ function controls(node: any): any[] {
   if (Array.isArray(node)) return node.flatMap(controls);
   return node && typeof node === 'object' && node.props ? [node, ...controls(node.props.children)] : [];
 }
-function fixture(t: any, values: unknown[]) {
-  const state = { index: 0, values }, storage = new Map<string, string>(), requests: any[] = [], paths: string[] = [];
+function fixture(t: any, values: unknown[], reply?: (path: string, command?: any) => Response) {
+  const state = { index: 0, values, layout: undefined as ((setup: () => () => void) => void) | undefined };
+  const storage = new Map<string, string>(), requests: any[] = [], paths: string[] = [];
   for (const [key, value] of [[fixtureKey, state], ['localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) }]] as const) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, value });
@@ -67,6 +70,7 @@ function fixture(t: any, values: unknown[]) {
   t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
     paths.push(String(url));
     if (init.body) requests.push(JSON.parse(String(init.body)));
+    if (reply) return reply(String(url), init.body && requests.at(-1));
     return new Response(JSON.stringify({ code: 'client_update', message: 'Reload first.' }), { status: 409 });
   });
   return { state, storage, requests, paths };
@@ -103,6 +107,113 @@ test('page filtering preserves reference lines locally and distinguishes moved a
   assert.equal(reader(), undefined);
   assert.deepEqual(f.paths, []);
   assert.equal(f.storage.size, 0);
+});
+
+test('enlargement stays bound to the captured image and never reads or writes on the host', t => {
+  const epoch = randomUUID(), tab = { id: 'a', title: 'A', url: 'https://a.example/' };
+  const page = { id: randomUUID(), targetId: tab.id, url: tab.url, at: 100, text: '- heading "A"',
+    image: { mimeType: 'image/jpeg', data: 'fixture', width: 1200, height: 800 } };
+  const f = fixture(t, [{ enabled: true, available: true, tabs: [tab] }, page]);
+  function render() { f.state.index = 0; return controls(HostBrowserPanel({ epoch })); }
+  const fullSize = () => render().find(node => node.props['aria-label'] === 'Full-size screenshot');
+  assert.equal(fullSize(), undefined);
+  render().find(node => node.props['aria-label'] === 'Enlarge screenshot').props.onClick();
+  assert.equal(fullSize().props.tabIndex, 0);
+  assert.equal(fullSize().props.children.props.src, 'data:image/jpeg;base64,fixture');
+  f.state.values[1] = { ...page, id: randomUUID() };
+  assert.equal(fullSize(), undefined);
+  assert.deepEqual(f.paths, []);
+  assert.equal(f.storage.size, 0);
+});
+
+test('a late browser observation cannot replace the page after leaving and returning to Work', async t => {
+  const epoch = randomUUID(), tab = { id: 'a', title: 'A', url: 'https://a.example/' };
+  const previous = { id: randomUUID(), targetId: tab.id, url: tab.url, at: 100, text: 'Earlier capture' };
+  const f = fixture(t, [{ enabled: true, available: true, tabs: [tab] }, previous],
+    () => Response.json({ ...previous, id: randomUUID(), text: 'Stale result' }));
+  let leave = () => {};
+  f.state.layout = setup => { leave = setup(); };
+  const panel = controls(HostBrowserPanel({ epoch }));
+  panel.find(node => node.props.children === 'Observe again').props.onClick();
+  leave();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.paths, ['/api/work/browser/observe?target=a']);
+  assert.equal(f.state.values[1], previous);
+  assert.equal(f.state.values[3], false);
+});
+
+test('a foreign epoch or unsupported retained command is never sent by the recovery button', async t => {
+  const epoch = randomUUID(), f = fixture(t, []);
+  for (const original of [
+    { epoch: randomUUID(), requestId: randomUUID(), input: { action: 'open', url: 'https://a.example/' } },
+    { epoch, requestId: randomUUID(), input: { action: 'click', ref: 'e2', targetId: 'tab', observationId: randomUUID() } },
+  ]) {
+    f.state.index = 0;
+    f.state.values = [{ enabled: true, tabs: [] }, undefined, '', false, '', undefined, original];
+    const panel = controls(HostBrowserPanel({ epoch }));
+    panel.find(node => node.props.children === 'Check original request').props.onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.requests, []);
+    assert.equal(f.state.values[6], original);
+  }
+});
+
+test('show on page sends one scroll for the chosen reference and follows with a fresh capture', async t => {
+  const epoch = randomUUID(), tab = { id: 'a', title: 'A', url: 'https://example.org/' };
+  const page = { id: randomUUID(), targetId: tab.id, url: tab.url, at: 100,
+    text: '- heading "Info" [ref=e1]\n- link "Return" [ref=e2]\n- button "Send private data" [ref=e3]' };
+  const state = { enabled: true, available: true, tabs: [tab] };
+  const refreshed = { ...page, id: randomUUID(), text: '- link "Return" [ref=e7]' };
+  const f = fixture(t, [state, page], (path, cmd) => Response.json(cmd
+    ? { id: cmd.requestId, state: 'completed', targetId: tab.id, message: 'Scrolled.' }
+    : path.endsWith('observe?target=a') ? refreshed : state));
+  function render() { f.state.index = 0; return controls(HostBrowserPanel({ epoch })); }
+  const select = () => render().find(node => node.type === 'select');
+  const action = () => render().find(node => node.props.children === 'Show on page');
+  assert.equal(action().props.disabled, true);
+  select().props.onChange({ target: { value: 'e3' } });
+  render().find(node => node.props.type === 'search').props.onChange({ target: { value: 'return' } });
+  assert.equal(action().props.disabled, true, 'changing the filter clears selection');
+  assert.deepEqual(render().filter(node => node.type === 'option').map(node => node.props.value), ['', 'e2']);
+  select().props.onChange({ target: { value: 'e2' } });
+  assert.deepEqual(f.paths, []);
+  const show = action().props.onClick;
+  show(); show();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.requests.map(cmd => cmd.input), [
+    { action: 'scroll', ref: 'e2', targetId: tab.id, observationId: page.id },
+  ]);
+  assert.deepEqual(f.paths, ['/api/work/browser/action', '/api/work/browser/observe?target=a', '/api/work/browser']);
+  assert.equal(f.storage.get('e3:host-browser:' + epoch), 'null');
+  assert.equal(select().props.value, '');
+  assert.deepEqual(render().filter(node => node.type === 'option').map(node => node.props.value), ['', 'e7']);
+  assert.equal(action().props.disabled, true);
+});
+
+test('duplicate references, moved pages and unreconciled actions cannot initiate another scroll', async t => {
+  const epoch = randomUUID(), tab = { id: 'a', title: 'A', url: 'https://a.example/' };
+  const page = { id: randomUUID(), targetId: tab.id, url: tab.url, at: 100,
+    text: '- link "Detail" [ref=e1]\n- button "Save" [ref=e1]\n- button "Buy" [ref=x]\n- heading "Other" [ref=e2]' };
+  const state = { enabled: true, available: true, tabs: [tab] };
+  const f = fixture(t, [state, page]);
+  function render() { f.state.index = 0; return controls(HostBrowserPanel({ epoch })); }
+  const action = () => render().find(node => node.props.children === 'Show on page');
+  assert.deepEqual(render().filter(node => node.type === 'option').map(node => node.props.value), ['', 'e2']);
+  tab.url = 'https://another.example/';
+  assert.equal(action(), undefined);
+  tab.url = page.url;
+  const choose = (value: string) => render().find(node => node.type === 'select').props.onChange({ target: { value } });
+  choose('e1'); action().props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.requests.length, 0);
+  choose('e2'); action().props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.paths, ['/api/work/browser/action']);
+  assert.equal(action(), undefined);
+  assert.deepEqual(JSON.parse(f.storage.get('e3:host-browser:' + epoch)!), f.requests[0]);
+  render().find(node => node.props.children === 'Check original request').props.onClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.requests.length, 2); assert.deepEqual(f.requests[0], f.requests[1]);
 });
 
 test('two immediate open activations submit one retained request and only explicit checking can replay it', async t => {

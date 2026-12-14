@@ -1,9 +1,8 @@
 // Adapted from the fixed Nova Dream CodeBlock; see PROVENANCE.json.
 import { useState, useMemo, useEffect, useId, useRef, memo } from 'react';
-import type { SyntaxHighlighterProps } from 'react-syntax-highlighter';
+// The package entry point declares the types for individual Prism modules.
+import type {} from 'react-syntax-highlighter';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light';
-import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark';
-import oneLight from 'react-syntax-highlighter/dist/esm/styles/prism/one-light';
 import { Copy, Check, ChevronDown, ChevronUp } from '../../../icons';
 
 // ── Register only the languages we actually need (~50KB vs ~800KB) ──
@@ -63,34 +62,6 @@ SyntaxHighlighter.registerLanguage('tsx', tsx);
 interface CodeBlockProps {
   language: string;
   code: string;
-}
-
-/** Keep the syntax palette while using the workspace surface and spacing. */
-function buildTheme(base: NonNullable<SyntaxHighlighterProps['style']>) {
-  return {
-    ...base,
-    'pre[class*="language-"]': {
-      ...base['pre[class*="language-"]'],
-      background: 'var(--surface)',
-      margin: 0,
-      padding: '1em',
-      borderRadius: 0,
-      fontSize: '0.87em',
-      direction: 'ltr' as const,
-      textAlign: 'left' as const,
-      whiteSpace: 'pre-wrap' as const,
-      wordBreak: 'break-word' as const,
-      overflowWrap: 'break-word' as const,
-    },
-    'code[class*="language-"]': {
-      ...base['code[class*="language-"]'],
-      background: 'transparent',
-      direction: 'ltr' as const,
-      textAlign: 'left' as const,
-      whiteSpace: 'pre-wrap' as const,
-      wordBreak: 'break-word' as const,
-    },
-  };
 }
 
 const COLLAPSE_THRESHOLD = 30; // Lines before auto-collapse
@@ -193,13 +164,6 @@ export const CodeBlock = memo(function CodeBlock({ language, code }: CodeBlockPr
   const preview = collapsed && isLong;
   const displayLang = language || 'text';
 
-  const [isDark, setDark] = useState(() => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark');
-  useEffect(() => {
-    const observer = new MutationObserver(() => setDark(document.documentElement.dataset.theme === 'dark'));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    return () => observer.disconnect();
-  }, []);
-
   return (
     <div className="dc-code-block" dir="ltr" data-wrap={wrap}>
       <CodeHeader
@@ -216,7 +180,7 @@ export const CodeBlock = memo(function CodeBlock({ language, code }: CodeBlockPr
         aria-label={`${displayLang} code${preview ? `, first ${PREVIEW_LINES} of ${lineCount} lines` : ''}`}
         tabIndex={wrap ? undefined : 0}
         language={displayLang}
-        style={buildTheme(isDark ? oneDark : oneLight)}
+        useInlineStyles={false}
         showLineNumbers={lineCount > 3}
         lineNumberStyle={{
           color: 'var(--muted)',

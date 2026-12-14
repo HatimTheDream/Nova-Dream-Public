@@ -7,7 +7,7 @@ import {
   studioStateSchema,
   type StudioState,
 } from '../../../packages/domain/profile-studio';
-import { StudioEditor } from './profile-studio-client';
+import { StudioEditor, studioJournalKey } from './profile-studio-client';
 import { request } from './api';
 import { retainedWindowId } from './useWorkspace';
 import { registerRecordDraftNavigation, mayLeaveRecordDrafts } from './record-draft-navigation';
@@ -90,6 +90,15 @@ export function ProfileStudio({
 }: StudioProps) {
   const { state, error, load } = useStudioState(snapshot.epoch);
   const [editing, setEditing] = useState(false);
+  const [keptSelection] = useState(() => {
+    // Keep recovery available even after every quest has been archived.
+    const key = studioJournalKey({ epoch: snapshot.epoch, device: snapshot.deviceId, window: retainedWindowId });
+    try {
+      return localStorage.getItem(key) !== null;
+    } catch {
+      return true;
+    }
+  });
   const { featured, focused } = state
     ? studioFocus(progress.personalQuests, state, focusedId)
     : { featured: [], focused: null };
@@ -105,11 +114,12 @@ export function ProfileStudio({
     if (focused && mayLeaveRecordDrafts()) reviewQuest(focused.id);
   }
 
+  const choices = progress.personalQuests.some((quest) => !quest.archived);
   const guidance = featured.length
-    ? 'Each step opens its original Task.'
-    : progress.personalQuests.some((quest) => !quest.archived)
-      ? 'Choose up to two quests to keep here.'
-      : 'Create a quest with new steps or link Tasks you already have.';
+    ? 'Open a step to see its task.'
+    : choices
+      ? 'Choose up to two quests.'
+      : 'Link tasks or create new steps.';
 
   return (
     <section className="profile-studio" aria-label="My Studio">
@@ -126,9 +136,11 @@ export function ProfileStudio({
           >
             {resume ? 'Resume Quest Draft' : 'New Quest'}
           </button>
-          <button disabled={!state} onClick={curate}>
-            Curate Studio
-          </button>
+          {(choices || keptSelection || !!state?.curation.questIds.length) && (
+            <button disabled={!state} onClick={curate}>
+              Choose Quests
+            </button>
+          )}
         </div>
       </div>
 
@@ -169,7 +181,7 @@ export function ProfileStudio({
           </div>
           {next.kind === 'review' && (
             <p className="metadata">
-              The remaining steps need review. A blocked, skipped or unavailable Task is kept in the quest.
+              Review blocked, skipped or unavailable tasks.
             </p>
           )}
           <div className="studio-progress">
@@ -189,7 +201,7 @@ export function ProfileStudio({
         <p className="metadata">
           {state.unavailable.length} saved{' '}
           {state.unavailable.length === 1 ? 'selection is' : 'selections are'} archived or unavailable. Review
-          the original references in Curate Studio.
+          them in Choose Quests.
         </p>
       )}
       {editing && state && (
@@ -277,7 +289,7 @@ export function StudioCuration({ snapshot, progress, state, reload, close, saved
 
   return (
     <Dialog
-      title="Curate your Studio"
+      title="Choose Featured Quests"
       close={() => {
         if (editor.retain()) close();
       }}
@@ -290,8 +302,7 @@ export function StudioCuration({ snapshot, progress, state, reload, close, saved
         }}
       >
         <p>
-          Choose up to two quests. This changes your Studio selection across devices. Tasks and earned
-          progress stay attached to their originals.
+          Feature up to two quests across devices. Tasks and progress stay intact.
         </p>
         {state.unavailable.length > 0 && (
           <p className="metadata">
@@ -320,7 +331,7 @@ export function StudioCuration({ snapshot, progress, state, reload, close, saved
               </label>
             );
           })}
-          {!choices.length && <p>No personal quests are available yet. Close this review to create one.</p>}
+          {!choices.length && <p>No active quests. Close this window and choose New Quest.</p>}
           {unavailable.map((id) => (
             <label key={id}>
               <input type="checkbox" checked onChange={() => choose(id, false)} />

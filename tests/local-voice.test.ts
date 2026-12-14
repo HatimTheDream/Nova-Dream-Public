@@ -1,9 +1,9 @@
-import { spokenReply } from '../apps/client/src/spoken-reply.js';
+import { canFollowReply, spokenReply } from '../apps/client/src/spoken-reply.js';
 import type { AssistantOperation, ConversationHistory } from '../packages/domain/assistant.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { localDictation } from '../apps/client/src/local-dictation';
-import { ReadAloud, type SpeechPlatform } from '../apps/client/src/read-aloud';
+import { DeviceReader, type SpeechPlatform } from '../apps/client/src/read-aloud';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 const local = { name: 'Installed', lang: 'en-GB', localService: true } as SpeechSynthesisVoice;
@@ -29,12 +29,12 @@ function readerFixture(t: TestContext, voices: SpeechSynthesisVoice[]) {
     },
     utterance: (text) => ({ text }) as SpeechSynthesisUtterance,
   };
-  const reader = new ReadAloud({
-    localOnly: true,
+  const settings = {
     language: () => 'en-US',
     device: () => platform,
     provider: { catalog: forbidden, speak: forbidden },
-  });
+  };
+  const reader = new DeviceReader(settings);
   t.after(() => {
     reader.stop();
     assert.equal(networkCalls, 0);
@@ -106,13 +106,52 @@ test('a replaced reply, stopped lookup and late speech events cannot restart loc
   assert.equal(reader.getSnapshot().phase, 'idle');
 });
 
+test('a spoken follow-up needs natural playback of every chunk and only fires once', async (t) => {
+  const { reader, utterances } = readerFixture(t, [local]);
+  let ended = 0;
+  reader.start('one', 'This is one sentence. '.repeat(30), () => ended++);
+  await tick();
+  const event = {} as SpeechSynthesisEvent;
+  for (let i = 0; i < utterances.length; i++) {
+    const current = utterances[i];
+    assert.equal(ended, 0);
+    current.onstart?.call(current, event);
+    current.onend?.call(current, event);
+    current.onend?.call(current, event);
+  }
+  assert.ok(utterances.length > 1);
+  assert.equal(ended, 1);
+  assert.equal(reader.getSnapshot().phase, 'idle');
+});
+
+test('failed, skipped, stopped or replaced playback cannot activate a microphone follow-up', async (t) => {
+  const { reader, utterances } = readerFixture(t, [local]);
+  const event = {} as SpeechSynthesisEvent;
+  let ended = 0;
+  for (const exit of ['error', 'skip', 'stop', 'replace', 'empty']) {
+    reader.start(exit, exit === 'empty' ? '' : 'A short answer', () => ended++);
+    await tick();
+    if (exit === 'empty') continue;
+    const current = utterances.at(-1)!;
+    if (exit !== 'skip') current.onstart?.call(current, event);
+    if (exit === 'error')
+      current.onerror?.call(current, { error: 'interrupted' } as SpeechSynthesisErrorEvent);
+    if (exit === 'stop') reader.stop();
+    if (exit === 'replace') reader.start('another', 'A different message.');
+    current.onend?.call(current, event);
+    await tick();
+  }
+  assert.equal(ended, 0);
+});
+
 // No browser APIs, permission prompts, audio capture or downloads run in these tests.
-function recognition(t: TestContext, availability = 'available') {
+function recognition(t: TestContext, availability: string | Promise<string> = 'available') {
   const checks: unknown[] = [];
   let installs = 0;
   let mic!: FakeRecognition;
   class FakeRecognition {
     processLocally = false;
+    interimResults = false;
     lang = '';
     starts = 0;
     stops = 0;
@@ -162,6 +201,51 @@ test('an uninstalled language is unavailable without download or a microphone re
   assert.equal(await localDictation('en-US'), undefined);
   assert.deepEqual(f.checks, [{ langs: ['en-US'], processLocally: true }]);
   assert.equal(f.mic().starts, 0);
+});
+
+test('late local availability is retired before it can start dictation', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let ready!: (value: string) => void;
+  const f = recognition(
+    t,
+    new Promise<string>((resolve) => {
+      ready = resolve;
+    })
+  );
+  const turn = localDictation('en-US');
+  t.mock.timers.tick(5000);
+  assert.equal(await turn, undefined);
+  ready('available');
+  await tick();
+  assert.equal(f.mic().starts, 0);
+});
+
+test('live captions can change without inserting guesses or replaying after stop', async (t) => {
+  const f = recognition(t);
+  const turn = await localDictation('en-US');
+  const mic = f.mic();
+  const captions: string[] = [],
+    kept: string[] = [];
+  let audio = 0;
+  turn!.start(
+    (s) => kept.push(s),
+    () => {},
+    {
+      onAudio: () => audio++,
+      onWords: (s) => captions.push(s),
+    }
+  );
+  assert.equal(mic.interimResults, true);
+  assert.equal(audio, 0);
+  mic.onaudiostart();
+  mic.onresult({ results: [{ isFinal: false, 0: { transcript: 'Book a car' } }] });
+  assert.equal(audio, 1);
+  assert.deepEqual(kept, []);
+  mic.result('Book a call');
+  mic.onend();
+  mic.result('Late text');
+  assert.deepEqual(captions, ['Book a car', 'Book a call']);
+  assert.deepEqual(kept, ['Book a call']);
 });
 
 test('local speech starts once, ignores interim guesses and drains one final transcript on silence', async (t) => {
@@ -263,4 +347,58 @@ test('aloud replies are scoped to one completed turn and the current conversatio
     spokenReply(turn, [operation], { ...history, messages: history.messages.slice(1) }),
     undefined
   );
+});
+
+test('only an opted-in, unexpired, unchanged latest reply is eligible for another voice turn', () => {
+  const turn = { conversationId: 'here', operationId: 'mine', expires: Date.now() + 3000, listenAfter: true };
+  const finished = { turn, id: 'nova', textHash: 'original' };
+  const op = { id: 'mine', conversationId: 'here', state: 'completed' } as AssistantOperation;
+  const reply = {
+    novaId: 'nova',
+    id: 'a',
+    role: 'assistant',
+    text: 'Yes',
+    textHash: 'original',
+    operationId: 'mine',
+  };
+  const history = { conversationId: 'here', messages: [reply] } as ConversationHistory;
+  assert.ok(canFollowReply(finished, [op], history));
+  for (const variant of [{ listenAfter: false }, { expires: 0 }, { conversationId: 'different' }]) {
+    assert.equal(canFollowReply({ ...finished, turn: { ...turn, ...variant } }, [op], history), false);
+  }
+  assert.equal(canFollowReply({ ...finished, textHash: 'edited' }, [op], history), false);
+  assert.equal(canFollowReply({ ...finished, id: 'replaced' }, [op], history), false);
+  assert.equal(canFollowReply(finished, [{ ...op, cancelRequested: true }], history), false);
+  assert.equal(canFollowReply(finished, [op], { ...history, hasNewer: true }), false);
+  assert.equal(canFollowReply(finished, [op], { ...history, activeRunIds: ['pending'] }), false);
+  assert.equal(
+    canFollowReply(finished, [op], { ...history, inFlightRun: { runId: 'new', text: '' } }),
+    false
+  );
+  const message = history.messages[0];
+  const current = { ...op, nativeId: 'session', nativeKey: 'key', connectionGeneration: 'now' };
+  const source = {
+    nativeId: 'session',
+    nativeKey: 'key',
+    connectionGeneration: 'old',
+    kind: 'operation' as const,
+    observedAt: new Date().toISOString(),
+    bindingId: 'current',
+  };
+  assert.equal(
+    canFollowReply(finished, [current], {
+      ...history,
+      nativeId: 'session',
+      messages: [{ ...message, source }],
+    }),
+    false
+  );
+  assert.equal(
+    canFollowReply(finished, [op], { ...history, messages: [{ ...message, delivery: 'running' }] }),
+    false
+  );
+  for (const role of ['user', 'assistant'] as const) {
+    const newer = { ...message, id: 'other', novaId: 'other', operationId: 'other', role };
+    assert.equal(canFollowReply(finished, [op], { ...history, messages: [message, newer] }), false);
+  }
 });

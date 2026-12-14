@@ -5,6 +5,7 @@ import type { AssistantController } from './useAssistant';
 import { request } from './api';
 import { Dialog } from './ui';
 import { SquareLynx } from './nova/square-lynx/SquareLynx';
+import { directBriefChoices, matchesDirectBrief, type DirectBrief } from './direct-chat-brief';
 import {
   DirectChatCommands, createDirectChat, continueDirectChat, directChatCommandKey, directChatStorage,
   registerDirectChatOwner, type DirectChatScope, type DirectChatTarget,
@@ -98,13 +99,15 @@ export function DirectAgentAccount({ conversation, history, operations }: {
 
 export function DirectAgentStatus({ conversation, snapshot, controller, scope, back, assign }: {
   conversation: Conversation; snapshot: Snapshot; controller: AssistantController; scope: DirectChatScope; back?: () => void;
-  assign?: (conversationId: string) => boolean;
+  assign?: (conversationId: string, brief?: string) => boolean;
 }) {
   const binding = conversation.directAgent!;
   const agent = snapshot.records?.agent.find(value => value.id === binding.recipient.agentId);
   const { owner, alive, changed } = useCommands(scope, binding.recipient, `connect:${conversation.id}`);
-  const current = useRef({ conversation, scope, controller }); current.current = { conversation, scope, controller };
   const [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
+  const [review, setReview] = useState<{ choices: DirectBrief[]; selected: number; revision: number }>();
+  const current = useRef({ conversation, scope, controller, assign, agent, review, busy });
+  current.current = { conversation, scope, controller, assign, agent, review, busy };
   const sameOwner = () => alive.current && current.current.scope.epoch === scope.epoch && current.current.scope.deviceId === scope.deviceId && current.current.scope.windowId === scope.windowId
     && current.current.conversation.id === conversation.id && current.current.controller.selectedId === conversation.id;
   const exact = () => sameOwner() && current.current.conversation.revision === conversation.revision;
@@ -113,9 +116,28 @@ export function DirectAgentStatus({ conversation, snapshot, controller, scope, b
   const unavailable = !agent || agent.value.archived || agent.revision < binding.recipient.agentRevision;
   const connected = !!conversation.nativeId && conversation.state === 'ready' && !conversation.nativeRestorePending;
   const canAssign = assign && connected && !conversation.archived && !conversation.deleted && !unavailable && agent.revision === binding.recipient.agentRevision;
-  const prepare = () => {
-    if (!exact() || busy || !canAssign || !owner.retain()) { changed();return; }
-    if (!assign(conversation.id)) setNotice('Keep your writing and check the current agent before opening a brief.');
+  const prepare = (copy = false) => {
+    const latest = current.current;
+    if (!exact() || !canAssign || latest.busy || !latest.assign || latest.review !== review
+      || latest.agent?.id !== binding.recipient.agentId || latest.agent.value.archived
+      || latest.agent.revision !== binding.recipient.agentRevision || !owner.retain()) { changed(); return; }
+    const choices = directBriefChoices(latest.conversation, latest.controller.history, scope.epoch);
+    if (!review && choices.length) {
+      setNotice('');
+      setReview({ choices, selected: 0, revision: conversation.revision });
+      return;
+    }
+    const selected = copy && review ? review.choices[review.selected] : undefined;
+    if (copy && (!review || !selected || review.revision !== conversation.revision || !matchesDirectBrief(choices, selected))) {
+      setNotice('The saved message changed. Close this preview and choose the message again.');
+      return;
+    }
+    if (!latest.assign(conversation.id, selected?.text)) {
+      setNotice('Keep your writing and check the current agent before opening a brief.');
+      return;
+    }
+    setReview(undefined);
+    setNotice('');
   };
   const check = async () => {
     if (!exact() || busy) return;
@@ -143,15 +165,39 @@ export function DirectAgentStatus({ conversation, snapshot, controller, scope, b
       <SquareLynx appearance={binding.design.appearance} size="icon" accessibility={{ mode: 'decorative' }}/>
       <div><strong>{binding.design.name}</strong><span className="metadata">Direct chat · {binding.design.position || 'Saved agent'} · Original revision {binding.recipient.agentRevision}</span></div>
       {(canAssign || back) && <span className="compact-actions">
-        {canAssign && <button className="compact-action" disabled={busy} onClick={prepare} title="Open a separate brief without sharing chat messages">Assign Work</button>}
+        {canAssign && <button className="compact-action" disabled={busy} onClick={() => prepare()} title="Prepare an assignment draft">Assign Work</button>}
         {back && <button className="compact-action" onClick={() => { if (owner.retain()) back(); else changed(); }}>Back</button>}
       </span>}
     </div>
+    {review && <Dialog title="Assignment draft" size="choice" close={() => { setReview(undefined); setNotice(''); }}>
+      <div className="direct-brief-review">
+        <p>Start a draft for <strong>{binding.design.name}</strong> using only the text below. Nothing is sent or started.</p>
+        {review.choices.length > 1 && <label>Your messages in this view
+          <select value={review.selected} onChange={event => {
+            setReview({ ...review, selected: Number(event.target.value) });
+            setNotice('');
+          }}>
+            {review.choices.map((choice, index) => <option key={index} value={index}>
+              {index + 1} · {choice.text.slice(0, 48).replace(/\s+/g, ' ')}{choice.text.length > 48 ? '…' : ''}
+            </option>)}
+          </select>
+        </label>}
+        <pre key={review.selected} tabIndex={0} aria-label="Message to copy" dir="auto">{review.choices[review.selected].text}</pre>
+        <p className="metadata">Review and edit the brief before you run it. Files and other messages stay in Chat.</p>
+        {(!canAssign || owner.error || notice) && <p role="alert" className="field-error">
+          {!canAssign ? 'This chat or agent has changed. Close the preview and check the current chat.' : owner.error || notice}
+        </p>}
+        <div className="dialog-footer">
+          <button disabled={!canAssign || busy} onClick={() => prepare()}>Start blank</button>
+          <button className="primary" disabled={!canAssign || busy} onClick={() => prepare(true)}>Use this message</button>
+        </div>
+      </div>
+    </Dialog>}
     {unavailable ? <p role="status">This agent is unavailable. Saved messages and your draft are kept.</p> : agent.revision !== binding.recipient.agentRevision && <p className="metadata">Current agent revision {agent.revision}. Earlier messages keep their original captured identity and access.</p>}
     {!connected && <div className="direct-agent-connection"><span role="status">{status?.canContinueUnsent ? 'Saved chat · the original connection failed before dispatch.' : status?.state === 'preparing' || status?.state === 'dispatching' ? 'Original connection in progress · no second request will be sent.' : status ? 'Original connection is unconfirmed. Your draft is kept.' : 'Connection status is unavailable. A missing status is not permission to connect again.'}</span><button disabled={busy} onClick={() => void check()}>{busy ? 'Checking…' : 'Check Original Status'}</button>
       {status?.canContinueUnsent && (!owner.value || owner.value.confirmation) && <button disabled={busy || unavailable || !!owner.error || conversation.archived || conversation.deleted} onClick={() => void proceed()}>Continue Original Connection</button>}</div>}
     {owner.value && <p className="metadata" role="status">{owner.value.confirmation ? 'The continuation reply is kept. Current connection status is shown separately.' : 'The original continuation request is kept. Check status; it will not be resent.'}</p>}
-    {(owner.error || notice) && <p className="field-error" role="status">{owner.error || notice}</p>}
+    {!review && (owner.error || notice) && <p className="field-error" role="status">{owner.error || notice}</p>}
     {conversation.error && !connected && <p className="metadata">{conversation.error}</p>}
   </section>;
 }

@@ -21,7 +21,7 @@ const loader = registerHooks({
  },
  load(url, context, next) {
   const fixture = `const f=()=>globalThis[Symbol.for('nova.test.library-compact')];`;
-  if (url === 'nova-library-compact:react') return { format: 'module', shortCircuit: true, source: `export * from ${JSON.stringify(react)};${fixture}export const useState=v=>f().state(v);export const useRef=v=>f().ref(v);export const useId=()=>f().id();export const useEffect=(fn,deps)=>f().effect(fn,deps);` };
+  if (url === 'nova-library-compact:react') return { format: 'module', shortCircuit: true, source: `export * from ${JSON.stringify(react)};${fixture}export const useState=v=>f().state(v);export const useRef=v=>f().ref(v);export const useMemo=compute=>compute();export const useId=()=>f().id();export const useEffect=(fn,deps)=>f().effect(fn,deps);` };
   if (url === 'nova-library-compact:api') return { format: 'module', shortCircuit: true, source: `${fixture}export class ApiError extends Error{};export const readLocal=k=>f().read(k);export const saveLocal=(k,v)=>f().save(k,v);export const request=()=>{throw Error('Unexpected request');};` };
   if (url === 'nova-library-compact:window') return { format: 'module', shortCircuit: true, source: `export const retainedWindowId='fixture-tab';` };
   if (url === 'nova-library-compact:reorder') return { format: 'module', shortCircuit: true, source: `export const useReorder=ids=>({order:ids,suppressClick:{current:false},containerRef:{current:null},bind:()=>({}),move(){},announcement:'',saving:false});` };

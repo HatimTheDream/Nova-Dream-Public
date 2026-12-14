@@ -371,6 +371,91 @@ test('Assign Work keeps the exact direct chat, starts only an empty brief and re
   } finally { unregister(); f.close(); restore(); }
 });
 
+function savedDirectInput(conversationId: string, authoredText: string) {
+  const operationId = randomUUID();
+  return {
+    id: randomUUID(), textHash: '4'.repeat(64), operationId, delivery: 'completed',
+    role: 'user', text: 'Private native envelope', authoredText, attachments: [{ name: 'private.pdf' }],
+    author: { role: 'user', epoch: scope.epoch, conversationId, requestId: randomUUID(), operationId },
+  };
+}
+
+test('a reviewed direct assignment carries only the selected owner text into a new editable draft', async () => {
+  const data = directSnapshot(), row = { ...directConversation(), nativeId: randomUUID() };
+  const controller = directController([row]); controller.selectedId = row.id;
+  const first = savedDirectInput(row.id, '  Plan a weekly review.\nPreserve the original wording.  ');
+  const next = savedDirectInput(row.id, 'A different message');
+  controller.history = { conversationId: row.id, nativeId: row.nativeId, messages: [
+    first, next, { ...next, role: 'assistant' }, { ...next, authoredText: undefined },
+    { ...next, delivery: 'unknown' }, { ...next, source: { nativeId: randomUUID() } },
+    { ...next, authoredText: 'x'.repeat(20_001) }, savedDirectInput(randomUUID(), 'Another chat'),
+  ] };
+  const restore = installController(controller), f = fixture();
+  const key = recordIndexKey(scope.deviceId, 'assignment', scope.windowId);
+  const original = JSON.stringify({ selected: 'assignment:existing', drafts: ['assignment:existing'] });
+  f.storage.set(key, original);
+  const previous = `e3:journal:${scope.deviceId}:assignment:existing:${scope.windowId}`;
+  const earlier = JSON.stringify({ epoch: scope.epoch, revision: 0, dirty: true,
+    value: { ...blankRecord('assignment', 'UTC'), ...recipient, title: 'Existing assignment', brief: 'Keep earlier writing' } });
+  f.storage.set(previous, earlier);
+  try {
+    const app = f.mount(Workspace, appProps(data)); await app.flush();
+    app.button('Assistant').props.onClick(); await app.flush();
+    const assign = app.find(node => node.props.assignFromChat).props.assignFromChat;
+    const status = f.mount(DirectAgentStatus, { conversation: row, snapshot: data, controller, scope, assign });
+    await status.flush(); status.button('Assign Work').props.onClick(); await status.flush();
+    assert.equal(nodes(status.tree).filter(node => node.type === 'option').length, 2);
+    assert.equal(status.find(node => node.type === 'pre').props.children, next.authoredText);
+    assert.equal(f.storage.get(key), original);
+    assert.equal(currentRoute(app), 'assistant');
+    status.find(node => node.type === 'select').props.onChange({ target: { value: '1' } }); await status.flush();
+    assert.equal(status.find(node => node.type === 'pre').props.children, first.authoredText);
+    status.button('Use this message').props.onClick(); await app.flush();
+    const props = app.find(node => node.props.page === 'agents').props;
+    const page = f.mount(RecordsPage, props); await page.flush();
+    const journalKey = `e3:journal:${scope.deviceId}:${props.target.id}:${scope.windowId}`;
+    const journal = JSON.parse(f.storage.get(journalKey)!);
+    assert.deepEqual(journal.value, { ...blankRecord('assignment', 'UTC'), ...recipient,
+      title: 'Assignment for Same Name', brief: first.authoredText });
+    assert.equal(f.storage.get(previous), earlier);
+    assert.deepEqual(JSON.parse(f.storage.get(key)!).drafts, ['assignment:existing', props.target.id]);
+    app.button('Back to Chat').props.onClick(); await app.flush();
+    assert.equal(currentRoute(app), 'assistant'); assert.equal(controller.selectedId, row.id);
+    assert.deepEqual(postCalls(f), []);
+  } finally { f.close(); restore(); }
+});
+
+test('a stale preview cannot change the chosen message, reopen after cancel or force a transfer', async () => {
+  const data = directSnapshot(), row = { ...directConversation(), nativeId: randomUUID() };
+  const controller = directController([row]); controller.selectedId = row.id;
+  const original = { ...savedDirectInput(row.id, ''), authoredText: undefined, text: 'My question',
+    source: { kind: 'operation', nativeId: row.nativeId } };
+  controller.history = { conversationId: row.id, nativeId: row.nativeId, messages: [original] };
+  const f = fixture(), calls: unknown[] = [];
+  try {
+    const view = f.mount(DirectAgentStatus, { conversation: row, snapshot: data, controller, scope,
+      assign: (id: string, brief?: string) => calls.push({ id, brief }) });
+    await view.flush(); view.button('Assign Work').props.onClick(); await view.flush();
+    const copy = view.button('Use this message').props.onClick;
+    controller.history.messages = [{ ...original, source: { ...original.source, connectionGeneration: 'another' } }];
+    copy(); await view.flush(); assert.deepEqual(calls, []);
+    controller.history.messages = [original];
+    controller.history.transcript = { bindingUnavailable: true };
+    copy(); await view.flush(); assert.deepEqual(calls, []);
+    delete controller.history.transcript;
+    controller.history.messages = [{ ...original, text: 'New contents' }];
+    copy(); await view.flush(); assert.deepEqual(calls, []);
+    assert.equal(view.find(node => node.type === 'pre').props.children, original.text);
+    view.find(node => node.type === Dialog).props.close(); await view.flush();
+    controller.history.messages = [original];
+    copy(); await view.flush(); assert.deepEqual(calls, []);
+    view.button('Assign Work').props.onClick(); await view.flush();
+    view.button('Start blank').props.onClick(); await view.flush();
+    assert.deepEqual(calls, [{ id: row.id, brief: undefined }]);
+    assert.deepEqual(postCalls(f), []);
+  } finally { f.close(); }
+});
+
 test('a failed direct brief navigation retries only the staged draft and keeps the former selection', async () => {
   const f = fixture(), data = directSnapshot(), viewKey = `e3:agent-view:${scope.deviceId}:${scope.windowId}`;
   const id = 'assignment:' + randomUUID(), target = { kind: 'assignment', id, nonce: randomUUID(),

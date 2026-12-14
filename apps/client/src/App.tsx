@@ -307,16 +307,18 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
     return true;
   };
   const openContent = (id: string) => { if (!open('content')) return; setRecordTarget({ kind: 'content', id, nonce: crypto.randomUUID() }); };
-  const assignFromChat = (conversationId: string) => {
+  const assignFromChat = (conversationId: string, brief?: string) => {
     const current = directCurrent.current;
     const chat = assistant.conversations.find(row => row.id === conversationId);
     const recipient = chat?.directAgent?.recipient;
-    if (!recipient || chat.archived || chat.deleted || current.route !== 'assistant' || current.selectedId !== conversationId
+    if (!recipient || chat.archived || chat.deleted || !chat.nativeId || chat.nativeRestorePending || chat.state !== 'ready'
+      || (brief !== undefined && (!brief.trim() || brief.length > 20_000))
+      || current.route !== 'assistant' || current.selectedId !== conversationId
       || current.snapshot.epoch !== snapshot.epoch || current.snapshot.deviceId !== snapshot.deviceId
       || !current.snapshot.records?.agent.some(row => row.id === recipient.agentId && row.revision === recipient.agentRevision && !row.value.archived)) return false;
     if (!open('agents')) return false;
     setRecordTarget({ kind: 'assignment', id: 'assignment:' + crypto.randomUUID(), nonce: crypto.randomUUID(),
-      fromChat: { ...recipient, conversationId, epoch: snapshot.epoch, deviceId: snapshot.deviceId } });
+      fromChat: { ...recipient, conversationId, epoch: snapshot.epoch, deviceId: snapshot.deviceId, brief } });
     return true;
   };
   const fromChat = recordTarget?.fromChat;
@@ -574,7 +576,7 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
       {renderRoute('home') && <div className="global-search-origin" hidden={searchVisible || route !== 'home'}><RenderingFallback fallback={<main className="page-scroll"><Empty title="Home could not load" action={<button onClick={() => location.reload()}>Reload Home</button>}>Your kept writing and original saves remain on this device.</Empty></main>}><Suspense fallback={<ModuleLoading module="Home"/>}><Home openLibraryAssignment={openLibraryAssignment} taskActions={taskActions} libraryTarget={libraryTarget} clearLibraryTarget={() => setLibraryTarget(undefined)} onAssistantHandoff={acceptHomeHandoff} openResource={openHomeResource} snapshot={snapshot} open={open} openDraft={id => { const item = snapshot.drafts.find(draft => draft.id === id); if (!item || !mayLeaveAssistantDraft()) return; assistant.select(item.deviceId === snapshot.deviceId ? item.value.conversationId ?? null : null, assistantSpace(item.value)); if (open('assistant')) setPreviewRequest({ id: item.id, nonce: crypto.randomUUID() }); }} editTask={editTask}/></Suspense></RenderingFallback></div>}
       {directError && <div className="notice" role="alert">{directError}<button onClick={() => setDirectError('')}>Dismiss</button></div>}
       {route === 'agents' && !searchVisible && fromChat && fromChat.epoch === snapshot.epoch && fromChat.deviceId === snapshot.deviceId && fromChat.conversationId === assistant.selectedId &&
-        <div className="connection-banner"><span>Chat messages and drafts stay separate.</span>
+        <div className="connection-banner"><span>{fromChat.brief ? 'Only your chosen text was included.' : 'Chat messages and drafts stay separate.'}</span>
           <button onClick={() => {
             const current = directCurrent.current;
             if (current.route === 'agents' && current.selectedId === fromChat.conversationId && current.snapshot.epoch === fromChat.epoch && current.snapshot.deviceId === fromChat.deviceId && open('assistant')) setRecordTarget(null);

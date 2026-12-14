@@ -12,6 +12,15 @@
 .direct-agent-status button, .direct-agent-chooser button { min-height:44px; }
 .direct-agent-account { display:flex; flex-wrap:wrap; gap:4px 12px; padding:6px 16px; line-height:1.5; }
 .direct-agent-account > span { min-width:0; overflow-wrap:anywhere; }
+.direct-brief-review { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; overflow-wrap:anywhere; }
+.direct-brief-review p { margin:0; line-height:1.45; }
+.direct-brief-review label { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+.direct-brief-review select { min-width:0; width:100%; text-overflow:ellipsis; }
+.direct-brief-review pre {
+  margin:0; padding:12px 14px; max-height:min(32dvh,240px); overflow:auto;
+  border-radius:12px; border:1px solid var(--border); background:var(--surface);
+  white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.55;
+}
 @media(max-width:650px) {
   .direct-agent-status { padding:8px 12px; }
   .direct-agent-account { padding:6px 12px; }

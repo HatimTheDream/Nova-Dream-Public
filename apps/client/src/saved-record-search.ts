@@ -9,8 +9,8 @@ export function savedRecordMatches(snapshot: Pick<Snapshot, 'records'>, query: s
   return recordKinds.flatMap(kind => (snapshot.records?.[kind] ?? []).flatMap(record => {
     const values = record.value as unknown as Record<string, unknown>;
     const text = fields.flatMap(field => typeof values[field] === 'string' ? [values[field]] : Array.isArray(values[field]) ? values[field] : []).join(' ');
-    const haystack = text.toLocaleLowerCase();
-    if (!haystack.includes(needle)) return [];
-    return [{ kind, id: record.id, title: recordTitle(record.value), label: labels[kind], text, archived: 'archived' in record.value && record.value.archived, updatedAt: record.updatedAt }];
+    if (needle && !text.toLocaleLowerCase().includes(needle)) return [];
+    const projectId = typeof values.projectId === 'string' ? values.projectId : null;
+    return [{ kind, id: record.id, revision: record.revision, projectId, title: recordTitle(record.value), label: labels[kind], text, archived: 'archived' in record.value && record.value.archived, updatedAt: record.updatedAt }];
   }));
 }

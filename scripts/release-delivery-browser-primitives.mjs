@@ -16,10 +16,11 @@ const qualifiedBrowserBuilds = new Map([
   ['2.30.0', '1.0.425'],
   ['2.30.1', '1.0.426'],
   ['2.30.2', '1.0.427'],
+  ['2.33.0', '1.0.431'],
 ]);
 export const qualifiedBrowserBuild = version => qualifiedBrowserBuilds.get(version);
 export function qualifiedBrowserPrior(targetVersion, prior) {
-  if (['2.30.0', '2.30.1', '2.30.2'].includes(targetVersion)) return prior?.version === '2.29.0' && prior.buildVersion === '1.0.424';
+  if (['2.30.0', '2.30.1', '2.30.2', '2.33.0'].includes(targetVersion)) return prior?.version === '2.29.0' && prior.buildVersion === '1.0.424';
   if (targetVersion === '2.29.0') return prior?.version === '2.28.50' && prior.buildVersion === '1.0.423';
   return prior?.version === '2.28.39' && prior.buildVersion === '1.0.412';
 }

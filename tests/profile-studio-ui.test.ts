@@ -167,3 +167,61 @@ test('top-level Your Week admission persists the exact original Home Timezone be
  const kept=JSON.parse(f.hooks.storage.get(viewKey)!);assert.equal(kept.tab,'week');assert.equal(kept.week.timezone,'UTC');assert.equal(kept.week.start,'2026-10-19');
  assert.equal(f.hooks.posts.length,0);
 });
+
+test('Milestones opens the original eligible task only after retaining work and never awards credit', () => {
+  const f = fixture();
+  const opened: Entity<Task>[] = [];
+  f.snapshot.layout.value.timezone = 'UTC';
+  f.snapshot.taskState = {
+    occurrences: [], routineEvents: [], focus: [], earnedXp: 0, presentation: {},
+    events: [{ id: f.task.id + ':1', taskId: f.task.id, at: f.task.updatedAt, from: null, to: 'open', xpDelta: 0 }],
+  };
+  f.hooks.progress = buildProfileProgress([f.task], [], [], 'UTC', Date.now(), f.snapshot.epoch);
+  const render = () => f.hooks.render(() => ProfilePage({
+    snapshot: f.snapshot, refresh: async () => {}, editTask: (task) => opened.push(task),
+  }));
+  button(render(), 'Milestones').props.onClick();
+  const suggestion = () => nodes(render()).find((node) =>
+    node.type === 'button' && node.props.className === 'studio-next-task');
+  const unregister = registerRecordDraftNavigation(() => false);
+  try {
+    suggestion().props.onClick();
+    assert.equal(opened.length, 0);
+  } finally {
+    unregister();
+  }
+  suggestion().props.onClick();
+  assert.equal(opened[0], f.task);
+  f.snapshot.tasks = [];
+  assert.equal(suggestion(), undefined);
+  assert.equal(f.hooks.posts.length, 0);
+  assert.equal(f.hooks.progress.earnedXp, 0);
+});
+
+test('an empty Studio starts with one action and keeps selection recovery accessible', async () => {
+  for (const kept of [false, true]) {
+    const f = fixture();
+    f.progress.personalQuests = [];
+    const journal = `e3:profile-studio:${f.snapshot.epoch}:${f.snapshot.deviceId}:studio-test-window`;
+    if (kept) f.hooks.storage.set(journal, '{unknown');
+    let starts = 0;
+    const render = () => f.hooks.render(() => ProfileStudio({
+      snapshot: f.snapshot, progress: f.progress, focusedId: null, focus: () => true,
+      openTask() {}, reviewQuest() {}, newQuest() { starts++; },
+    }));
+    render();
+    await settle();
+    const tree = render();
+    if (kept) {
+      button(tree, 'Choose Quests').props.onClick();
+      assert.ok(nodes(render()).some((node) => node.type === StudioCuration));
+      assert.equal(f.hooks.storage.get(journal), '{unknown');
+    } else {
+      assert.equal(nodes(tree).filter((node) => node.type === 'button').length, 1);
+      button(tree, 'New Quest').props.onClick();
+      assert.equal(starts, 1);
+    }
+    assert.equal(f.hooks.posts.length, 0);
+    f.hooks.dispose();
+  }
+});

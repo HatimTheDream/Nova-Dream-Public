@@ -333,3 +333,66 @@
 .home-library-up-next > .metadata { margin-block:0 12px; }
 .home-library-up-next .home-library-resource-actions { flex-wrap:wrap; }
 .home-library-up-next .home-library-resource-actions > .text-button { max-width:100%; overflow-wrap:anywhere; min-height:44px; }
+
+/* Unfiled work has two actions. Keep them beside the title in both views. */
+.home-library-loose .home-library-items.cards {
+  grid-template-columns:repeat(auto-fit,minmax(min(385px,100%),1fr));
+  gap:8px;
+}
+.home-library-loose .home-library-items .home-library-resource {
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  flex-wrap:nowrap;
+  gap:4px;
+  height:auto;
+  padding-inline-end:6px;
+}
+:root .home-library-loose .home-library-items .home-library-resource-open {
+  flex:1 1 auto;
+  width:auto;
+  align-items:center;
+  border-radius:12px;
+  padding:12px;
+  min-height:68px;
+  gap:10px;
+}
+.home-library-loose .home-library-items .home-library-resource-open strong {
+  font-size:var(--text-secondary);
+  line-height:1.4;
+}
+.home-library-loose .home-library-resource-open small { margin-top:2px; }
+.home-library-loose .home-library-items .home-library-resource-actions {
+  flex:none;
+  gap:0;
+  padding:0;
+  margin:0;
+  border:0;
+}
+:root .home-library-loose .home-library-resource-actions > button.library-queue {
+  min-width:44px;
+  min-height:44px;
+  padding:0;
+}
+:root .home-library-loose .library-queue[data-queued=true]:disabled {
+  color:var(--green);
+  opacity:1;
+}
+@container nova-home (max-width:440px) {
+  .home-library-loose .home-library-items .home-library-resource { padding-inline-end:2px; }
+  :root .home-library-loose .home-library-items .home-library-resource-open { padding:10px 0 10px 10px; gap:8px; }
+  .home-library-loose .home-library-resource-kind { width:28px; height:28px; }
+  :root .home-library-loose .home-library-resource-actions > button.home-library-inspect {
+    padding-inline:4px;
+    min-height:44px;
+  }
+}
+@container nova-home (max-width:315px) {
+  .home-library-loose .home-library-resource-kind { display:none; }
+  .home-library-heading { gap:4px; }
+  .home-library-heading-copy { flex-basis:124px; }
+  .home-library-tools { gap:4px; }
+  :root .home-library-scope > .composer-control-button { gap:3px; }
+  .home-library .home-library-title h1 { font-size:var(--text-heading-sm); }
+  .home-library-tools { margin-inline-start:auto; }
+}

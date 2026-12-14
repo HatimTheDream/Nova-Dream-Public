@@ -128,7 +128,23 @@
 }
 .dc-reply-markdown .dc-copy-success { color: var(--green); }
 .dc-reply-markdown .dc-code-expand { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; gap: 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--raised); font-size: var(--type-control); box-shadow: none; }
-.dc-reply-markdown .dc-code-block pre { margin: 0; padding: 16px; font-size: .87em; line-height: 1.6; }
+/* One shared stylesheet handles theme changes for all mounted code blocks. */
+.dc-reply-markdown .dc-code-block pre {
+  background:var(--surface); color:var(--text);
+  margin:0; padding:16px; font-size:.9em; line-height:1.6; text-align:left;
+}
+.dc-code-block[data-wrap=true] pre,
+.dc-code-block[data-wrap=true] pre code { white-space:pre-wrap; overflow-wrap:anywhere; }
+.dc-code-block .token:is(.comment, .prolog, .doctype, .cdata) { color:var(--muted); font-style:italic; }
+.dc-code-block .token:is(.keyword, .atrule, .selector, .boolean, .important, .regex) { color:var(--violet); }
+.dc-code-block .token:is(.string, .char, .inserted, .attr-value) { color:var(--green); }
+.dc-code-block .token:is(.number, .constant, .symbol, .deleted, .tag) { color:#ad3732; }
+.dc-code-block .token:is(.function, .class-name, .builtin, .property, .attr-name) { color:#115f90; }
+[data-theme=dark] .dc-code-block .token:is(.number, .constant, .symbol, .deleted, .tag) { color:#ff9c91; }
+[data-theme=dark] .dc-code-block .token:is(.function, .class-name, .builtin, .property, .attr-name) { color:#7ecffe; }
+.dc-code-block .token.bold { font-weight:700; }
+.dc-code-block .token.italic { font-style:italic; }
+.dc-code-block .react-syntax-highlighter-line-number { user-select:none; }
 .dc-reply-markdown .dc-code-block pre code { background: transparent; border: 0; color: inherit; padding: 0; font-family: ui-monospace, SFMono-Regular, monospace; }
 .dc-reply-markdown .dc-code-block[data-wrap=false] pre { overflow-x: auto !important; }
 .dc-reply-markdown .dc-code-block[data-wrap=false] pre,

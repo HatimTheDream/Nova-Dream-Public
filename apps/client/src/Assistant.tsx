@@ -28,7 +28,7 @@ import { HistoryTool, StepsPill } from './ToolActivity';
 import { WorkTranscript } from './WorkTranscript';
 import { groupWorkMessages, hasVisibleOperationText, unrepresentedWorkTools } from './work-transcript';
 import { useDeviceVoice, type VoiceHandoff, type SpokenTurn } from './DeviceVoice';
-import { ReadAloud } from './read-aloud';
+import { DeviceReader } from './read-aloud';
 import { ReadAloudControls } from './ReadAloudControls';
 import { PlanReviewCard, PlanReviewDecision, PlanReviewDocument } from './PlanReviewCard';
 import { usePlanReview } from './plan-review-state';
@@ -129,7 +129,7 @@ const MemoryEditor = lazy(() => import('./AssistantMemory').then(module => ({ de
 const ContinueSavedConversation = lazy(() => import('./ContinueSavedConversation').then(module => ({ default: module.ContinueSavedConversation })));
 
 type Journal = ReturnType<typeof useRetained<Draft>>;
-type Props = { voiceHandoff?: VoiceHandoff; assignFromChat?: (id: string) => boolean; openAgentChat?: (id: string, revision: number) => boolean; directBack?: () => boolean; searchRequest?: SearchQueryRequest; searchPreview?: { id: string; nonce: string; epoch: string; revision: number }; onSearchDraft?: (owner: string, draft?: LocalSearchDraft) => void; appIcon: AppIconChoice; contentActions: ContentOutputActions; sourceRequest?: { target: BrowseTarget; nonce: string } | null; snapshot: Snapshot; controller: AssistantController; voice: VoiceController; legacyJournal: Journal; refreshWorkspace: () => Promise<void>; onOpenApp?: (destination: AppDestination) => boolean; openSettings: (tab?: 'accounts' | 'assistant' | 'phone') => void; newProject: () => void; editProject: (id: string) => void; initialPreview?: Entity<Draft> };
+type Props = { voiceHandoff?: VoiceHandoff; assignFromChat?: (id: string, brief?: string) => boolean; openAgentChat?: (id: string, revision: number) => boolean; directBack?: () => boolean; searchRequest?: SearchQueryRequest; searchPreview?: { id: string; nonce: string; epoch: string; revision: number }; onSearchDraft?: (owner: string, draft?: LocalSearchDraft) => void; appIcon: AppIconChoice; contentActions: ContentOutputActions; sourceRequest?: { target: BrowseTarget; nonce: string } | null; snapshot: Snapshot; controller: AssistantController; voice: VoiceController; legacyJournal: Journal; refreshWorkspace: () => Promise<void>; onOpenApp?: (destination: AppDestination) => boolean; openSettings: (tab?: 'accounts' | 'assistant' | 'phone') => void; newProject: () => void; editProject: (id: string) => void; initialPreview?: Entity<Draft> };
 export function Assistant(input: Props) {
   const voiceHandoff = useRef<SpokenTurn | undefined>(undefined);
   const props = { ...input, voiceHandoff };
@@ -162,7 +162,7 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
   const removedProjects = snapshot.projects.filter(item => projectIsDeleted(snapshot, item.id) && assistantSpace(item.value) === controller.space);
 
   const voiceState = useSyncExternalStore(voice.subscribe, voice.getSnapshot);
-  const [aloud] = useState(() => new ReadAloud({ localOnly: true }));
+  const [aloud] = useState(() => new DeviceReader());
   const readingAloud = useSyncExternalStore(aloud.subscribe, aloud.getSnapshot);
   useEffect(() => () => aloud.stop(), [aloud]);
   useEffect(() => { aloud.stop(); }, [controller.conversation?.nativeId, controller.connection.generation, aloud]);
@@ -335,25 +335,6 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
     textarea.current?.focus();
   };
   const operations = controller.operations.filter(op => op.conversationId === conversation?.id);
-  const deviceVoice = useDeviceVoice({
-    handoff: voiceHandoff,
-    conversationId: conversation?.id,
-    history: controller.history,
-    operations,
-    reader: aloud,
-    blocked: voiceState.phase !== 'idle' || dictation.phase !== 'idle' || !!journal.conflict ||
-      !!reading || !!direct || !!preview || !!groupTarget || (organizationOpen && !rail.desktop),
-    append: words => {
-      let fits = true;
-      const kept = journal.change(value => {
-        const text = [value.text, words].filter(Boolean).join(' ');
-        fits = text.length <= 100_000;
-        return fits ? { ...value, text } : value;
-      });
-      return fits && kept;
-    }
-  });
-  const dictationLabel = deviceVoice.listening ? 'Stop dictation' : dictation.phase === 'idle' ? 'Dictate a message' : dictation.phase === 'connecting' ? 'Cancel dictation' : 'Stop dictation';
   const project = snapshot.projects.find(p => p.id === draft.projectId);
   const sourceCount = new Set([...(project?.value.attachments ?? []), ...draft.attachments].map(file => file.id)).size;
   const attachmentIssue = assistantAttachmentsIssue([...(project?.value.attachments ?? []), ...draft.attachments]);
@@ -412,6 +393,28 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
   const primaryAction = direct ? active ? 'stop' : 'send' : active ? hasFollowUp ? updatingResearch ? 'send' : 'queue' : 'stop' : hasFollowUp || filesPending ? 'send' : 'voice';
   const primaryLabel = updatingResearch && primaryAction === 'send' ? 'Update research' : { voice: 'Device voice', send: 'Send message', queue: 'Queue message', stop: 'Stop reply' }[primaryAction];
   const voiceDisabled = !ready || busy || !!active || voiceState.phase !== 'idle' || !!draft.attachments.length || filesPending || dictation.phase !== 'idle' || !!dictation.preview || !!journal.conflict || journal.saving || conversationWritePending(conversation) || (!!conversation && conversation.state !== 'ready');
+  const deviceVoice = useDeviceVoice({
+    handoff: voiceHandoff,
+    conversationId: conversation?.id,
+    history: controller.history,
+    operations,
+    reader: aloud,
+    blocked: !ready || voiceState.phase !== 'idle' || dictation.phase !== 'idle' || !!journal.conflict ||
+      !!reading || !!direct || !!preview || !!groupTarget || (organizationOpen && !rail.desktop) ||
+      !!conversation?.archived || showPlanDecision,
+    allowFollowUp: !voiceDisabled && !retainedDispatch && !draft.text && !journal.dirty &&
+      !journal.pending && !journal.storageError && !journal.networkError && workMode === 'chat',
+    append: words => {
+      let fits = true;
+      const kept = journal.change(value => {
+        const text = [value.text, words].filter(Boolean).join(' ');
+        fits = text.length <= 100_000;
+        return fits ? { ...value, text } : value;
+      });
+      return fits && kept;
+    }
+  });
+  const dictationLabel = deviceVoice.listening ? 'Stop dictation' : dictation.phase === 'idle' ? 'Dictate a message' : dictation.phase === 'connecting' ? 'Cancel dictation' : 'Stop dictation';
   const keepError = (e: unknown) => setNotice(e instanceof Error ? e.message : 'This action could not be confirmed. Your work is kept.');
   const append = (source: Draft) => {
     if(source.idea&&draft.idea&&canonical(source.idea)!==canonical(draft.idea)){setNotice('This writing belongs to another Idea brief. Keep or send the current draft before opening it.');return;}
@@ -639,7 +642,11 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
         message={message} previousUser={source.previousUser} conversation={conversation!} blocked={!!active || busy || callingHere || conversationWritePending(conversation)}
         canFork={source.canFork && controller.connection.methods.includes('sessions.fork')} fork={forkMessage} pinned={source.pinned}
         pin={() => controller.pinMessage(conversation!, message, !source.pinned).then(() => undefined)}
-        reading={readingAloud.messageId === (message.novaId ?? message.id) && ['preparing', 'speaking', 'paused'].includes(readingAloud.phase)} readAloud={() => readingAloud.messageId === (message.novaId ?? message.id) ? aloud.stop() : aloud.start(message.novaId ?? message.id, message.authoredText ?? message.text)}
+        reading={readingAloud.messageId === (message.novaId ?? message.id) && ['preparing', 'speaking', 'paused'].includes(readingAloud.phase)} readAloud={() => {
+          if (readingAloud.messageId === (message.novaId ?? message.id)) return aloud.stop();
+          if (deviceVoice.open) deviceVoice.close();
+          aloud.start(message.novaId ?? message.id, message.authoredText ?? message.text);
+        }}
         extras={message.role === 'assistant' && message.text.trim() ? <ReplyOutput open={openFile} message={message} conversation={conversation!} controller={controller} blocked={!!active || busy} refine={refine} contentActions={contentActions}/> : null}/>
       }
       {message.attachments.map((file, index) => message.role === 'assistant' && (file.artifactId || file.localFile) ? <Suspense key={`${file.artifactId ?? file.localFile?.id}:${message.textHash}`} fallback={<LoadingRing label="Opening output…"/>}><GeneratedOutput open={openFile} attachment={file} message={message} conversation={conversation!} controller={controller} epoch={snapshot.epoch} blocked={!!active || busy} refine={refine} contentActions={contentActions}/></Suspense> : file.localFile && file.availability !== 'unavailable' ? <button className="source-link" key={file.localFile.id} onClick={() => openFile(file.localFile!)}>{file.name}</button> : <span className="source-link" key={file.artifactId ?? `${file.name}:${index}`}>{file.name}</span>)}
@@ -816,7 +823,7 @@ function Editor({ voiceHandoff, openAgentChat, directBack, assignFromChat, snaps
         {view.kind === 'files' && <ConversationFiles outputs={conversationFiles} sourceFiles={sourceFiles} openFile={(file, output) => openFile(file, output, tab.id)} addFiles={addFiles}/>}
         {view.kind === 'plan' && (() => { const item = controller.plans?.find(item => item.id === view.planId && item.conversationId === conversation?.id && item.epoch === snapshot.epoch); return item ? <PlanReviewDocument key={`${item.id}:${item.version}`} item={item}/> : <Empty title="Plan unavailable">Return to the conversation to review the latest saved plan.</Empty>; })()}
         {view.kind === "team" && <Suspense fallback={<LoadingRing label="Opening team work…"/>}><TeamWorkPanel openProjects={newProject} snapshot={snapshot} projectId={project?.value.space === 'work' && project.value.workspace?.environment === 'local' ? project.id : undefined} openConversation={id=>controller.select(id,"work")} active={visibleWorkspace && workspace.active===tab.id}/></Suspense>}
-        {view.kind === "browser" && <Suspense fallback={<LoadingRing label="Opening browser…"/>}><HostBrowserPanel epoch={snapshot.epoch} active={visibleWorkspace && workspace.active===tab.id}/></Suspense>}
+        {view.kind === "browser" && <Suspense fallback={<LoadingRing label="Opening browser…"/>}><HostBrowserPanel key={snapshot.epoch} epoch={snapshot.epoch} active={visibleWorkspace && workspace.active===tab.id}/></Suspense>}
         {view.kind === 'changes' && conversation && <Suspense fallback={<LoadingRing label="Opening changes…"/>}><WorkProjectChanges conversation={conversation} epoch={snapshot.epoch}/></Suspense>}
         {view.kind === 'live' && <div ref={setActivityContainer} className="workspace-live-container"/>}
         {view.kind === 'file' && <><div className="workspace-file-toolbar"><button className="text-button workspace-file-return" onClick={() => { const origin = filePreviewReturn(workspace, view); if (origin?.view.kind === 'projects' && view.returnProjectId) manageProjects({ kind: 'project', id: view.returnProjectId, tab: 'sources' }); else if (origin) dispatchWorkspace({ type: 'select', id: origin.id }); else closePanel(); }}>Back To {(() => { const origin = filePreviewReturn(workspace, view); return origin ? viewTitle(origin.view) : 'Conversation'; })()}</button><span title={view.file.name}>{view.file.name}</span><a className="icon-button output-download" aria-label="Download file" title="Download file" href={`/api/attachments/${view.file.id}`}><Download size={18}/></a></div><Suspense fallback={<LoadingRing label="Opening file…"/>}><AssistantFilePreview file={view.file}/></Suspense>{output && <div className="button-row"><button disabled={!!active || !!conversation?.archived} onClick={() => void refine(output)}>Refine</button><UseOutputInContent output={output} {...contentActions}/></div>}</>}
