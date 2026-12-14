@@ -15,7 +15,6 @@ import { QuestionReceipts } from './QuestionReceipts';
 import { activeProjects, projectIsDeleted } from '../../../packages/domain/project-organization';
 import { mayLeaveRecordDrafts } from './record-draft-navigation';
 import type { ProjectManagerRequest } from './project-manager-view';
-import { ProjectOptions } from './ProjectOptions';
 import { ProjectOrganizationDialog } from './ProjectOrganizationDialog';
 import { releaseRejectedProjectRequest } from './project-admission';
 import { LoadingRing } from './ModuleLoading';
@@ -84,6 +83,8 @@ import { DictationDraft } from './dictation-draft';
 import { ConversationSources } from './ConversationSources';
 import { ConversationFiles, type ConversationSource } from './ConversationSummary';
 import { ConversationProjectControl } from './ConversationProjectControl';
+import { canMoveChat, messageProject } from './project-choice';
+import { useDraftProject } from './useDraftProject';
 import { useWorkspaceTabs } from './useWorkspaceTabs';
 import { filePreviewReturn, viewTitle, type WorkspaceView, type WorkspaceAction } from './workspace-tabs';
 import { AssistantSidePanel } from './AssistantSidePanel';
@@ -218,7 +219,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   const [folder, setFolder] = useState<'active' | 'archive' | 'deleted'>('active');
   const archive = folder === 'archive';
   const matchesFolder = (item: Conversation) => folder === 'deleted' ? !!item.deleted : !item.deleted && item.archived === archive;
-  const [managedId, setManagedId] = useState<string | null>(null);
+  const [projectOpen, setProjectOpen] = useState(false);
   const groups = useAssistantGroups(snapshot, draftId, () => {
     if (voiceState.phase !== 'idle' || dictation.phase !== 'idle' || dictation.preview) {
       setNotice('Finish the current voice session or dictation before opening a Group.'); return false;
@@ -359,7 +360,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     textarea.current?.focus();
   };
   const operations = controller.operations.filter(op => op.conversationId === conversation?.id);
-  const project = snapshot.projects.find(p => p.id === draft.projectId);
+  const { current: project } = messageProject(snapshot, draft, conversation);
   const sourceCount = new Set([...(project?.value.attachments ?? []), ...draft.attachments].map(file => file.id)).size;
   const attachmentIssue = assistantAttachmentsIssue([...(project?.value.attachments ?? []), ...draft.attachments]);
   const active = operations.find(op => !op.steerTarget && !['completed', 'failed', 'cancelled'].includes(op.state));
@@ -402,7 +403,10 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     if (row.kind === 'draft') return <SavedDraftRow key={`draft:${row.item.id}`} item={row.item} snapshot={snapshot} refresh={refreshWorkspace} open={() => { if (groupTarget && !groups.select(null) || !setReading(null)) return; setPreview(row.item); rail.closeMobile(); }}/>;
     const item = row.item;
     const hasDraft = snapshot.drafts.some(d => d.deviceId === snapshot.deviceId && d.id === `draft:${snapshot.deviceId}:${item.id}` && (d.value.text || d.value.attachments.length));
-    return <ConversationRow refreshWorkspace={refreshWorkspace} key={item.id} conversation={item} controller={controller} snapshot={snapshot} hasDraft={!!hasDraft} updatedAt={row.updatedAt} selected={item.id === (reading?.conversationId ?? conversation?.id)} open={() => { if (groupTarget && !groups.select(null)) return; if (item.archived && item.nativeId) { if (!setReading({ epoch: snapshot.epoch, conversationId: item.id, nativeId: item.nativeId })) return; setSidePanel(null); } else { if (!controller.select(item.id)) return; setReading(null); } rail.closeMobile(); }}/>;
+    return <ConversationRow
+      projectBlocked={item.id === conversation?.id ? movePaused :
+        voiceState.phase !== 'idle' && voiceState.attempt?.target.conversation.id === item.id}
+      refreshWorkspace={refreshWorkspace} key={item.id} conversation={item} controller={controller} snapshot={snapshot} hasDraft={!!hasDraft} updatedAt={row.updatedAt} selected={item.id === (reading?.conversationId ?? conversation?.id)} open={() => { if (groupTarget && !groups.select(null)) return; if (item.archived && item.nativeId) { if (!setReading({ epoch: snapshot.epoch, conversationId: item.id, nativeId: item.nativeId })) return; setSidePanel(null); } else { if (!controller.select(item.id)) return; setReading(null); } rail.closeMobile(); }}/>;
   };
   const ready = controller.statusRead === 'ready' && controller.connection.state === 'ready' && controller.connection.grantedScopes.includes('operator.write')
     && (!direct || !!conversation?.nativeId && directAvailable && !conversation.nativeRestorePending);
@@ -436,14 +440,38 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     };
   }, [controller.visible, reading, conversation?.archived]);
   useLayoutEffect(() => { if (priorPlanDecision.current && !showPlanDecision && !reading && !conversation?.archived) textarea.current?.focus({ preventScroll: true }); priorPlanDecision.current = showPlanDecision; }, [showPlanDecision, reading, conversation?.archived]);
+  const measureComposer = useRef<() => void>(() => {});
   useEffect(() => {
-    const field = textarea.current; if (!field) return;
+    const field = textarea.current;
+    if (!field) return;
     const region = field.closest<HTMLElement>('.composer-region') ?? field;
-    const fit = () => { if (!showPlanDecision) { field.style.height = 'auto'; field.style.height = `${Math.min(180, Math.max(42, field.scrollHeight))}px`; } setCompactComposer(region.clientWidth < 520); };
-    fit(); let width = region.clientWidth;
-    const observer = new ResizeObserver(() => { if (region.clientWidth !== width) { width = region.clientWidth; fit(); } });
-    observer.observe(region); return () => observer.disconnect();
-  }, [draft.text, reading, conversation?.archived, showPlanDecision]);
+    let width = region.clientWidth;
+    const fit = () => {
+      if (!showPlanDecision) {
+        const scroll = field.scrollTop;
+        field.style.height = 'auto';
+        field.style.height = Math.min(180, Math.max(42, field.scrollHeight)) + 'px';
+        field.scrollTop = field.selectionStart === field.value.length ? field.scrollHeight : scroll;
+      }
+      setCompactComposer(region.clientWidth < 520);
+    };
+    measureComposer.current = fit;
+    const resize = new ResizeObserver(() => {
+      if (region.clientWidth !== width) { width = region.clientWidth; fit(); }
+    });
+    resize.observe(region);
+    // Font changes can wrap lines without resizing the composer.
+    const typography = new MutationObserver(fit);
+    typography.observe(document.documentElement, { attributeFilter: ['data-interface-text-size', 'data-interface-font'] });
+    document.fonts?.addEventListener('loadingdone', fit);
+    return () => {
+      measureComposer.current = () => {};
+      resize.disconnect();
+      typography.disconnect();
+      document.fonts?.removeEventListener('loadingdone', fit);
+    };
+  }, [reading, conversation?.archived, showPlanDecision]);
+  useEffect(() => { measureComposer.current(); }, [draft.text, reading, conversation?.archived, showPlanDecision]);
   const updatingResearch = !!active && active.id === researchUpdateId && active.context.researchWorkflow === 'chat-research-v1' && !!active.nativeRunId && !active.cancelRequested && active.state !== 'unknown' && workMode === 'chat' && !draft.attachments.length && !filesPending;
   const voiceDisabled = !ready || busy || !!active || voiceState.phase !== 'idle' || !!draft.attachments.length || filesPending || dictation.phase !== 'idle' || !!dictation.preview || !!journal.conflict || journal.saving || conversationWritePending(conversation) || (!!conversation && conversation.state !== 'ready');
   const voiceDraft = useVoiceDraft(textarea, journal);
@@ -488,6 +516,15 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     !conversation?.archived && !conversationWritePending(conversation) && journal.epoch === snapshot.epoch &&
     !deviceVoice.listening && !deviceVoice.reviewing && voiceState.phase === 'idle' &&
     dictation.phase === 'idle' && !dictation.preview;
+  const movePaused = !canQuotePage || !!active || filesPending || !!journal.pending ||
+    !!journal.conflict || controller.visible === false;
+  const projectBlocked = movePaused || !voiceEditor;
+  const draftProject = useDraftProject({
+    snapshot, space: controller.space, draft, change: journal.change, notice: setNotice,
+    blocked: projectBlocked || !!conversation,
+    active: () => editorAlive.current && !submitting.current,
+  });
+  const moveBlocked = projectBlocked || !conversation || !canMoveChat(controller, conversation);
   const starter = useDraftStarter({
     editor: textarea, draft, change: journal.change,
     active: () => editorAlive.current && !submitting.current && !readLocal(`e3:start-chat:${snapshot.deviceId}`),
@@ -664,6 +701,8 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   const create = async (title: string, model?: string) => {
     const key = `e3:new-conversation:${snapshot.deviceId}${controller.space === 'work' ? ':work' : ''}`;
     const intent = readLocal<{ space?: AssistantSpace; requestId: string; title: string; projectId: string | null; model?: string; thinking?: string; fastMode?: boolean | 'auto'; permissionMode?: PermissionMode }>(key) ?? { requestId: crypto.randomUUID(), space: controller.space, title, ...(title === 'Voice chat' ? { autoTitle: true } : {}), projectId: draft.projectId, model, thinking: preferences.thinking ?? undefined, fastMode: preferences.fastMode ?? undefined, permissionMode: accessPreference };
+    if (intent.projectId !== draft.projectId || assistantSpace(intent) !== controller.space)
+      throw Error('The previous voice request belongs to another project or space. Check that request before starting a new call.');
     if (!saveLocal(key, intent)) throw new Error('Free browser storage before creating a conversation.');
     const captured = draft;
     const created = await controller.create(intent).catch(error => { releaseRejectedProjectRequest(key, intent.requestId, error); throw error; });
@@ -832,7 +871,34 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     {reading && !groupTarget && <Suspense fallback={<LoadingRing label="Opening Saved Conversation…"/>}><ConversationReader refreshWorkspace={refreshWorkspace} target={reading} snapshot={snapshot} controller={controller} close={() => setReading(null)} change={setReading} navigationCovered={organizationOpen && !rail.desktop} sidebarControls={<ChatTabs newDraftLabel={controller.space === 'work' ? 'New work' : 'New chat'} organizationOpen={organizationOpen} onToggleOrganization={toggleOrganization} onCreateConversation={openNewDraft}/>}/></Suspense>}
     <div className={`conversation ${reading || groupTarget ? 'writing-kept' : ''}`} inert={!!groupTarget || organizationOpen && !rail.desktop}>
       {direct && conversation ? <><div className="conversation-header"><ChatTabs newDraftLabel="New chat" organizationOpen={organizationOpen} onToggleOrganization={toggleOrganization} onCreateConversation={openNewDraft} shortcutOwner={!reading && !groupTarget}/><div className="conversation-title"><strong>{conversation.title}</strong><span className="metadata">Read-only direct chat</span></div><button disabled={!!active || busy || conversation.archived} onClick={() => void controller.edit(conversation, { archived: true }).catch(keepError)}>Archive</button></div><DirectAgentStatus key={conversation.id} conversation={conversation} snapshot={snapshot} controller={controller} scope={{ epoch: snapshot.epoch, deviceId: snapshot.deviceId, windowId: retainedWindowId }} back={directBack} assign={busy || active ? undefined : assignFromChat}/></> : <>
-      <div className="conversation-header"><ChatTabs newDraftLabel={controller.space === 'work' ? 'New work' : 'New chat'} organizationOpen={organizationOpen} onToggleOrganization={toggleOrganization} onCreateConversation={openNewDraft} shortcutOwner={!reading && !groupTarget}/><div className="conversation-title">{conversation ? <strong title={conversation.title}>{conversation.title}</strong> : <input aria-label="Conversation draft title" value={draft.title} onChange={e => journal.change(v => ({ ...v, title: e.target.value }))} maxLength={150}/>}<ConversationProjectControl snapshot={snapshot} draft={draft} conversation={conversation} blocked={!!journal.pending || !!journal.conflict || busy || !!active || conversationWritePending(conversation)} choose={id => { journal.change(value => ({ ...value, projectId: id })); }} edit={editProject} settings={() => setDialog('settings')}/></div><ConversationHeaderTools connectionDetails={() => openSettings('assistant')} visibilityBlocked={hiding => !conversation || conversationVisibilityBlocked(conversation, controller.operations, controller.removals, busy || hiding && callingHere, hiding)} blocked={!!active || busy || callingHere || conversationWritePending(conversation) || conversation?.state !== 'ready' || !conversation?.nativeId} edit={changes => controller.edit(conversation!, changes)} projects={visibleProjects} copyMessages={controller.history?.messages.length ? () => navigator.clipboard.writeText(controller.history!.messages.map(message => `${message.role}: ${message.authoredText ?? message.text}`).join('\n\n')) : undefined} conversation={conversation} conversations={controller.conversations} pins={pins} openVersion={openVersion} openPin={pin => { if (!setReading({ epoch: snapshot.epoch, conversationId: pin.conversationId, nativeId: pin.nativeId, messageId: pin.messageId, messageHash: pin.messageHash, role: pin.role })) return; rail.closeMobile(); setSidePanel(null); }} removePin={pin => controller.pinMessage(conversation!, { id: pin.messageId, role: pin.role, textHash: pin.messageHash, source: { nativeId: pin.nativeId } }, false).then(() => undefined)} settings={() => setDialog('settings')} sources={sourceCount || project || controller.memory?.entries.length ? () => setSidePanel({ kind: 'sources' }) : undefined} memory={() => setContextDialog({ kind: 'memory' })} exportDraft={exportDraft} runs={operations.length ? () => setSidePanel({ kind: 'history' }) : undefined} technical={conversation ? () => setContextDialog({ kind: 'technical' }) : undefined} queue={conversation && controller.queue?.some(q => q.conversationId === conversation.id) ? () => setQueueExpanded(true) : undefined} summary={{ space: controller.space, conversation, outputs: conversationFiles, sourceFiles, openFile, openFiles, addFiles, changes: openChanges, projectSettings: project ? () => editProject(project.id) : undefined, projectFolder: project?.value.workspace?.folder }} panelOpen={!!sidePanel || activityOpen} togglePanel={() => { if (sidePanel || activityOpen) closePanel(); else { workspace.dispatch({ type: 'visibility', visible: true }); rail.closeMobile(); } }}/></div>
+      <div className="conversation-header conversation-heading">
+        <ChatTabs newDraftLabel={controller.space === 'work' ? 'New work' : 'New chat'} organizationOpen={organizationOpen} onToggleOrganization={toggleOrganization} onCreateConversation={openNewDraft} shortcutOwner={!reading && !groupTarget}/>
+        <div className="conversation-title">
+          {conversation ? <strong title={conversation.title}>{conversation.title}</strong> :
+            <input aria-label="Conversation draft title" value={draft.title} maxLength={150}
+              onChange={event => journal.change(value => ({ ...value, title: event.target.value }))}/>}
+          <ConversationProjectControl snapshot={snapshot} draft={draft} conversation={conversation}
+            open={projectOpen} setOpen={setProjectOpen} edit={editProject} create={newProject}
+            blocked={conversation ? moveBlocked : draftProject.blocked}
+            choose={draftProject.choose} move={async projectId => {
+              if (!conversation || moveBlocked || submitting.current || assistantSpace(conversation) !== 'chat')
+                throw Error('Check the conversation before moving it.');
+              return controller.edit(conversation, { projectId });
+            }}/>
+        </div>
+        <ConversationHeaderTools connectionDetails={() => openSettings('assistant')}
+          visibilityBlocked={hiding => !conversation || conversationVisibilityBlocked(conversation, controller.operations, controller.removals, busy || hiding && callingHere, hiding)} blocked={!!active || busy || callingHere || conversationWritePending(conversation) || conversation?.state !== 'ready' || !conversation?.nativeId} edit={changes => controller.edit(conversation!, changes)}
+          projects={visibleProjects} openProjects={() => setProjectOpen(true)}
+          copyMessages={controller.history?.messages.length ? () => navigator.clipboard.writeText(controller.history!.messages.map(message => `${message.role}: ${message.authoredText ?? message.text}`).join('\n\n')) : undefined}
+          conversation={conversation} conversations={controller.conversations} pins={pins} openVersion={openVersion}
+          openPin={pin => { if (!setReading({ epoch: snapshot.epoch, conversationId: pin.conversationId, nativeId: pin.nativeId, messageId: pin.messageId, messageHash: pin.messageHash, role: pin.role })) return; rail.closeMobile(); setSidePanel(null); }}
+          removePin={pin => controller.pinMessage(conversation!, { id: pin.messageId, role: pin.role, textHash: pin.messageHash, source: { nativeId: pin.nativeId } }, false).then(() => undefined)}
+          settings={() => setDialog('settings')} sources={sourceCount || project || controller.memory?.entries.length ? () => setSidePanel({ kind: 'sources' }) : undefined}
+          memory={() => setContextDialog({ kind: 'memory' })} exportDraft={exportDraft} runs={operations.length ? () => setSidePanel({ kind: 'history' }) : undefined} technical={conversation ? () => setContextDialog({ kind: 'technical' }) : undefined} queue={conversation && controller.queue?.some(q => q.conversationId === conversation.id) ? () => setQueueExpanded(true) : undefined}
+          summary={{ space: controller.space, conversation, outputs: conversationFiles, sourceFiles, openFile, openFiles, addFiles, changes: openChanges, projectSettings: project ? () => editProject(project.id) : undefined, projectFolder: project?.value.workspace?.folder }}
+          panelOpen={!!sidePanel || activityOpen}
+          togglePanel={() => { if (sidePanel || activityOpen) closePanel(); else { workspace.dispatch({ type: 'visibility', visible: true }); rail.closeMobile(); } }}/>
+      </div>
       </>}
       {!inWelcome && recipients && <div className="direct-agent-recipient">
         {recipients}
@@ -973,7 +1039,8 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
       {contextDialog.kind === 'memory' && <Suspense fallback={<LoadingRing label="Opening memories…"/>}><MemoryPanel memory={controller.memory} snapshot={snapshot} refresh={controller.refresh} openSource={target => { if (setReading(target)) setContextDialog(null); }}/></Suspense>}
       {contextDialog.kind === 'technical' && conversation && <><p>Conversation: {conversation.id}</p><p>Native session: {conversation.nativeId ?? 'Unconfirmed'}</p><p>Revision: {conversation.revision}</p><p>Model: {operations.find(op => op.effectiveModel)?.effectiveModel ?? conversation.model ?? 'Host default'}</p></>}
     </Dialog>}
-    {dialog === 'settings' && (managedId ? controller.conversations.find(c => c.id === managedId) : conversation) && <ConversationSettings snapshot={snapshot} controller={controller} conversation={(managedId ? controller.conversations.find(c => c.id === managedId) : conversation)!} close={() => { setManagedId(null); setDialog(null); }}/>}
+    {dialog === 'settings' && conversation && <ConversationSettings snapshot={snapshot} controller={controller}
+      conversation={conversation} projectBlocked={moveBlocked} close={() => setDialog(null)}/>}
   </div>;
 }
 function ReplyOutput({ open, message, conversation, controller, blocked, refine, contentActions }: { open: (file: Attachment, output?: AssistantOutput) => void; contentActions: ContentOutputActions; message: ConversationMessage; conversation: Conversation; controller: AssistantController; blocked: boolean; refine: (output: AssistantOutput) => Promise<void> }) {

@@ -14,6 +14,7 @@ import { pollReader } from './polling';
 import { mayLeaveRecordDrafts } from './record-draft-navigation';
 import { mayLeaveAssistantDraft } from './assistant-draft-navigation';
 import { editConversation } from './conversation-edit';
+import { pendingChatRequest } from './project-choice';
 import { directChatStorage, keepDirectChatSelection, mayLeaveDirectChat, readDirectSelection, settleDirectSelection, type PreparedDirectView } from './direct-agent-chat';
 
 const initial: AssistantState = { connection: { state: 'unconfigured', message: 'Connect OpenClaw to use your ChatGPT account.', methods: [], grantedScopes: [], modelAuthReady: false }, conversations: [], operations: [] };
@@ -163,6 +164,8 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     const conversation = await request<Conversation>('assistant/conversations', { ...input, epoch: snapshot.epoch }, undefined, 30000); await refresh(); return conversation;
   };
   const edit = async (conversation: Conversation, changes: ConversationChanges) => {
+    if (changes.projectId !== undefined && pendingChatRequest(snapshot.deviceId, conversation.id))
+      throw Error('Check the pending message in this conversation before changing its project.');
     try { return await editConversation(snapshot.epoch, conversation, changes); }
     finally { await refresh(); if (selectedRef.current === conversation.id) await loadHistory(conversation.id); }
   };

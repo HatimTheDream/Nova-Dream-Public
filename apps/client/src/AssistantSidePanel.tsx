@@ -57,7 +57,7 @@ export function AssistantSidePanel({ tabs, active, visible, expanded, select, cl
     }
   }}><div className="workspace-heading">
     {narrow && <button className="workspace-back" onClick={close}><ArrowLeft size={18}/><span>{backLabel}</span></button>}
-    <h2 className={active === 'browser' && narrow ? 'sr-only' : undefined} title={title}>{title}</h2>
+    <h2 className={narrow && (active === 'browser' || active.startsWith('sources:')) ? 'sr-only' : undefined} title={title}>{title}</h2>
     <div className="workspace-heading-actions">
       <button className="icon-button" aria-label="New workspace tab" title="New workspace tab" onClick={() => { addTab(); focusSelected(); }}><Plus size={18}/></button>
       {!narrow && <><button className="icon-button workspace-expand" aria-label={expanded ? 'Restore panel size' : 'Expand workspace'} title={expanded ? 'Restore panel size' : 'Expand workspace'} onClick={expand}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d={expanded ? 'M4 9h5V4m11 11h-5v5M9 9 3 3m12 12 6 6' : 'M4 9V4h5m11 11v5h-5M4 4l6 6m10 10-6-6'}/></svg></button><button className="icon-button" aria-label="Hide workspace" title="Hide workspace" onClick={close}><PanelRightClose size={19}/></button></>}

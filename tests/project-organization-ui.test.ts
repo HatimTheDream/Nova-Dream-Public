@@ -26,21 +26,51 @@ function snapshot(): Snapshot {
 function command(): PendingProjectOrganization { return { requestId: randomUUID(), epoch: randomUUID(), projectId: 'project:removed', projectRevision: 4, expectedRevision: 0, action: 'delete' }; }
 const confirmed = { projectId: 'project:removed', revision: 1, deleted: true };
 
+function options(saved: Snapshot, selected?: string, space?: 'chat' | 'work') {
+  const entries: { id: string; disabled: boolean; label: string }[] = []; let current: typeof entries[number] | undefined;
+  const markup = renderToStaticMarkup(createElement(ProjectOptions, { snapshot: saved, selected, space }));
+  new Parser({ onopentag(name, attributes) { if (name === 'option') { current = { id: attributes.value, disabled: 'disabled' in attributes, label: '' }; entries.push(current); } }, ontext(text) { if (current) current.label += text; }, onclosetag(name) { if (name === 'option') current = undefined; } }).end(markup);
+  return entries;
+}
+
 test('new destinations exclude removed projects while an existing selection keeps its original disabled label', () => {
   const saved = snapshot(), before = structuredClone(saved);
   assert.deepEqual(activeProjects(saved).map(project => project.id), ['project:legacy', 'project:active']);
   assert.equal(projectIsDeleted(saved, 'project:removed'), true);
   assert.equal(projectIsDeleted({ ...saved, projectOrganization: undefined }, 'project:removed'), false);
-  const readOptions = (selected?: string, space?: 'chat' | 'work') => {
-    const entries: { id: string; disabled: boolean; label: string }[] = []; let current: typeof entries[number] | undefined;
-    const markup = renderToStaticMarkup(createElement(ProjectOptions, { snapshot: saved, selected, space }));
-    new Parser({ onopentag(name, attributes) { if (name === 'option') { current = { id: attributes.value, disabled: 'disabled' in attributes, label: '' }; entries.push(current); } }, ontext(text) { if (current) current.label += text; }, onclosetag(name) { if (name === 'option') current = undefined; } }).end(markup);
-    return entries;
-  };
-  assert.deepEqual(readOptions(undefined, 'work'), [{ id: 'project:active', disabled: false, label: 'Active Work' }]);
-  assert.deepEqual(readOptions('project:removed', 'work'), [{ id: 'project:active', disabled: false, label: 'Active Work' }, { id: 'project:removed', disabled: true, label: 'Saved Work · Deleted' }]);
-  assert.deepEqual(readOptions(undefined, 'chat'), [{ id: 'project:legacy', disabled: false, label: 'Legacy context' }]);
+  assert.deepEqual(options(saved, undefined, 'work'), [{ id: 'project:active', disabled: false, label: 'Active Work' }]);
+  assert.deepEqual(options(saved, 'project:removed', 'work'), [{ id: 'project:active', disabled: false, label: 'Active Work' }, { id: 'project:removed', disabled: true, label: 'Saved Work · Deleted' }]);
+  assert.deepEqual(options(saved, undefined, 'chat'), [{ id: 'project:legacy', disabled: false, label: 'Legacy context' }]);
   assert.deepEqual(saved, before);
+});
+
+test('only visible duplicate options show their space or purpose, including a retained deleted choice', () => {
+  const saved = snapshot();
+  for (const p of saved.projects) p.value.name = 'Studio';
+  saved.projects[1].value.purpose = '  Plan\n  the exhibition  ';
+  const before = structuredClone(saved);
+  assert.deepEqual(options(saved).map(o => o.label), ['Studio · Chat', 'Studio · Work · Plan the exhibition']);
+  assert.deepEqual(options(saved, undefined, 'work').map(o => o.label), ['Studio']);
+  assert.deepEqual(options(saved, 'project:removed', 'chat').map(o => o.label), ['Studio']);
+  assert.deepEqual(options(saved, 'project:removed', 'work'), [
+    { id: 'project:active', disabled: false, label: 'Studio · Plan the exhibition' },
+    { id: 'project:removed', disabled: true, label: 'Studio · Keep these instructions · Deleted' },
+  ]);
+  assert.deepEqual(saved, before);
+});
+
+test('identical, empty and truncated purposes stay distinct without exposing IDs or reordering options', () => {
+  const saved = snapshot(), common = 'x'.repeat(35) + '🌱';
+  for (const prefix of ['', 'Same purpose', common]) {
+    saved.projects = ['z', 'a'].map(id => ({
+      ...saved.projects[0], id: 'project:' + id, value: { name: 'Garden', purpose: prefix === common ? prefix + id : prefix },
+    }));
+    const hint = prefix === common ? common + '…' : prefix || 'Chat';
+    const choices = options(saved, undefined, 'chat');
+    assert.deepEqual(choices.map(o => o.label), ['Garden · ' + hint + ' (2)', 'Garden · ' + hint + ' (1)']);
+    saved.projects.reverse();
+    assert.deepEqual(options(saved, undefined, 'chat'), choices.reverse());
+  }
 });
 
 test('a remounted project dialog reconciles its saved removal even when the refreshed project is already Deleted', () => {

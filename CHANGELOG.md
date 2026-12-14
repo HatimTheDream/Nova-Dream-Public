@@ -1,3 +1,9 @@
+## [2.36.1] - 2026-12-14 · Nova Dream 4.0 — Project Focus
+
+- Choose a project from the conversation header. Search by name or purpose and see which instructions and files can inform your next message.
+- Review moves and removals before changing a saved chat. Recover from a lost reply without repeating a change or losing your writing.
+- Keep the last line of your draft in view when you change the app font or text size.
+
 ## [2.36.0] - 2026-12-14 · Nova Dream 4.0 — First Draft
 
 - In a new Chat, choose a time budget and the tasks you want to include, or explore an idea from three different angles. Add a suggestion to your draft, review it and undo the addition without losing the original selection.

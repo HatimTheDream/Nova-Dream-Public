@@ -6,6 +6,7 @@ import type { Conversation, ConversationChanges, AssistantOperation } from '../p
 import type { AssistantController } from '../apps/client/src/useAssistant';
 import type { Snapshot } from '../packages/domain/contracts';
 import { editConversation } from '../apps/client/src/conversation-edit';
+import { canMoveChat, pendingChatRequest } from '../apps/client/src/project-choice';
 import { conversationVisibilityBlocked, conversationWritePending } from '../apps/client/src/conversation-visibility';
 import { ConversationRestoreStatus } from '../apps/client/src/ConversationRestoreStatus';
 
@@ -46,6 +47,56 @@ function storageHost() {
   return { values, requests, respond: (next: typeof respond) => { respond = next; }, close: () => { for (const [name, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name); } };
 }
 
+test('a saved chat checks only its own device and draft for an unfinished send, queue or copy', t => {
+  const h = storageHost(), id = conversation().id;
+  t.after(h.close);
+  h.values.set('e3:start-chat:device', 'new chat');
+  h.values.set('e3:submit:draft:device', 'unrelated draft');
+  for (const action of ['submit', 'queue-capture', 'conversation-copy']) {
+    const key = `e3:${action}:draft:device:${id}`;
+    h.values.set(key, 'unreadable receipt');
+    const before = [...h.values];
+    assert.equal(pendingChatRequest('device', id), true, action);
+    assert.equal(pendingChatRequest('other-device', id), false);
+    assert.equal(pendingChatRequest('device', 'other-chat'), false);
+    assert.deepEqual([...h.values], before);
+    h.values.delete(key);
+    assert.equal(pendingChatRequest('device', id), false);
+  }
+  assert.equal(h.requests.length, 0);
+});
+
+test('a chat move pauses when the browser cannot read pending requests', t => {
+  const h = storageHost();
+  t.after(h.close);
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true, get() { throw Error('Storage unavailable'); },
+  });
+  assert.equal(pendingChatRequest('device', conversation().id), true);
+  assert.equal(h.requests.length, 0);
+});
+
+test('a saved chat move requires current write access and excludes Work and direct agents', t => {
+  const chat = conversation(), h = componentHost('row', chat);
+  t.after(h.close);
+  assert.equal(canMoveChat(h.controller, chat), false);
+  h.connect();
+  assert.equal(canMoveChat(h.controller, chat), true);
+  assert.equal(canMoveChat(h.controller, conversation({ space: 'work' })), false);
+  assert.equal(canMoveChat(h.controller, conversation({ directAgent: {
+    format: 1, recipient: { agentId: 'agent:reader', agentRevision: 1 },
+    createdBy: { requestId: pending.requestId, deviceId: 'device', epoch },
+    design: { name: 'Reader', position: 'Reviewer', purpose: '', instructions: '', knowledge: '',
+      nonGoals: '', reviewCriteria: '', appearance: null, archived: false },
+  } })), false);
+  assert.equal(canMoveChat(h.controller, conversation({ pendingSettings: pending })), false);
+  h.controller.connection.grantedScopes = ['operator.read'];
+  assert.equal(canMoveChat(h.controller, chat), false);
+  h.connect();
+  Object.assign(h.controller, { statusRead: 'error' });
+  assert.equal(canMoveChat(h.controller, chat), false);
+});
+
 test('Delete sends its own exact request, clears it after local success, and keeps the original settings request', async () => {
   const h = storageHost(), current = conversation({ pendingSettings: pending });
   const settingsKey = `e3:conversation-edit:${current.id}`, key = `e3:conversation-visibility:${epoch}:${current.id}`;
@@ -62,6 +113,71 @@ test('Delete sends its own exact request, clears it after local success, and kee
     assert.equal(h.values.get(settingsKey), original);
     assert.equal(h.values.has(key), false);
   } finally { h.close(); }
+});
+
+test('a project change cannot resend a retained permission edit or replace its retry identity', async t => {
+  const h = storageHost(), current = conversation();
+  t.after(h.close);
+  h.respond(async () => { throw Error('Response lost'); });
+  await assert.rejects(editConversation(epoch, current, { permissionMode: 'workspace' }), /Response lost/);
+  const saved = [...h.values];
+  for (const projectId of ['other', null]) {
+    await assert.rejects(editConversation(epoch, current, { projectId }), /not confirmed/);
+  }
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual([...h.values], saved);
+  h.respond(async () => Response.json(current));
+  await editConversation(epoch, current, { permissionMode: 'workspace' });
+  assert.deepEqual(h.requests[1], h.requests[0]);
+  assert.equal(h.values.size, 0);
+});
+
+test('a retained move accepts only the original chat, workspace and complete set of changes', async t => {
+  const h = storageHost(), current = conversation(), key = `e3:conversation-edit:${current.id}`;
+  t.after(h.close);
+  const changes = { title: 'My chat', projectId: 'project' };
+  h.respond(async () => { throw Error('Response lost'); });
+  await assert.rejects(editConversation(epoch, current, changes), /Response lost/);
+  const saved = h.values.get(key);
+  assert.ok(saved);
+  for (const other of [{ pinned: true }, { projectId: null }, { projectId: 'project' }, { ...changes, projectId: 'other' }]) {
+    await assert.rejects(editConversation(epoch, current, other), /not confirmed/);
+  }
+  const otherId = '44444444-4444-4444-8444-444444444444';
+  await assert.rejects(editConversation(otherId, { ...current, revision: 8 }, changes), /not confirmed/);
+  assert.equal(h.values.get(key), saved);
+  const foreign = JSON.stringify({ ...h.requests[0], conversationId: otherId });
+  h.values.set(key, foreign);
+  await assert.rejects(editConversation(epoch, current, changes), /not confirmed/);
+  assert.equal(h.values.get(key), foreign);
+  assert.equal(h.requests.length, 1);
+  h.values.set(key, saved);
+  h.respond(async () => Response.json({ ...current, ...changes }));
+  await editConversation(epoch, current, { projectId: changes.projectId, title: changes.title });
+  assert.deepEqual(h.requests[1], h.requests[0]);
+  assert.equal(h.values.size, 0);
+});
+
+test('only a definitive project rejection releases the matching unchanged receipt', async t => {
+  const h = storageHost(), current = conversation(), key = `e3:conversation-edit:${current.id}`;
+  t.after(h.close);
+  const move = { projectId: null };
+  for (const code of ['conversation_changed', 'run_unsettled']) {
+    h.respond(async () => Response.json({ code, message: 'Not admitted' }, { status: 409 }));
+    await assert.rejects(editConversation(epoch, current, move), /Not admitted/);
+    assert.equal(h.values.has(key), false);
+    h.respond(async input => {
+      h.values.set(key, JSON.stringify({ ...input, projectId: 'other' }));
+      return Response.json({ code, message: 'Not admitted' }, { status: 409 });
+    });
+    await assert.rejects(editConversation(epoch, current, move), /Not admitted/);
+    assert.equal(JSON.parse(h.values.get(key)!).projectId, 'other');
+    h.values.delete(key);
+  }
+  h.respond(async () => Response.json({ code: 'edit_unknown', message: 'Check status' }, { status: 409 }));
+  await assert.rejects(editConversation(epoch, current, move), /Check status/);
+  assert.deepEqual(JSON.parse(h.values.get(key)!), h.requests.at(-1));
+  await assert.rejects(editConversation(epoch, current, { title: 'Another change' }), /not confirmed/);
 });
 
 test('a lost visibility response retains its request identity across unrelated native revision changes', async () => {
@@ -132,9 +248,12 @@ function componentHost(surface: 'settings' | 'row' | 'reader' | 'quick', current
     state(initial: any) { const i = cursor++; const cell = cells[i] ??= { value: typeof initial === 'function' ? initial() : initial }; return [cell.value, (next: any) => { cell.value = typeof next === 'function' ? next(cell.value) : next; }]; },
     ref(initial: any) { return cells[cursor++] ??= { current: initial }; },
   } });
-  const controller = { operations, removals: [], conversations: [current], connection: { state: 'disconnected' }, plans: [], outputs: [],
+  const controller = { operations, removals: [], conversations: [current], connection: { state: 'disconnected', grantedScopes: [] }, plans: [], outputs: [],
     edit: async (_conversation: Conversation, changes: ConversationChanges) => { edits.push(changes); return current; }, checkStatus: async () => true } as unknown as AssistantController;
-  const snapshot = { epoch, projects: [] } as unknown as Snapshot;
+  const projects = ['project', 'different-project'].map(id => ({
+    id, revision: 1, deviceId: 'device', updatedAt: current.updatedAt, value: { name: id, space: 'chat', purpose: '' },
+  }));
+  const snapshot = { epoch, deviceId: 'device', projects } as unknown as Snapshot;
   function render() {
     cursor = 0;
     if (surface === 'settings') tree = ConversationSettings({ conversation: current, controller, snapshot, close: () => { closed++; } });
@@ -144,7 +263,12 @@ function componentHost(surface: 'settings' | 'row' | 'reader' | 'quick', current
   }
   function button(label: string) { const found = nodes(tree).find(({ node }) => node.type === 'button' && text(node) === label); assert.ok(found, `Missing ${label}`); return found; }
   render();
-  return { edits, controller, get tree() { return tree; }, get closed() { return closed; }, button,
+  return { edits, controller, snapshot, render, get tree() { return tree; }, get closed() { return closed; }, button,
+    connect() {
+      Object.assign(controller, { statusRead: 'ready' });
+      Object.assign(controller.connection, { state: 'ready', grantedScopes: ['operator.write'] });
+      render();
+    },
     async click(label: string) { const found = button(label); assert.equal(found.disabled, false, `${label} is disabled`); found.node.props.onClick(); render(); await tick(); render(); },
     input(type: string, value: string) { const found = nodes(tree).find(({ node }) => node.type === type); assert.ok(found); found.node.props.onChange({ target: { value } }); render(); },
     async submit() { nodes(tree).find(({ node }) => node.type === 'form')!.node.props.onSubmit({ preventDefault() {} }); await tick(); render(); },
@@ -178,13 +302,92 @@ for (const surface of ['settings', 'row'] as const) {
   });
 }
 
+for (const surface of ['settings', 'row'] as const) {
+  test(`${surface}: check the destination and chat again before applying a project change`, async () => {
+    for (const reason of ['revision', 'deleted', 'space', 'conversation', 'epoch']) {
+      const current = conversation(), h = componentHost(surface, current);
+      try {
+        h.connect();
+        if (surface === 'row') await h.click('Move to Project');
+        h.input('select', 'project');
+        const target = h.snapshot.projects[0];
+        if (reason === 'revision') target.revision++;
+        if (reason === 'deleted') h.snapshot.projectOrganization = [{ projectId: target.id, deleted: true, revision: 1 }];
+        if (reason === 'space') target.value.space = 'work';
+        if (reason === 'conversation') current.revision++;
+        if (reason === 'epoch') h.snapshot.epoch = 'other';
+        h.render();
+        await h.submit();
+        assert.deepEqual(h.edits, [], reason);
+        assert.equal(h.closed, 0);
+        assert.ok(nodes(h.tree).some(({ node }) => node.props?.role === 'alert'), reason);
+      } finally { h.close(); }
+    }
+  });
+
+  test(`${surface}: moving or removing a chat sends only the project field`, async () => {
+    for (const projectId of ['different-project', null]) {
+      const h = componentHost(surface, conversation({ projectId: 'project' }));
+      try {
+        h.connect();
+        if (surface === 'row') await h.click('Move to Project');
+        h.input('select', projectId ?? '');
+        await h.submit();
+        assert.deepEqual(h.edits, [{ projectId }]);
+        assert.equal(h.closed, 1);
+      } finally { h.close(); }
+    }
+  });
+
+  test(`${surface}: losing write access or a current status blocks a pending project choice`, async () => {
+    for (const reason of ['read-only', 'stale']) {
+      const h = componentHost(surface, conversation());
+      try {
+        h.connect();
+        if (surface === 'row') await h.click('Move to Project');
+        h.input('select', 'project');
+        if (reason === 'read-only') h.controller.connection.grantedScopes = ['operator.read'];
+        else Object.assign(h.controller, { statusRead: 'error' });
+        h.render();
+        await h.submit();
+        assert.deepEqual(h.edits, [], reason);
+        assert.equal(h.closed, 0);
+      } finally { h.close(); }
+    }
+  });
+}
+
+test('a saved Work chat cannot be moved even by submitting the disabled project field', async t => {
+  const h = componentHost('settings', conversation({ space: 'work' }));
+  t.after(h.close);
+  h.snapshot.projects[0].value.space = 'work';
+  h.connect();
+  assert.equal(nodes(h.tree).find(({ node }) => node.type === 'select').disabled, true);
+  h.input('select', 'project');
+  await h.submit();
+  assert.deepEqual(h.edits, []);
+});
+
+test('settings can rename without moving, or close unchanged without an edit', async () => {
+  for (const rename of [true, false]) {
+    const h = componentHost('settings', conversation({ projectId: 'project' }));
+    try {
+      h.connect();
+      if (rename) h.input('input', 'New title');
+      await h.submit();
+      assert.deepEqual(h.edits, rename ? [{ title: 'New title' }] : []);
+      assert.equal(h.closed, 1);
+    } finally { h.close(); }
+  }
+});
+
 test('standalone settings actions do not submit dirty name/project fields, while form Save submits them', async () => {
   for (const [label, changes] of [['Move to Deleted', { deleted: true }], ['Archive', { archived: true }], ['Pin', { pinned: true }], ['Mark unread', { unread: true }]] as const) {
     const h = componentHost('settings', conversation());
-    try { h.input('input', 'Unsaved name'); h.input('select', 'different-project'); await h.click(label); assert.deepEqual(h.edits, [changes]); } finally { h.close(); }
+    try { h.connect(); h.input('input', 'Unsaved name'); h.input('select', 'different-project'); await h.click(label); assert.deepEqual(h.edits, [changes]); } finally { h.close(); }
   }
   const h = componentHost('settings', conversation());
-  try { h.input('input', 'Saved name'); h.input('select', 'project'); await h.submit(); assert.deepEqual(h.edits, [{ title: 'Saved name', projectId: 'project' }]); } finally { h.close(); }
+  try { h.connect(); h.input('input', 'Saved name'); h.input('select', 'project'); await h.submit(); assert.deepEqual(h.edits, [{ title: 'Saved name', projectId: 'project' }]); } finally { h.close(); }
 });
 
 test('read-only history offers Restore alongside Check original change without submitting pending settings', async () => {

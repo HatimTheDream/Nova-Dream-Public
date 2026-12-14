@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { emptyDraft, type Draft } from '../packages/domain/contracts';
+import { spaceDraftId, type AssistantSpace } from '../packages/domain/assistant-space';
 import { workModes, type WorkMode } from '../packages/domain/work-mode';
 
 const key = Symbol.for('nova.test.plan-composer');
@@ -171,9 +172,24 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
       assert.ok(welcome, 'Expected the new conversation welcome');
       return welcome.props as { blocked: boolean; insert: (text: string, expected: Draft) => boolean; undo?: () => void };
     },
-    project(id: string) {
-      props.snapshot.projects.push({ id, revision: 1, value: { name: id, space: 'chat', purpose: '' } });
+    project(id: string, space: AssistantSpace = 'chat', revision = 1) {
+      props.snapshot.projects.push({ id, revision, deviceId: 'device', updatedAt: time, value: { name: id, space, purpose: '' } });
     },
+    deleteProject(id: string) {
+      props.snapshot.projectOrganization = [{ projectId: id, revision: 1, deleted: true }];
+    },
+    projectControl() {
+      const control = nodes(render()).find(node => node.type?.name === 'ConversationProjectControl');
+      assert.ok(control, 'Expected the conversation project control');
+      return control.props as { blocked: boolean; choose: (id: string | null, revision?: number) => boolean };
+    },
+    useWorkDraft() {
+      controller.space = 'work';
+      currentDraftId = spaceDraftId(props.snapshot.deviceId, 'work');
+      draft = { ...draft, space: 'work', title: 'New work' };
+    },
+    startVoice() { props.voice.getSnapshot = () => ({ phase: 'preparing', turns: [] }); },
+    recoverWorkspace() { props.snapshot.epoch = 'recovered-epoch'; },
     offline() { controller.statusRead = 'error'; },
     pendingSave() {
       Object.assign(journal, { submitBlocked: true, pending: {
@@ -267,6 +283,125 @@ function assertConsumed(f: ReturnType<typeof fixture>) {
 }
 
 const newChat = (t: TestContext) => fixture(t, 'new', false, undefined, 'chat');
+
+test('a draft can change and clear its project offline without replacing the writing, files or mode', t => {
+  const f = fixture(t, 'new', false, undefined, 'research');
+  f.offline();
+  f.project('studio', 'chat', 3);
+  f.edit({ title: 'Workshop', text: 'Keep these notes.', projectId: 'missing', attachments: [f.file] });
+  const original = structuredClone(f.draft), control = f.projectControl();
+  assert.equal(control.blocked, false);
+  assert.equal(control.choose('studio', 3), true);
+  assert.deepEqual(f.draft, { ...original, projectId: 'studio' });
+  assert.equal(f.projectControl().choose(null), true);
+  assert.deepEqual(f.draft, { ...original, projectId: null });
+  assert.equal(f.calls.length, 0);
+});
+
+test('draft project choices require an active destination in this space at the shown revision', t => {
+  const f = newChat(t);
+  f.project('work', 'work');
+  f.project('deleted');
+  f.deleteProject('deleted');
+  f.project('studio', 'chat', 2);
+  const original = f.draft;
+  for (const id of ['missing', 'work', 'deleted', 'studio']) {
+    assert.equal(f.projectControl().choose(id, 1), false);
+    assert.equal(f.draft, original);
+  }
+  assert.equal(f.projectControl().choose('studio'), false);
+  assert.equal(f.draft, original);
+  assert.equal(f.projectControl().choose('studio', 2), true);
+  assert.equal(f.draft.projectId, 'studio');
+  assert.equal(f.calls.length, 0);
+});
+
+test('a project choice keeps newer writing but cannot overwrite a newer project before render', t => {
+  const f = newChat(t);
+  f.project('one'); f.project('two');
+  const stale = f.projectControl();
+  f.edit({ projectId: 'one' });
+  const changed = f.draft;
+  assert.equal(stale.choose('two', 1), false);
+  assert.equal(f.draft, changed);
+  const current = f.projectControl();
+  f.edit({ text: 'New writing', attachments: [f.file] });
+  const latest = structuredClone(f.draft);
+  f.fillStorage();
+  assert.equal(current.choose('two', 1), true);
+  assert.deepEqual(f.draft, { ...latest, projectId: 'two' });
+  assert.ok(nodes(f.render()).some(node => node.props.role === 'alert'), 'Storage failure must be visible');
+  assert.equal(f.calls.length, 0);
+});
+
+test('the Work draft uses its own project list and retained first-send and voice requests', t => {
+  const f = newChat(t);
+  f.useWorkDraft();
+  f.project('studio');
+  f.project('build', 'work');
+  const receipt = JSON.stringify({ requestId: 'original', projectId: 'studio' });
+  f.storage.set('e3:start-chat:device', receipt);
+  assert.equal(f.projectControl().choose('studio', 1), false);
+  assert.equal(f.projectControl().choose('build', 1), true);
+  const selected = f.draft;
+  for (const key of ['e3:start-chat:device:work', 'e3:new-conversation:device:work']) {
+    const saved = JSON.stringify({ requestId: 'work-request', projectId: 'build' });
+    f.storage.set(key, saved);
+    const locked = f.projectControl();
+    assert.equal(locked.blocked, true);
+    assert.equal(locked.choose(null), false);
+    assert.equal(f.draft, selected);
+    assert.equal(f.storage.get(key), saved);
+    f.storage.delete(key);
+  }
+  assert.equal(f.storage.get('e3:start-chat:device'), receipt);
+  assert.equal(f.calls.length, 0);
+});
+
+for (const [reason, block] of [
+  ['a save starts', 'pendingSave'], ['voice starts', 'startVoice'], ['workspace recovery', 'recoverWorkspace'],
+] as const) {
+  test(`the open project picker cannot edit a draft after ${reason}`, t => {
+    const f = newChat(t);
+    f.project('studio');
+    const original = f.draft, open = f.projectControl();
+    f[block]();
+    const locked = f.projectControl();
+    assert.equal(locked.blocked, true);
+    assert.equal(open.choose('studio', 1), false);
+    assert.equal(locked.choose('studio', 1), false);
+    assert.equal(f.draft, original);
+    assert.equal(f.calls.length, 0);
+  });
+}
+
+test('a pending or unconfirmed first send keeps the original project and exact retry receipt', async t => {
+  const f = newChat(t);
+  f.project('studio');
+  const original = f.draft, open = f.projectControl();
+  await f.send();
+  assert.equal(open.choose('studio', 1), false);
+  const key = 'e3:start-chat:device', receipt = f.storage.get(key);
+  assert.ok(receipt);
+  await f.finish('unknown');
+  assert.equal(open.choose('studio', 1), false);
+  f.remount();
+  const locked = f.projectControl();
+  assert.equal(locked.blocked, true);
+  assert.equal(locked.choose('studio', 1), false);
+  assert.equal(f.draft, original);
+  assert.equal(f.storage.get(key), receipt);
+  assert.equal(f.submitted.length, 1);
+});
+
+test('a saved chat cannot be moved by the draft callback', t => {
+  const f = fixture(t, 'existing');
+  f.project('studio');
+  const original = f.draft;
+  assert.equal(f.projectControl().choose('studio', 1), false);
+  assert.equal(f.draft, original);
+  assert.equal(f.calls.length, 0);
+});
 
 test('a starter appends offline without replacing selected writing, attachments or the chosen project', t => {
   const f = newChat(t);

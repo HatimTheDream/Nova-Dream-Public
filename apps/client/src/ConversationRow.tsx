@@ -1,3 +1,4 @@
+import { canMoveChat, type ProjectChoice, projectChoice, projectScope, validDestination } from './project-choice';
 import { ProjectOptions } from './ProjectOptions';
 import { assistantSpace } from '../../../packages/domain/assistant-space';
 import { useState } from 'react';
@@ -11,14 +12,18 @@ import { formatSaved } from './ui';
 import { conversationWorkStatus } from './conversation-work-status';
 import { conversationVisibilityBlocked, conversationWritePending } from './conversation-visibility';
 
-export function ConversationRow({ conversation, controller, snapshot, selected, hasDraft, updatedAt, open, refreshWorkspace }: { conversation: Conversation; controller: AssistantController; snapshot: Snapshot; selected: boolean; hasDraft: boolean; updatedAt: string; open: () => void; refreshWorkspace: () => Promise<void> }) {
+export function ConversationRow({ conversation, controller, snapshot, selected, hasDraft, updatedAt, open, refreshWorkspace, projectBlocked }: { conversation: Conversation; controller: AssistantController; snapshot: Snapshot; selected: boolean; hasDraft: boolean; updatedAt: string; open: () => void; projectBlocked?: boolean; refreshWorkspace: () => Promise<void> }) {
   const [view, setView] = useState<'actions' | 'rename' | 'project' | 'remove'>('actions');
-  const [title, setTitle] = useState(conversation.title), [projectId, setProjectId] = useState(conversation.projectId ?? ''), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [title, setTitle] = useState(conversation.title), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [opened, setOpened] = useState('');
+  const [selection, select] = useState<ProjectChoice>(null);
+  const projectId = selection?.id ?? null;
   const active = controller.operations.some(op => op.conversationId === conversation.id && !['completed', 'failed', 'cancelled'].includes(op.state));
   const interrupted = controller.operations.some(op => op.conversationId === conversation.id && op.state === 'unknown');
   const workStatus = conversationWorkStatus(conversation.id, controller);
   const removal = controller.removals?.find(item => item.conversationId === conversation.id && ['prepared', 'unknown'].includes(item.state));
   const blocked = !!removal || !conversation.nativeId || busy || active || conversationWritePending(conversation) || controller.connection.state !== 'ready';
+  const lockedProject = blocked || projectBlocked || !canMoveChat(controller, conversation);
   const visibilityBlocked = (hiding: boolean) => conversationVisibilityBlocked(conversation, controller.operations, controller.removals, busy, hiding);
   const save = async (changes: ConversationChanges, close: () => void) => {
     setBusy(true); setError('');
@@ -36,7 +41,7 @@ export function ConversationRow({ conversation, controller, snapshot, selected, 
       {close => view === 'actions' ? <>
         {conversation.nativeId && <><button role="menuitem" disabled={blocked} onClick={() => void save({ pinned: !conversation.pinned }, close)}>{conversation.pinned ? 'Unpin' : 'Pin'}</button>
         <button role="menuitem" disabled={blocked} onClick={() => { setTitle(conversation.title); setView('rename'); }}>Rename</button>
-        {assistantSpace(conversation) === 'chat' && <button role="menuitem" disabled={blocked} onClick={() => { setProjectId(conversation.projectId ?? ''); setView('project'); }}><Folder size={17}/>Move to Project</button>}
+        {assistantSpace(conversation) === 'chat' && <button role="menuitem" disabled={lockedProject} onClick={() => { setOpened(projectScope(snapshot, conversation)); select(projectChoice(snapshot, conversation.projectId ?? '')); setView('project'); }}><Folder size={17}/>Move to Project</button>}
         <button role="menuitem" disabled={blocked} onClick={() => void save({ unread: !conversation.unread }, close)}>{conversation.unread ? 'Mark read' : 'Mark unread'}</button></>}
         <button role="menuitem" disabled={visibilityBlocked(!conversation.deleted && !conversation.archived)} onClick={() => void save(conversation.deleted ? { deleted: false } : { archived: !conversation.archived }, close)}><Archive size={17}/>{conversation.deleted || conversation.archived ? 'Restore chat' : 'Archive'}</button>
         {conversation.deleted && <button role="menuitem" className="chat-delete-action" disabled={busy || active || conversationWritePending(conversation)} onClick={() => setView('remove')}><Trash2 size={17}/>{removal ? 'Check removal' : 'Remove permanently'}</button>}
@@ -49,10 +54,18 @@ export function ConversationRow({ conversation, controller, snapshot, selected, 
         <p className="metadata">Saved outputs, files and memories stay separate. Native recovery, provider and offline copies may remain.</p>
         <div className="button-row"><button disabled={busy} onClick={close}>Keep chat</button><button className="chat-delete-action" disabled={busy || active} onClick={() => void remove(close)}>{busy ? 'Checking…' : removal ? 'Check removal' : 'Remove permanently'}</button></div>
         {error && <p className="field-error" role="alert">{error}</p>}
-      </div> : <form className="chat-action-form" onSubmit={event => { event.preventDefault(); void save(view === 'rename' ? { title: title.trim() } : { projectId: projectId || null }, close); }}>
+      </div> : <form className="chat-action-form" onSubmit={event => { event.preventDefault();
+        if (blocked) return;
+        if (view === 'rename') return void save({ title: title.trim() }, close);
+        if (lockedProject || opened !== projectScope(snapshot, conversation) ||
+            !validDestination(snapshot, 'chat', selection))
+          return setError('The project or chat changed. Reopen this list to continue.');
+        if (projectId === conversation.projectId) return close();
+        void save({ projectId }, close);
+      }}>
         <button type="button" className="text-button" onClick={() => setView('actions')}><ArrowLeft size={17}/>Back</button>
-        {view === 'rename' ? <label>Chat name<input autoFocus required maxLength={150} value={title} onChange={event => setTitle(event.target.value)}/></label> : <label>Project<select aria-label="Move chat to Project" value={projectId} onChange={event => setProjectId(event.target.value)}><option value="">No Project</option><ProjectOptions snapshot={snapshot} selected={projectId} space={assistantSpace(conversation)}/></select></label>}
-        <button className="primary" disabled={blocked || view === 'rename' && !title.trim()}>{busy ? 'Saving…' : view === 'rename' ? 'Save name' : 'Move chat'}</button>
+        {view === 'rename' ? <label>Chat name<input autoFocus required maxLength={150} value={title} onChange={event => setTitle(event.target.value)}/></label> : <label>Project<select aria-label="Move chat to Project" disabled={lockedProject} value={projectId ?? ''} onChange={event => select(projectChoice(snapshot, event.target.value))}><option value="">No Project</option><ProjectOptions snapshot={snapshot} selected={projectId} space={assistantSpace(conversation)}/></select></label>}
+        <button className="primary" disabled={view === 'rename' ? blocked || !title.trim() : lockedProject}>{busy ? 'Saving…' : view === 'rename' ? 'Save name' : 'Move chat'}</button>
         {error && <p className="field-error" role="alert">{error}</p>}
       </form>}
   </SidebarRow>;

@@ -24,7 +24,7 @@ test('source inspection and preview preserve current-v2, captured-v1 and origina
   const before = JSON.stringify(props);
   const current = renderToStaticMarkup(createElement(ConversationSources, props));
   const captured = renderToStaticMarkup(createElement(ConversationSources, { ...props, operationId: original.id }));
-  assert.match(current, /Current Project Version 2/); assert.match(current, /current-v2/); assert.match(current, /draft-only/); assert.doesNotMatch(current, /original-v1/);
+  assert.match(current, /Project version 2/); assert.match(current, /current-v2/); assert.match(current, /draft-only/); assert.doesNotMatch(current, /original-v1/);
   assert.match(captured, /Project version 1/); assert.match(captured, /Captured instructions/); assert.match(captured, /original-v1/); assert.doesNotMatch(captured, /current-v2|draft-only/);
   const tree = ConversationSources({ ...props, operationId: original.id });
   nodes(tree).find(node => node.props['aria-label'] === 'Preview Original Brief v1.txt').props.onClick();
@@ -32,7 +32,7 @@ test('source inspection and preview preserve current-v2, captured-v1 and origina
   assert.equal(edited, undefined); assert.equal(JSON.stringify(props), before);
   saved.projects[0].value.attachments = [];
   assert.equal(renderToStaticMarkup(createElement(ConversationSources, { ...props, operationId: original.id })), captured, 'removing a current source never changes its capture');
-  nodes(ConversationSources(props)).find(node => node.type === 'button' && node.props.children === 'Project Settings').props.onClick();
+  nodes(ConversationSources(props)).find(node => node.type === 'button' && node.props.children === 'Project settings').props.onClick();
   assert.equal(edited, 'project');
 });
 
@@ -41,7 +41,7 @@ test('missing and reserved-looking captures stay unavailable instead of substitu
   for (const operationId of ['missing-reply', 'next']) {
     const html = renderToStaticMarkup(createElement(ConversationSources, { ...props, operationId }));
     assert.match(html, /captured sources are unavailable/);
-    assert.doesNotMatch(html, /Current Project|current-v2|Project Settings/);
+    assert.doesNotMatch(html, /Current Project|current-v2|Project settings/);
   }
 });
 
@@ -92,8 +92,8 @@ test('next-message groups deduplicate sources by the send contract while preserv
   const props = { snapshot: saved, conversation, draft: { ...emptyDraft, attachments: [sharedDraft, unsupported] }, operations: [operation()], editProject() {}, openFile(value: Attachment) { selected.push(value); } };
   const selected: Attachment[] = [], before = JSON.stringify(props);
   const tree = ConversationSources(props), all = nodes(tree), html = renderToStaticMarkup(createElement(ConversationSources, props));
-  assert.match(html, /2 Of 10 Files/); assert.match(html, /1 Need Attention/); assert.match(html, /Draft Attachments/); assert.match(html, /Project Sources/);
-  const projectRows = nodes(all.find(n => n.props['aria-label'] === 'Project Sources'));
+  assert.match(html, /2 of 10 files/); assert.match(html, /1 need attention/); assert.match(html, /Draft attachments/); assert.match(html, /Project sources/);
+  const projectRows = nodes(all.find(n => n.props['aria-label'] === 'Project sources'));
   projectRows.find(n => n.type === 'button').props.onClick(); assert.equal(selected[0], sharedDraft);
   assert.equal(all.filter(n => n.type === 'button' && n.props['aria-label']?.startsWith('Preview')).length, 2);
   const original = operation(); original.context.attachments = [unsupported];
@@ -107,6 +107,33 @@ test('combined over-limit guidance counts shared duplicates only once and keeps 
   saved.projects[0].value.attachments = originals.slice(0, 6);
   const props = { snapshot: saved, conversation, draft: { ...emptyDraft, attachments: [...originals, draftFile] }, operations: [], editProject() {}, openFile() {} };
   const html = renderToStaticMarkup(createElement(ConversationSources, props));
-  assert.match(html, /11 Of 10 Files/); assert.match(html, /11 files selected/);
+  assert.match(html, /11 of 10 files/); assert.match(html, /11 files selected/);
   assert.equal(nodes(ConversationSources(props)).filter(n => n.type === 'button' && n.props['aria-label']?.startsWith('Preview')).length, 11);
+});
+
+test('clearing or switching a project cannot revive an older draft’s project files, memories or instructions', () => {
+  const saved = snapshot();
+  const memory = { revision: 1, entries: [
+    { id: 'common', text: 'Shared memory', projectId: null, revision: 1, createdAt: time, updatedAt: time },
+    { id: 'bound', text: 'Bound memory', projectId: 'project', revision: 1, createdAt: time, updatedAt: time },
+  ] };
+  const props = { snapshot: saved, memory, draft: { ...emptyDraft, projectId: 'project', attachments: [draftFile] },
+    operations: [operation()], editProject() {} };
+  const show = (chat?: Conversation, operationId?: string) =>
+    renderToStaticMarkup(createElement(ConversationSources, { ...props, conversation: chat, operationId }));
+  assert.match(show(), /Bound memory/);
+  const cleared = { ...conversation, projectId: null };
+  for (const chat of [cleared, { ...conversation, projectId: 'missing' }, { ...conversation, space: 'work' as const }]) {
+    const next = show(chat);
+    assert.match(next, /Shared memory/);
+    assert.match(next, /draft-only/);
+    assert.doesNotMatch(next, /Bound memory|current-v2|Current instructions/);
+    const historical = show(chat, 'original-reply');
+    assert.match(historical, /Captured instructions/);
+    assert.match(historical, /original-v1/);
+    assert.doesNotMatch(historical, /Shared memory|current-v2|draft-only/);
+  }
+  assert.match(show(cleared), /No project selected/);
+  saved.projects[0].value.space = 'work';
+  assert.doesNotMatch(show(), /Bound memory|current-v2|Current instructions/);
 });
