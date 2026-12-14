@@ -46,6 +46,7 @@ const loader = registerHooks({
   },
 });
 const { Workspace } = await import('../apps/client/src/App');
+const { workspaceNavigation } = await import('./workspace-navigation-fixture');
 const { SearchWorkspace, useGlobalSearch } = await import('../apps/client/src/SearchWorkspace');
 const { GeneralSettings } = await import('../apps/client/src/GeneralSettings');
 const { Dialog } = await import('../apps/client/src/ui');
@@ -77,7 +78,7 @@ function fixture(respond: (path: string, init: RequestInit) => unknown | Promise
   let fail: (key: string) => boolean = () => false, failRead: (key: string) => boolean = () => false;
   const values: Record<PropertyKey, unknown> = {
     HTMLElement: class {},
-    window: Object.assign(new EventTarget(), { innerWidth: 1280 }),
+    window: Object.assign(new EventTarget(), { innerWidth: 1280, matchMedia: (query: string) => matchMedia(query) }),
     document: Object.assign(new EventTarget(), { hidden: false, documentElement: { dataset: {} }, querySelector: () => null, activeElement: null }),
     matchMedia: (query: string) => query === '(max-width: 1150px)' ? {
       get matches() { return searchWidth <= 1150; },
@@ -110,7 +111,7 @@ function fixture(respond: (path: string, init: RequestInit) => unknown | Promise
     };
     owners.push(owner); return owner;
   }
-  return { storage, calls, mount, resize(width: number) { searchWidth = width; for (const listener of mediaListeners) listener(); }, refuse: (check: typeof fail) => { fail = check; }, refuseRead: (check: typeof failRead) => { failRead = check; }, close() { owners.reverse().forEach(owner => owner.close()); for (const [key, descriptor] of originals) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); Reflect.deleteProperty(globalThis, symbol); } };
+  return { storage, calls, mount, navigate: workspaceNavigation(mount), resize(width: number) { searchWidth = width; for (const listener of mediaListeners) listener(); }, refuse: (check: typeof fail) => { fail = check; }, refuseRead: (check: typeof failRead) => { failRead = check; }, close() { owners.reverse().forEach(owner => owner.close()); for (const [key, descriptor] of originals) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); Reflect.deleteProperty(globalThis, symbol); } };
 }
 const appProps = (data = snapshot()) => ({ snapshot: data, online: true, refresh: async () => {}, reconnect: async () => {}, dismissFrontendUpdate() {} });
 // Commit actual component refs to small focus/scroll hosts. These exercise the
@@ -153,7 +154,7 @@ async function select(app: ReturnType<ReturnType<typeof fixture>['mount']>, targ
 const generalElement = (node: any) => nodes(node.props.general).find(child =>
   typeof child.props.saveShared === 'function' && typeof child.props.onDraftState === 'function' && child.props.currentLayout);
 async function settingsSearch(f: ReturnType<typeof fixture>) {
-  const app = f.mount(Workspace, appProps()); await app.flush(); app.button('Settings').props.onClick(); await app.flush();
+  const app = f.mount(Workspace, appProps()); await app.flush(); await f.navigate(app, 'Settings');
   const settings = app.find(generalElement);
   const general = f.mount(GeneralSettings, generalElement(settings).props); await general.flush();
   general.find(node => node.props['aria-label'] === 'Color Theme').props.onChange({ target: { value: 'dark' } }); await general.flush(); await app.flush();
@@ -246,7 +247,7 @@ test('failed Search close never publishes a prepared restoration to the still-mo
   try {
     const index = recordIndexKey(scope.deviceId, 'contact', scope.windowId);
     f.storage.set(index, JSON.stringify({ selected: 'contact:first', drafts: ['contact:unsaved'], editing: true }));
-    const app = f.mount(Workspace, appProps()); await app.flush(); app.button('Contacts').props.onClick(); await app.flush();
+    const app = f.mount(Workspace, appProps()); await app.flush(); await f.navigate(app, 'Contacts');
     app.button('Search saved work').props.onClick(); await app.flush();
     const target: SearchTarget = { kind: 'contact', id: 'contact:second', revision: 2 }; await select(app, target);
     searchElement(app).props.open(target); await app.flush(); app.button('Back To Search').props.onClick(); await app.flush();
@@ -510,17 +511,17 @@ test('actual failed Team room writing refuses module and global Search departure
   const hubState = { observedAt: 1, runtimeReady: false, runtimeReason: 'Disconnected fixture', agents: [], roster: [], layout: { version: 1, revision: 1, rooms: [], placements: {}, previousPlacements: {} }, total: 0, nextCursor: null, activeAgentId: null };
   const f = fixture(path => path.includes('agents/hub') ? hubState : path.includes('agents/meetings') ? { current: null, history: [] } : { epoch: scope.epoch, items: [], collections: [], resources: [], ideaPreferences: { revision: 0, saved: [], hidden: [] } });
   try {
-    const app = f.mount(Workspace, appProps()); await app.flush(); app.button('Agents').props.onClick(); await app.flush(); assert.equal(currentRoute(app), 'agents');
+    const app = f.mount(Workspace, appProps()); await app.flush(); await f.navigate(app, 'Agents'); assert.equal(currentRoute(app), 'agents');
     const hub = f.mount(AgentHub, { snapshot: snapshot(), presentation: 'hub', setPresentation() {}, manage() {}, unfinished: [], openAgent() {}, assignWork() {}, openPlan() {}, openRoutine() {}, openContent() {}, editTask() {} }); await hub.flush();
     hub.button('Add Room').props.onClick(); await hub.flush();
     const key = `e3:hub:${scope.epoch}:${scope.deviceId}:${scope.windowId}:room-form`; f.refuse(value => value === key);
     hub.find(node => node.type === 'input' && node.props.value === 'Private office').props.onChange({ target: { value: 'Keep original room writing 雪' } }); await hub.flush();
     app.button('Search saved work').props.onClick(); await app.flush(); assert.equal(currentRoute(app), 'agents'); assert.equal(f.storage.has(searchKey(scope)), false);
-    app.button('Home').props.onClick(); await app.flush(); assert.equal(currentRoute(app), 'agents');
+    await f.navigate(app, 'Home'); assert.equal(currentRoute(app), 'agents');
     assert.ok(hub.find(node => node.type === 'input' && node.props.value === 'Keep original room writing 雪'));
     f.refuse(() => false); hub.button('Retry Keeping Writing').props.onClick(); await hub.flush();
-    app.button('Home').props.onClick(); await app.flush(); assert.equal(currentRoute(app), 'home');
-    app.button('Agents').props.onClick(); await app.flush(); app.button('Search saved work').props.onClick(); await app.flush(); assert.equal(currentRoute(app), 'search');
+    await f.navigate(app, 'Home'); assert.equal(currentRoute(app), 'home');
+    await f.navigate(app, 'Agents'); app.button('Search saved work').props.onClick(); await app.flush(); assert.equal(currentRoute(app), 'search');
     assert.equal(JSON.parse(f.storage.get(key)!).name, 'Keep original room writing 雪'); assert.ok(f.calls.every(call => call.init.method === 'GET'));
   } finally { f.close(); }
 });

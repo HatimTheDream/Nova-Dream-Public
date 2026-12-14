@@ -1,3 +1,10 @@
+## [2.35.0] - 2026-12-14 · Nova Dream 4.0 — Pick Up
+
+- Choose Ask Nova on a saved task to draft a first step or plan. Include notes only when you choose, undo the insertion and review the message before sending.
+- When browser storage fills up, keep unsaved writing visible with one warning. Retry save before sending a new message.
+- Return to the saved task from its conversation. A matching reply can restore the shortcut after an interrupted confirmation.
+- Start with a lighter Today and blank Chat. Inbox still prepares recent mail in the background. The reader, reminder controls and formatted answers load when needed.
+
 ## [2.34.0] - 2026-12-14 · Nova Dream 4.0 — Quick Switch
 
 - See section names in the phone dock. Tap the current section to switch or edit the order without dragging. Keep your place when resizing the window.

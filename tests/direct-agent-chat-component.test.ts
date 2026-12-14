@@ -49,6 +49,7 @@ const loader = registerHooks({
   },
 });
 const { Workspace } = await import('../apps/client/src/App');
+const { workspaceNavigation } = await import('./workspace-navigation-fixture');
 const { ConversationHeaderTools } = await import('../apps/client/src/ConversationHeaderTools');
 const { registerAssistantDraftNavigation } = await import('../apps/client/src/assistant-draft-navigation');
 const { SearchWorkspace, useGlobalSearch } = await import('../apps/client/src/SearchWorkspace');
@@ -88,7 +89,7 @@ function fixture(respond: (path: string, init: RequestInit) => unknown | Promise
   const storage = new Map<string, string>(), calls: { path: string; init: RequestInit }[] = [], owners: { close(): void }[] = [];
   let fail: (key: string) => boolean = () => false, failRead: (key: string) => boolean = () => false;
   const values: Record<PropertyKey, unknown> = {
-    window: Object.assign(new EventTarget(), { innerWidth: 1280 }),
+    window: Object.assign(new EventTarget(), { innerWidth: 1280, matchMedia: (query: string) => matchMedia(query) }),
     document: Object.assign(new EventTarget(), { hidden: false, documentElement: { dataset: {} }, querySelector: () => null, activeElement: null, getElementById: () => null }),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     HTMLElement: class HTMLElement {},
@@ -118,7 +119,7 @@ function fixture(respond: (path: string, init: RequestInit) => unknown | Promise
     };
     owners.push(owner); return owner;
   }
-  return { storage, calls, mount, refuse: (check: typeof fail) => { fail = check; }, refuseRead: (check: typeof failRead) => { failRead = check; }, close() { owners.reverse().forEach(owner => owner.close()); for (const [key, descriptor] of originals) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); Reflect.deleteProperty(globalThis, symbol); } };
+  return { storage, calls, mount, navigate: workspaceNavigation(mount), refuse: (check: typeof fail) => { fail = check; }, refuseRead: (check: typeof failRead) => { failRead = check; }, close() { owners.reverse().forEach(owner => owner.close()); for (const [key, descriptor] of originals) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); Reflect.deleteProperty(globalThis, symbol); } };
 }
 const appProps = (data = snapshot()) => ({ snapshot: data, online: true, refresh: async () => {}, reconnect: async () => {}, dismissFrontendUpdate() {} });
 const currentRoute = (app: ReturnType<ReturnType<typeof fixture>['mount']>) => app.find(node => node.props['data-route']).props['data-route'];
@@ -272,7 +273,7 @@ test('actual App guarded entry and return preserve exact token and refuse destin
     controller.selectedId = id; return true;
   };
   try {
-    const app = f.mount(Workspace, appProps(data)); await app.flush(); app.button('Agents').props.onClick(); await app.flush();
+    const app = f.mount(Workspace, appProps(data)); await app.flush(); await f.navigate(app, 'Agents');
     const page = () => app.find(node => node.props.page === 'agents' && node.props.openAgentChat);
     const viewKey = `e3:direct-chat-view:${scope.epoch}:${scope.deviceId}:${scope.windowId}`;
     f.refuse(key => key === viewKey); assert.equal(page().props.openAgentChat(recipient.agentId, recipient.agentRevision), false); await app.flush();
@@ -296,14 +297,14 @@ test('Content source refusal leaves no deferred Assistant target and admitted op
   let allowed = false, release = () => {};
   const source = { conversationId: randomUUID(), nativeId: randomUUID(), messageId: 'original-message', messageHash: 'a'.repeat(64) };
   try {
-    const app = f.mount(Workspace, appProps()); await app.flush(); app.button('Content').props.onClick(); await app.flush();
+    const app = f.mount(Workspace, appProps()); await app.flush(); await f.navigate(app, 'Content');
     release = registerRecordDraftNavigation(() => allowed);
     app.find(n => n.props.page === 'content').props.openSource(source); await app.flush();
     assert.equal(currentRoute(app), 'content');
-    allowed = true; app.button('Assistant').props.onClick(); await app.flush();
+    allowed = true; await f.navigate(app, 'Assistant');
     assert.equal(app.find(n => n.props.controller === controller && n.props.contentActions).props.sourceRequest, null,
       'a refused source must not appear when Assistant is opened later for unrelated work');
-    app.button('Content').props.onClick(); await app.flush();
+    await f.navigate(app, 'Content');
     app.find(n => n.props.page === 'content').props.openSource(source); await app.flush();
     assert.equal(currentRoute(app), 'assistant');
     assert.deepEqual(app.find(n => n.props.controller === controller && n.props.contentActions).props.sourceRequest.target,
@@ -316,14 +317,14 @@ test('Content opening refusal leaves no deferred record selection after the writ
   const f = fixture(), controller = directController(), restore = installController(controller);
   let allowed = false, release = () => {};
   try {
-    const app = f.mount(Workspace, appProps()); await app.flush(); app.button('Assistant').props.onClick(); await app.flush();
+    const app = f.mount(Workspace, appProps()); await app.flush(); await f.navigate(app, 'Assistant');
     release = registerRecordDraftNavigation(() => allowed);
     app.find(n => n.props.controller === controller && n.props.contentActions).props.contentActions.openContent('content:refused'); await app.flush();
     assert.equal(currentRoute(app), 'assistant');
-    allowed = true; app.button('Content').props.onClick(); await app.flush();
+    allowed = true; await f.navigate(app, 'Content');
     assert.equal(app.find(n => n.props.page === 'content').props.target, null,
       'an unrelated later Content visit must keep its existing selection');
-    app.button('Assistant').props.onClick(); await app.flush();
+    await f.navigate(app, 'Assistant');
     app.find(n => n.props.controller === controller && n.props.contentActions).props.contentActions.openContent('content:admitted'); await app.flush();
     assert.equal(currentRoute(app), 'content');
     assert.equal(app.find(n => n.props.page === 'content').props.target.id, 'content:admitted');
@@ -345,7 +346,7 @@ test('Assign Work keeps the exact direct chat, starts only an empty brief and re
   const unregister = registerAssistantDraftNavigation(() => kept);
   try {
     kept = true;
-    const app = f.mount(Workspace, appProps(data));await app.flush();app.button('Assistant').props.onClick();await app.flush();
+    const app = f.mount(Workspace, appProps(data)); await app.flush(); await f.navigate(app, 'Assistant');
     const assign = app.find(node => node.props.assignFromChat).props.assignFromChat;
     const status = f.mount(DirectAgentStatus, { conversation: row, snapshot: data, controller, scope, assign });await status.flush();
     kept = false;status.button('Assign Work').props.onClick();await app.flush();
@@ -400,7 +401,7 @@ test('a reviewed direct assignment carries only the selected owner text into a n
   f.storage.set(previous, earlier);
   try {
     const app = f.mount(Workspace, appProps(data)); await app.flush();
-    app.button('Assistant').props.onClick(); await app.flush();
+    await f.navigate(app, 'Assistant');
     const assign = app.find(node => node.props.assignFromChat).props.assignFromChat;
     const status = f.mount(DirectAgentStatus, { conversation: row, snapshot: data, controller, scope, assign });
     await status.flush(); status.button('Assign Work').props.onClick(); await status.flush();
@@ -517,9 +518,9 @@ test('an old Team callback cannot bypass the current Settings writing owner', as
   const restore = installController(directController()), f = fixture();
   try {
     const app = f.mount(Workspace, appProps(directSnapshot())); await app.flush();
-    app.button('Agents').props.onClick(); await app.flush();
+    await f.navigate(app, 'Agents');
     const oldOpen = app.find(node => node.props.page === 'agents' && node.props.openAgentChat).props.openAgentChat;
-    app.button('Settings').props.onClick(); await app.flush();
+    await f.navigate(app, 'Settings');
     const settings = app.find(node => nodes(node.props.general).some(isGeneralSettings));
     const general = f.mount(GeneralSettings, nodes(settings.props.general).find(isGeneralSettings).props); await general.flush();
     general.find(node => node.props['aria-label'] === 'Color Theme').props.onChange({ target: { value: 'dark' } }); await general.flush(); await app.flush();
@@ -563,7 +564,7 @@ test('Assistant-origin Back restores the exact previous conversation and refuses
   controller.selectDirect = (id: string, view: any) => controller.selectRetained(id, 'chat', view);
   try {
     f.storage.set(`e3:conversation:${scope.deviceId}`, JSON.stringify(ordinary.id)); f.storage.set(`e3:assistant-space:${scope.epoch}:${scope.deviceId}`, '"chat"');
-    const app = f.mount(Workspace, appProps(data)); await app.flush(); app.button('Assistant').props.onClick(); await app.flush();
+    const app = f.mount(Workspace, appProps(data)); await app.flush(); await f.navigate(app, 'Assistant');
     const assistant = () => app.find(node => node.props.controller === controller && node.props.openAgentChat);
     assistant().props.openAgentChat(recipient.agentId, recipient.agentRevision); await app.flush();
     app.find(isDirectChooser).props.open(direct); await app.flush();
@@ -603,7 +604,7 @@ test('actual controller reload selects the original chat after a refused rollbac
 test('Setup round trip keeps the exact Assistant mounted, retains sections and never sends the draft', async () => {
   const f = fixture(), controller = { ...directController(), selectedId: 'original', space: 'work' }, restore = installController(controller);
   try {
-    const app = f.mount(Workspace, appProps()); await app.flush(); app.button('Assistant').props.onClick(); await app.flush();
+    const app = f.mount(Workspace, appProps()); await app.flush(); await f.navigate(app, 'Assistant');
     const assistant = () => app.find(n => n.props.controller === controller && n.props.contentActions);
     const before = assistant(); before.props.openSettings('accounts'); await app.flush();
     assert.equal(currentRoute(app), 'settings'); assert.equal(assistant().type, before.type); assert.equal(assistant().key, before.key);
@@ -616,7 +617,7 @@ test('Setup round trip keeps the exact Assistant mounted, retains sections and n
     assert.equal(JSON.parse(raw).section, 'phone');
     settings().props.returnTo.open(); await app.flush(); assert.equal(currentRoute(app), 'assistant');
     assert.equal(assistant().key, before.key); assert.equal(controller.selectedId, 'original'); assert.equal(controller.space, 'work');
-    app.button('Home').props.onClick(); await app.flush(); before.props.openSettings('accounts'); await app.flush();
+    await f.navigate(app, 'Home'); before.props.openSettings('accounts'); await app.flush();
     assert.equal(currentRoute(app), 'home', 'A retired Assistant callback cannot replace the current route');
     assert.deepEqual(postCalls(f), []);
   } finally { f.close(); restore(); }
@@ -626,7 +627,7 @@ test('Setup departure refuses failed writing retention or return metadata and ke
   const f = fixture(), controller = directController(), restore = installController(controller);
   let unregister = () => {};
   try {
-    const app = f.mount(Workspace, appProps()); await app.flush(); app.button('Assistant').props.onClick(); await app.flush();
+    const app = f.mount(Workspace, appProps()); await app.flush(); await f.navigate(app, 'Assistant');
     const assistant = () => app.find(n => n.props.controller === controller && n.props.contentActions);
     unregister = registerAssistantDraftNavigation(() => false);
     assistant().props.openSettings('accounts'); await app.flush(); assert.equal(currentRoute(app), 'assistant');
@@ -640,7 +641,7 @@ test('Setup departure refuses failed writing retention or return metadata and ke
 test('Reload reopens the original setup section; a mismatched conversation cannot silently become Back', async () => {
   const f = fixture(), controller = { ...directController(), selectedId: 'original', space: 'chat' }, restore = installController(controller);
   try {
-    const app = f.mount(Workspace, appProps()); await app.flush(); app.button('Assistant').props.onClick(); await app.flush();
+    const app = f.mount(Workspace, appProps()); await app.flush(); await f.navigate(app, 'Assistant');
     app.find(n => n.props.controller === controller && n.props.contentActions).props.openSettings('accounts'); await app.flush(); app.close();
     const restored = f.mount(Workspace, appProps()); await restored.flush(); assert.equal(currentRoute(restored), 'settings');
     const settings = restored.find(n => n.props.selected && n.props.select && n.props.general); assert.equal(settings.props.selected, 'accounts');

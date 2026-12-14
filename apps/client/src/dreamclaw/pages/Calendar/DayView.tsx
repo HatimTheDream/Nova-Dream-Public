@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { useMemo, useRef, useEffect, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { calendarLabel as t } from '@dreamclaw/calendar-i18n';
 import { useCalendarStore } from '@dreamclaw/stores/calendarStore';
 import { EventCard } from './EventCard';
 import {
@@ -20,7 +20,6 @@ interface DayViewProps {
 const HOUR_HEIGHT = 64;
 
 export function DayView({ onEventClick }: DayViewProps) {
-  const { t } = useTranslation();
   const { selectedDate, events, operationalEvents, settings, filter } = useCalendarStore();
 
   const scrollRef = useRef<HTMLDivElement>(null);

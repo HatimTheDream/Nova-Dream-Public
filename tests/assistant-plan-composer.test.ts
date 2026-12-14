@@ -92,7 +92,7 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
   t.after(() => { for (const [key, descriptor] of originals) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); } });
   const controller = { space: 'chat', selectedId: kind === 'new' ? undefined : conversation.id, conversation: kind === 'new' ? undefined : conversation, conversations: kind === 'new' ? [] : [conversation], statusRead: 'ready', connection: { state: 'ready', generation: 'generation', methods: ['sessions.goal.update', 'sessions.describe'], grantedScopes: ['operator.write'] }, operations: kind === 'queue' ? [{ id: 'active', conversationId: conversation.id, nativeId: 'native', nativeRunId: 'run', state: 'running', context: { project: null, attachments: [], draftId: 'draft:device:conversation', draftRevision: 1, digest: 'context', workMode: mode }, createdAt: time, updatedAt: time }] : [], models: [], outputs: [], queue: [], pins: [], removals: [], plans: plan ? [plan] : [], select() { return true; }, create: async () => conversation, refresh: async () => {}, loadHistory: async () => {} };
   if (plan) Object.assign(controller, { history: { nativeId: 'native', messages: [], hasMore: false, hasNewer: false } });
-  const props = { appIcon: 'red', snapshot: { epoch: 'epoch', deviceId: 'device', projects: [], drafts: [], records: {} }, legacyJournal: journal, controller, voice: { subscribe: () => () => {}, getSnapshot: () => ({ phase: 'idle', turns: [] }) }, contentActions: {}, refreshWorkspace: async () => {}, openSettings() {}, newProject() {}, editProject() {} } as any;
+  const props = { appIcon: 'red', snapshot: { epoch: 'epoch', deviceId: 'device', projects: [], drafts: [], records: {}, capabilities: { assistant: true, voice: false, reason: 'Local composer fixture' } }, legacyJournal: journal, controller, voice: { subscribe: () => () => {}, getSnapshot: () => ({ phase: 'idle', turns: [] }) }, contentActions: {}, refreshWorkspace: async () => {}, openSettings() {}, newProject() {}, editProject() {} } as any;
   // Obtain the Editor through its public parent, then provide the retained journal
   // directly so edits arriving while a request is in flight can be exercised.
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: { index: 0, values: [] } });
@@ -119,12 +119,14 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
     selectMode(mode: WorkMode) { const option = modeOptions().find(node => node.key === mode); assert.ok(option); assert.equal(option.props.disabled, false); option.props.onClick(); },
     remount() { state.values = []; state.index = 0; return render(); },
     openCreated() { currentDraftId = 'draft:device:conversation'; const saved = savedDrafts.get(currentDraftId); assert.ok(saved); draft = structuredClone(saved); journal.revision = 2; Object.assign(controller, { selectedId: conversation.id, conversation, conversations: [conversation] }); state.values = []; state.index = 0; return render(); },
+    endReply() { controller.operations = []; },
     beginReply() { controller.operations = [{ id: 'active', conversationId: conversation.id, nativeId: 'native', nativeRunId: 'run', state: 'running', context: { project: null, attachments: [], draftId: currentDraftId, draftRevision: 1, digest: 'context', workMode: mode }, createdAt: time, updatedAt: time }]; },
     async send(steer = false) { const button = nodes(render()).find(node => node.type === 'button' && (steer ? node.props.children === 'Steer current reply' : node.props['aria-label'] === (controller.operations.length ? 'Queue message' : 'Send message'))); assert.ok(button); assert.equal(button.props.disabled, false); button.props.onClick(); await settle(); },
     async finish(outcome: typeof admission) { admission = outcome; release(); await settle(); },
     retry() { admission = 'pending'; gate = new Promise<void>(resolve => { release = resolve; }); },
     edit(update: Partial<Draft>) { journal.change(value => ({ ...value, ...update })); },
     fillStorage() { storageFull = true; },
+    draftStorageError(value: boolean) { Object.assign(journal, { dirty: true, storageError: value }); },
     failHistory() { Object.assign(controller, { history: undefined, historyError: 'Transcript is temporarily unavailable.' }); },
   };
 }
@@ -320,6 +322,43 @@ for (const mode of featureModes) {
     assert.notEqual(f.calls[1].body.requestId, f.calls[0].body.requestId);
     assert.equal(f.submitted[1].workMode ?? 'chat', 'chat'); assert.equal(f.submitted[1].text, 'A new ordinary message.');
     await f.finish('accepted'); assertConsumed(f); assert.equal(f.draft.text, '');
+  });
+}
+
+for (const kind of ['new', 'existing', 'queue'] as const) {
+  test(`an unsaved ${kind} draft blocks fresh dispatch immediately and can recover`, async t => {
+    const f = fixture(t, kind, false, undefined, 'chat');
+    f.draftStorageError(true);
+    const label = kind === 'queue' ? 'Queue message' : 'Send message';
+    const button = nodes(f.render()).find(node => node.props['aria-label'] === label);
+    assert.ok(button?.props.disabled);
+    await button.props.onClick();
+    await settle();
+    assert.equal(f.calls.length, 0);
+    assert.equal(f.submitted.length, 0);
+    assert.equal(f.draft.text, f.captured.text);
+    f.draftStorageError(false);
+    await f.send();
+    assert.equal(f.submitted.length, 1);
+    await f.finish('accepted');
+  });
+}
+
+for (const kind of ['existing', 'queue', 'steer'] as const) {
+  test(`a retained ${kind} receipt stays reachable while newer writing is unsaved`, async t => {
+    const f = fixture(t, kind === 'steer' ? 'queue' : kind, false, undefined, 'research');
+    await f.send(kind === 'steer');
+    await f.finish('unknown');
+    const original = structuredClone(f.calls[0]);
+    f.edit({ text: 'Newer unsaved writing.' });
+    f.draftStorageError(true);
+    if (kind === 'queue') f.endReply();
+    if (kind === 'existing') f.beginReply();
+    f.retry();
+    await f.send(kind === 'steer');
+    await f.finish('accepted');
+    assert.deepEqual(f.calls[1], original);
+    assert.equal(f.draft.text, 'Newer unsaved writing.');
   });
 }
 

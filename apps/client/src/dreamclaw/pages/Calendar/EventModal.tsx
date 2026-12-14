@@ -6,7 +6,7 @@ import { CalendarMailSource } from '../../../CalendarMailSource';
 
 import { useState, useEffect, useMemo, useRef, useId, Children, cloneElement, isValidElement } from 'react';
 import { createPortal } from 'react-dom';
-import { useTranslation } from 'react-i18next';
+import { calendarLabel as t } from '@dreamclaw/calendar-i18n';
 import { useCalendarHost, useCalendarEditor } from '@dreamclaw/stores/calendarStore';
 import { formForDraft, providerDraftLocked } from '@dreamclaw/calendar-editor';
 import type { OriginalCalendarForm } from '../../../calendar-edit';
@@ -79,7 +79,6 @@ const RECURRENCE_KEYS: Record<string, string> = {
 };
 
 export function EventModal({ onClose, initialDate, editEvent, backToReminders }: EventModalProps) {
-  const { t } = useTranslation();
   const host = useCalendarHost();
   const editor = useCalendarEditor();
   const navigate = host.navigate;

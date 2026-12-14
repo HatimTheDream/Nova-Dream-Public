@@ -11,7 +11,6 @@ import { readReminderView, reminderViewKey, type ReminderReturn } from './remind
 import { retainedWindowId } from './useWorkspace';
 import type {LocalCalendarDetail} from '../../../packages/domain/calendar';
 import { useEffect, useRef, useState } from 'react';
-import { I18nextProvider } from 'react-i18next';
 import type { Entity, Snapshot, Task } from '../../../packages/domain/contracts';
 import { dayInZone } from '../../../packages/domain/tasks';
 import { calendarWindowIdentity, preparedCalendarWindow } from './calendar-window';
@@ -20,7 +19,6 @@ import { startPolling } from './polling';
 import CalendarPage from './dreamclaw/pages/Calendar';
 import { CalendarStoreProvider, createCalendarStore } from './dreamclaw/stores/calendarStore';
 import { createCalendarHost } from './dreamclaw/calendar-host';
-import { calendarI18n, calendarI18nReady } from './dreamclaw/calendar-i18n';
 import type { CalendarFilter, CalendarSettings } from './dreamclaw/pages/Calendar/calendarTypes';
 import { useStore } from 'zustand';
 import { CalendarEditScope, ProviderCalendarEditScope } from './CalendarEditScope';
@@ -33,7 +31,7 @@ type Props = { snapshot: Snapshot; online: boolean; refresh(): Promise<void>; ed
 type View = { day: string; view: CalendarSettings['defaultView']; filter?: CalendarFilter };
 export default function OriginalCalendar(props: Props) {
   const [identity, setIdentity] = useState(preparedCalendarWindow);
-  useEffect(() => { let live = true; void Promise.all([calendarWindowIdentity(), calendarI18nReady]).then(([identity]) => { if (live) setIdentity(identity); }); return () => { live = false; }; }, []);
+  useEffect(() => { let live = true; void calendarWindowIdentity().then(identity => { if (live) setIdentity(identity); }); return () => { live = false; }; }, []);
   return identity ? <ConnectedCalendar key={`${props.snapshot.deviceId}:${identity.id}:${props.snapshot.epoch}:${props.snapshot.layout.value.timezone}`} {...props} windowId={identity.id} previousWindowId={identity.previous}/> : <main className="page-scroll"><LoadingRing label="Opening your calendar…"/></main>;
 }
 function ConnectedCalendar({ snapshot, windowId, previousWindowId, refresh, editTask, openSettings, openInbox, openContent, editRoutine, reminderReturn, canReturnToReminders, returnToReminders }: Props & { windowId: string; previousWindowId?: string }) {
@@ -97,7 +95,7 @@ function ConnectedCalendar({ snapshot, windowId, previousWindowId, refresh, edit
     if (!reminderReturn || !canReturnToReminders?.(reminderReturn, backToReminders)) return;
     if (store.getState().host.editor.getState().closeRetained()) returnToReminders?.(reminderReturn);
   };
-  return <I18nextProvider i18n={calendarI18n}><CalendarStoreProvider store={store}><div className="dreamclaw-module calendar-module"><CalendarAccountSetup openSettings={openSettings}/>{targetError&&<div className="calendar-target-error" role="alert"><span>{targetError}</span><button onClick={()=>setTargetAttempt(value=>value+1)}>Retry opening event</button></div>}{reminderReturn && <div className="calendar-target-error"><button onClick={backToReminders}>Back To Reminders</button></div>}<CalendarPage backToReminders={reminderReturn ? backToReminders : undefined}/></div>{eventTask && <CalendarTaskEditor key={eventTask.row.key} row={eventTask.row} record={latestCalendarCompletion(calendarCompletionTarget(eventTask.row.event), snapshot.calendarCompletions ?? [], confirmedCompletions)} snapshot={snapshot} range={eventTask.state.range} generation={eventTask.state.sources.find(source => source.id === eventTask.row.event.sourceId)?.generation} close={() => setEventTask(null)} saved={record => { setConfirmedCompletions(current => [...current.filter(item => item.key !== record.key), record]); setEventTask(null); void refresh(); void store.getState().loadMonth(undefined, { background: true }); }} openCalendar={() => { const original = eventTask.original; setEventTask(null); store.getState().host.editor.getState().begin(original); }}/>}<ScopeChoice host={store.getState().host} epoch={snapshot.epoch} backToReminders={reminderReturn ? backToReminders : undefined}/></CalendarStoreProvider></I18nextProvider>;
+  return <CalendarStoreProvider store={store}><div className="dreamclaw-module calendar-module"><CalendarAccountSetup openSettings={openSettings}/>{targetError&&<div className="calendar-target-error" role="alert"><span>{targetError}</span><button onClick={()=>setTargetAttempt(value=>value+1)}>Retry opening event</button></div>}{reminderReturn && <div className="calendar-target-error"><button onClick={backToReminders}>Back To Reminders</button></div>}<CalendarPage backToReminders={reminderReturn ? backToReminders : undefined}/></div>{eventTask && <CalendarTaskEditor key={eventTask.row.key} row={eventTask.row} record={latestCalendarCompletion(calendarCompletionTarget(eventTask.row.event), snapshot.calendarCompletions ?? [], confirmedCompletions)} snapshot={snapshot} range={eventTask.state.range} generation={eventTask.state.sources.find(source => source.id === eventTask.row.event.sourceId)?.generation} close={() => setEventTask(null)} saved={record => { setConfirmedCompletions(current => [...current.filter(item => item.key !== record.key), record]); setEventTask(null); void refresh(); void store.getState().loadMonth(undefined, { background: true }); }} openCalendar={() => { const original = eventTask.original; setEventTask(null); store.getState().host.editor.getState().begin(original); }}/>}<ScopeChoice host={store.getState().host} epoch={snapshot.epoch} backToReminders={reminderReturn ? backToReminders : undefined}/></CalendarStoreProvider>;
 }
 function ScopeChoice({ host, epoch, backToReminders }: { host: CalendarHost; epoch: string; backToReminders?: () => void }) {
   const editor = useStore(host.editor);

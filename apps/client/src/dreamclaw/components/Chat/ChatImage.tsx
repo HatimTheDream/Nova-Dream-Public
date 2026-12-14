@@ -1,8 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
-import { useTranslation } from 'react-i18next';
 import { Download, X, ZoomIn, ZoomOut, RotateCw } from '@dreamclaw/components/icons';
 import { saveInboxImage } from '../../inbox-host';
-import { inboxI18n } from '../../inbox-i18n';
+import { inboxLabel as t } from '../../inbox-i18n';
 
 // ═══════════════════════════════════════════════════════════
 // Original ImageLightbox extraction — verified Inbox attachment bytes only.
@@ -45,7 +44,6 @@ interface LightboxProps {
 }
 
 export function ImageLightbox({ src, alt, onClose }: LightboxProps) {
-  const { t } = useTranslation(undefined, { i18n: inboxI18n });
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [dragging, setDragging] = useState(false);

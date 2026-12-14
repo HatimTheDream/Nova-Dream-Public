@@ -1,14 +1,14 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { AssistantPlan, PlanProposal } from '../../../packages/domain/assistant-plan';
 import type { PlanReviewController } from './plan-review-state';
-import { ReplyMarkdown } from './dreamclaw/components/Chat/ReplyMarkdown';
+import { ReplyText } from './ReplyText';
 import { ArrowRight, ArrowUp, ChevronDown, List, PanelRight, X } from './icons';
 import { Edit3 } from './dreamclaw/components/icons';
 import './plan-review.css';
 
 function ProposalBody({ proposal, preview = false }: { proposal: PlanProposal; preview?: boolean }) {
   const shorten = (text: string, max: number) => text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
-  return <><h3>{proposal.title}</h3><ReplyMarkdown text={preview ? shorten(proposal.summary, 420) : proposal.summary}/><ol>{(preview ? proposal.steps.slice(0, 3) : proposal.steps).map((step, index) => <li key={index}>{preview ? shorten(step, 180) : step}</li>)}</ol>{!preview && <>{!!proposal.assumptions.length && <><h4>Assumptions</h4><ul>{proposal.assumptions.map((text, index) => <li key={index}>{text}</li>)}</ul></>}<h4>Verification</h4><ul>{proposal.verification.map((text, index) => <li key={index}>{text}</li>)}</ul></>}</>;
+  return <><h3>{proposal.title}</h3><ReplyText role="assistant" text={preview ? shorten(proposal.summary, 420) : proposal.summary}/><ol>{(preview ? proposal.steps.slice(0, 3) : proposal.steps).map((step, index) => <li key={index}>{preview ? shorten(step, 180) : step}</li>)}</ol>{!preview && <>{!!proposal.assumptions.length && <><h4>Assumptions</h4><ul>{proposal.assumptions.map((text, index) => <li key={index}>{text}</li>)}</ul></>}<h4>Verification</h4><ul>{proposal.verification.map((text, index) => <li key={index}>{text}</li>)}</ul></>}</>;
 }
 
 /** Read-only document. Viewing a saved version never changes the approval target. */

@@ -4,8 +4,6 @@ import { registerHooks } from 'node:module';
 import { Children, createElement, isValidElement, type ReactNode, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Parser } from 'htmlparser2';
-import { createInstance } from 'i18next';
-import { I18nextProvider } from 'react-i18next';
 import { createStore } from 'zustand/vanilla';
 import { HomeAppointmentContent } from '../apps/client/src/HomeAppointmentWidget';
 import type { CalendarState } from '../packages/domain/calendar';
@@ -21,8 +19,6 @@ const { MonthView } = await import('../apps/client/src/dreamclaw/pages/Calendar/
 const { WeekView } = await import('../apps/client/src/dreamclaw/pages/Calendar/WeekView');
 const { default: CalendarPage } = await import('../apps/client/src/dreamclaw/pages/Calendar/index');
 styles.deregister();
-const i18n = createInstance();
-await i18n.init({ lng: 'en', resources: { en: { translation: {} } } });
 
 type Node = { tag: string; attrs: Record<string, string>; parent?: Node; text: string };
 function nodes(markup: string) {
@@ -104,7 +100,7 @@ function calendarFixture(weekStartDay: 0 | 1 = 0, draft?: EventDraft) {
   const store = createCalendarStore(host, { date, view: 'month', timezone: 'UTC', filter: DEFAULT_FILTER });
   // The server snapshot is captured at store creation, so update the shared settings fixture.
   store.getState().settings.weekStartDay = weekStartDay;
-  const render = (child: ReactNode) => renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement(CalendarStoreProvider, { store, children: child })));
+  const render = (child: ReactNode) => renderToStaticMarkup(createElement(CalendarStoreProvider, { store, children: child }));
   return { render, event };
 }
 

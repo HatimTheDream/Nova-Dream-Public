@@ -2,7 +2,7 @@
 // ReminderBadge — Cron job status indicator for events
 // ═══════════════════════════════════════════════════════════
 
-import { useTranslation } from 'react-i18next';
+import { calendarLabel as t } from '@dreamclaw/calendar-i18n';
 import { CheckCircle, Circle, CircleAlert, Clock, type IconParkIconComponent, type IconParkTone } from '@dreamclaw/components/icons';
 import type { ReminderStatus } from './calendarTypes';
 
@@ -25,7 +25,6 @@ const STATUS_CONFIG: Record<ReminderStatus, { icon: IconParkIconComponent; tone:
 };
 
 export function ReminderBadge({ status, size = 'md' }: ReminderBadgeProps) {
-  const { t } = useTranslation();
 
   if (status === 'none') return null;
 

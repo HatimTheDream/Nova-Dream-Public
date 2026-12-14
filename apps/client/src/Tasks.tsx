@@ -1,5 +1,6 @@
 import { projectIsDeleted } from '../../../packages/domain/project-organization';
 import { ComposerMenu } from './ComposerMenu';
+import { captureTask, type TaskChatSource } from './task-chat';
 import { TaskTools } from './TaskTools';
 import { TaskFilters } from './TaskFilters';
 import { handleTaskSearchEscape } from './task-search-shortcut';
@@ -12,7 +13,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Entity, Snapshot, Task } from '../../../packages/domain/contracts';
 import { dayInZone, nextDay, nextScheduled, statusNames, type Routine } from '../../../packages/domain/tasks';
 import { orderTaskView, taskDateLabel, taskSearch, cadenceGroup, cadenceGroups, isDailyOccurrence, taskPresentationContext, taskDestinations, type TaskDestination, type TaskSort } from '../../../packages/domain/task-presentation';
-import { ArrowDown, ArrowUp, CalendarDays, Check, ChevronDown, Clock3, ContentIcon, Copy, List,
+import { ArrowDown, ArrowUp, Sparkles, CalendarDays, Check, ChevronDown, Clock3, ContentIcon, Copy, List,
   MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Target, Trash2, X } from './icons';
 import { Empty } from './ui';
 import { RoutineEditor } from './RoutineEditor';
@@ -33,7 +34,7 @@ import './tasks-workspace.css';
 const headingDate = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 type NewRoutineDraft = Entity<Routine> & { quickSource?: { id: string; title: string } };
-type Props = { openCalendar: () => void; routineTarget: { id: string; nonce: string } | null; clearRoutineTarget: () => void; snapshot: Snapshot; newTask: (defaults?: Partial<Task>) => void; editTask: (task: Entity<Task>) => void; changeStatus: (task: Entity<Task>, status: Task['status']) => void; refresh: () => Promise<void>; actions: ReturnType<typeof useTaskActions> };
+type Props = { askNova?: (source: TaskChatSource) => void; openCalendar: () => void; routineTarget: { id: string; nonce: string } | null; clearRoutineTarget: () => void; snapshot: Snapshot; newTask: (defaults?: Partial<Task>) => void; editTask: (task: Entity<Task>) => void; changeStatus: (task: Entity<Task>, status: Task['status']) => void; refresh: () => Promise<void>; actions: ReturnType<typeof useTaskActions> };
 export function TaskEmptyState({ destination, searching, filtered, calendarStatus, clearFilters }: { destination: string; searching: boolean; filtered: boolean; calendarStatus: 'loading' | 'unavailable' | 'ready'; clearFilters: () => void }) {
   const title = searching ? 'No Saved Tasks Match Your Search.' : filtered ? 'No Tasks Match These Filters.' : destination === 'Trash' ? 'Trash Is Empty.' : destination === 'Completed Tasks' ? 'No Completed Tasks Yet.' : destination === 'Daily History' ? 'No Past Daily Occurrences Yet.' : destination === 'Daily Routines' ? 'No Daily Tasks For Today.' : destination === 'To-Do' ? 'No To-Dos For Today.' : "Make Room For What's Ahead.";
   const description = calendarStatus === 'loading' ? 'Calendar items are still loading.' : calendarStatus === 'unavailable' ? 'Calendar items could not be checked. Your saved tasks are available.' : searching || filtered ? 'Try another search or clear the filters.' : destination === 'Trash' ? 'Tasks you move to Trash will appear here.' : destination === 'Completed Tasks' ? 'Tasks and calendar events you complete will appear here.' : destination === 'Daily History' ? 'Past daily occurrences keep their original dates and saved status here.' : destination === 'Daily Routines' ? 'Daily repeating tasks appear here when scheduled. Past occurrences remain in Daily History.' : 'Add a task to plan what comes next.';
@@ -51,7 +52,7 @@ function useTaskGroupOrder(group: string, tasks: Entity<Task>[], daily: ReturnTy
   return { ...reorder, group, tasks: reorder.order.map(id => visible.get(id)).filter((t): t is Entity<Task> => !!t) };
 }
 
-export function Tasks({ snapshot, newTask, editTask, changeStatus, refresh, actions, openCalendar, routineTarget, clearRoutineTarget }: Props) {
+export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refresh, actions, openCalendar, routineTarget, clearRoutineTarget }: Props) {
   const [view, setView] = useState<TaskDestination>(() => { const kept = readLocal<string>('e3:task-view'); return kept === 'Upcoming' ? 'Scheduled' : kept === 'History' ? 'Completed' : taskDestinations.includes(kept as TaskDestination) ? kept as TaskDestination : 'Today'; });
   const [trash, setTrash] = useState(false), [dailyHistory, setDailyHistory] = useState(() => readLocal<string>('e3:task-view') === 'Daily History'), [calendarError, setCalendarError] = useState('');
   const [project, setProject] = useState('all'), [query, setQuery] = useState(''), [priority, setPriority] = useState('all'), [status, setStatus] = useState('all');
@@ -122,6 +123,7 @@ export function Tasks({ snapshot, newTask, editTask, changeStatus, refresh, acti
         const movable = canOrder && index >= 0 && reorder.order.length > 1;
         const t = item.value, finished = ['done', 'skipped'].includes(t.status), occurrence = snapshot.taskState?.occurrences.find(o => o.taskId === item.id);
         const skipped = t.status === 'skipped';
+        const source = askNova && captureTask(snapshot, item);
         const inline = !!t.checklist?.length || expandedTasks.includes(item.id);
         const subtasks = disclosure(item.id, t.title, t.checklist, !inline);
         return <article className={`daily-task ${skipped ? 'skipped' : finished ? 'completed' : ''} ${selected.includes(item.id) ? 'task-selected' : ''}`} key={item.id} data-reorder-group={reorder.group} data-reorder-item={item.id}>
@@ -141,6 +143,7 @@ export function Tasks({ snapshot, newTask, editTask, changeStatus, refresh, acti
               {!inline && subtasks}
               {t.trashed ? <button role="menuitem" disabled={busy} onClick={() => void update(item, { trashed: false }, 'Task restored')}><RotateCcw size={17}/>Restore Task</button> : <>
                 <button role="menuitem" onClick={() => editTask(item)}><ContentIcon size={17}/>{occurrence ? 'Edit This Occurrence' : 'Edit Details'}</button>
+                {source && <button role="menuitem" disabled={busy} onClick={() => askNova?.(source)}><Sparkles size={17}/>Ask Nova</button>}
                 <button role="menuitem" onClick={() => newTask({ parentTaskId: item.id, projectId: t.projectId, timezone: t.timezone ?? snapshot.layout.value.timezone })}><Plus size={17}/>Add Child Task</button>
                 {movable && <>
                   <hr/>

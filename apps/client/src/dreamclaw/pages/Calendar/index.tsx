@@ -1,7 +1,7 @@
 import { LoadingRing } from '../../../ModuleLoading';
 import { calendarDraftKey } from '../../../calendar-edit';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+import { calendarIsRtl as isRtl } from '@dreamclaw/calendar-i18n';
 import {
   AlertCircle,
   CalendarDays,
@@ -30,8 +30,6 @@ import { ALL_SOURCES, SOURCE_META, type CalendarEvent } from './calendarTypes';
 const ENGLISH_DAY = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', calendar: 'gregory' });
 
 export default function CalendarPage({ backToReminders }: { backToReminders?: () => void }) {
-  const { i18n } = useTranslation();
-  const isRtl = i18n.dir() === 'rtl';
   const {
     events, operationalEvents, loading, error, selectedDate, view, activeRange, queryState,
     syncMode, lastSyncedAt, sourceStates, filter, host, settings, calendars = [], syncing = false, accountMessages = [],
@@ -97,7 +95,7 @@ export default function CalendarPage({ backToReminders }: { backToReminders?: ()
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [showModal, editor.scopeEvent, editor.providerScope, isRtl, navigate, goToToday, setView, handleAddEvent]);
+  }, [showModal, editor.scopeEvent, editor.providerScope, navigate, goToToday, setView, handleAddEvent]);
 
   const viewTitle = calendarPeriodTitle(selectedDate,view,settings.weekStartDay);
   const sourceFailures = sourceStates.filter((source) => source.status === 'error').length;

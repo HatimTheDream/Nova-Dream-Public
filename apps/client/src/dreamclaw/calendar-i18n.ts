@@ -1,9 +1,6 @@
-import { createInstance } from 'i18next';
-import { initReactI18next } from 'react-i18next';
 import translation from './calendar-en.json';
+import { englishLabels } from './english-labels';
 
-export const calendarI18n = createInstance();
-export const calendarI18nReady = calendarI18n.use(initReactI18next).init({
-  resources: { en: { translation } }, lng: 'en', fallbackLng: 'en',
-  interpolation: { escapeValue: false }, initAsync: false,
-});
+// Keep navigation aligned to the fixed English calendar, independent of device locale.
+export const calendarIsRtl = false;
+export const calendarLabel = englishLabels(translation);

@@ -1,0 +1,44 @@
+.task-prompt {
+  margin: auto;
+  padding: 12px 18px;
+  width: min(100%, 440px);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 20px;
+  overflow-wrap: anywhere;
+}
+.task-prompt-heading, .task-prompt-result, .task-prompt-heading span, .task-prompt label, .task-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.task-prompt-heading, .task-prompt-result { justify-content: space-between; color: var(--muted); font-weight: 600; }
+:root .assistant-workspace .task-prompt-heading .icon-button { margin-inline-end: -10px; border: 0; box-shadow: none; background: none; }
+.task-prompt h2 { margin: 4px 0 8px; font-size: 1.25rem; line-height: 1.25; letter-spacing: -.02em; }
+.task-prompt p { margin: 0 0 4px; color: var(--muted); line-height: 1.45; }
+:root .assistant-workspace .task-prompt label {
+  display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px;
+  min-height: 44px; cursor: pointer; font-size: var(--text-body, 14px);
+}
+.task-prompt input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
+.task-prompt-actions { flex-wrap: wrap; margin: 8px 0 4px; }
+.task-prompt-actions button { flex: 1 1 auto; justify-content: center; }
+.task-prompt button, .assistant-workspace .task-return { min-height: 44px; }
+:root .assistant-workspace :is(.task-prompt, .direct-agent-recipient) button:is(.task-return,.text-button) {
+  display: inline-flex; justify-content: flex-start; gap: 6px; padding: 0 4px; color: var(--accent, var(--ink));
+  background: transparent; border: none; box-shadow: none;
+}
+:root .assistant-workspace .task-prompt button.text-button:hover { text-decoration: underline; }
+.assistant-workspace .conversation-reading:has(.task-prompt) { padding: 8px; scrollbar-gutter: auto; }
+.task-prompt-heading .text-button { margin-inline-start: -4px; }
+.assistant-workspace .task-return { margin-inline-start: auto; }
+.assistant-workspace .direct-agent-recipient:has(.task-return) { flex-wrap: wrap; align-items: center; }
+@media (max-width: 480px) {
+  .task-prompt { padding: 6px 12px; border-radius: 16px; }
+  .task-prompt-actions button { padding-inline: 8px; }
+  .task-prompt-actions { margin-block-start: 4px; }
+  .task-prompt h2 { font-size: 1.1rem; }
+}
+@media (max-width: 360px) {
+  .task-prompt-actions svg { display: none; }
+}

@@ -3,7 +3,7 @@
 // Used in MonthView, WeekView, DayView, UpcomingEvents
 // ═══════════════════════════════════════════════════════════
 
-import { useTranslation } from 'react-i18next';
+import { calendarLabel as t } from '@dreamclaw/calendar-i18n';
 import { MapPin, Repeat } from '@dreamclaw/components/icons';
 import { ReminderBadge } from './ReminderBadge';
 import { getEventColor } from './calendarUtils';
@@ -17,7 +17,6 @@ interface EventCardProps {
 }
 
 export function EventCard({ event, variant = 'medium', showReminder = false, onClick }: EventCardProps) {
-  const { t } = useTranslation();
   const color = getEventColor(event);
   const interaction = {
     role: onClick ? 'button' : undefined,
