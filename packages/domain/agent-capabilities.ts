@@ -1,11 +1,22 @@
 import { z } from 'zod';
-export const agentModules = ['tasks', 'calendar', 'inbox', 'contacts', 'content', 'projects', 'profile', 'home', 'computer', 'browser'] as const;
+export const agentModules = ['tasks', 'calendar', 'inbox', 'contacts', 'content', 'projects', 'profile', 'home', 'settings', 'computer', 'browser'] as const;
 export const agentAccessSchema = z.partialRecord(z.enum(agentModules), z.enum(['read', 'edit'])).default({});
 export type AgentAccess = Partial<Record<typeof agentModules[number], 'read' | 'edit'>>;
 const recordModule: Record<string, typeof agentModules[number]> = { task: 'tasks', routine: 'tasks', contact: 'contacts', content: 'content', project: 'projects', profile: 'profile', layout: 'home' };
 /** Both the pinned design and current design must allow access. A live edit can
  * revoke access immediately, but cannot enlarge an already running assignment. */
 export function agentMayUse(pinned: AgentAccess, current: AgentAccess, operation: string, input: Record<string, unknown>, write: boolean) {
+  // The layout record contains private Home widgets as well as preferences.
+  // Require both scopes for widget edits, including the generic record route.
+  // Keep the settings grant narrow as new operations are added.
+  if (operation.startsWith('settings.') || (operation === 'records.save' && input.kind === 'layout')) {
+    if (!['settings.read', 'settings.save', 'records.save'].includes(operation)) return false;
+    const allowed = (area: 'settings' | 'home', edit: boolean) =>
+      edit ? pinned[area] === 'edit' && current[area] === 'edit' : !!pinned[area] && !!current[area];
+    const touchesWidgets = operation === 'records.save' ||
+      (typeof input.changes === 'object' && input.changes !== null && Object.hasOwn(input.changes, 'widgets'));
+    return allowed('settings', write) && allowed('home', write && touchesWidgets);
+  }
   if (operation.startsWith('sources.')) return !write && ['projects', 'content'].some(key => !!pinned[key as keyof AgentAccess] && !!current[key as keyof AgentAccess]);
   if (operation === 'catalog' || operation === 'actions.read') return !write;
   if (operation === 'accounts.list') return !write && ['calendar', 'inbox', 'contacts'].some(module => pinned[module as keyof AgentAccess] && current[module as keyof AgentAccess]);

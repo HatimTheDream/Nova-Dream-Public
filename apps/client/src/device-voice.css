@@ -1,0 +1,27 @@
+.device-voice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-radius: 16px;
+  border: 1px solid var(--border);
+}
+.device-voice > div {
+  flex: 1;
+  min-width: 0;
+}
+.device-voice strong,
+.device-voice [role='status'] {
+  display: block;
+  font-size: 14px;
+}
+.device-voice [role='status'] {
+  color: var(--muted);
+  max-height: 5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.device-voice button {
+  min-height: 44px;
+}

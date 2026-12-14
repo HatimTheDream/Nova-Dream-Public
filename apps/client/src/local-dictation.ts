@@ -1,0 +1,132 @@
+export type LocalDictation = {
+  start(onText: (finalText: string) => void, onEnd: (error?: string) => void): void;
+  stop(): void;
+  abort(): void;
+};
+
+// Opt in only when the browser exposes both parts of the local speech API.
+type Recognizer = {
+  lang: string;
+  processLocally: boolean;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: (event: SpeechRecognitionEvent) => void;
+  onerror: (event: SpeechRecognitionErrorEvent) => void;
+  onaudiostart: () => void;
+  onspeechstart: () => void;
+  onspeechend: () => void;
+  onend: () => void;
+  start(): void;
+  stop(): void;
+  abort(): void;
+};
+type Recognition = {
+  new (): Recognizer;
+  available(options: { langs: string[]; processLocally: true }): Promise<string>;
+};
+
+/** Probe an already installed language. Only an explicit start opens the mic. */
+export async function localDictation(language = navigator.language): Promise<LocalDictation | undefined> {
+  const browser = globalThis as { SpeechRecognition?: Recognition; webkitSpeechRecognition?: Recognition };
+  const Engine = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
+  if (!Engine?.available) return;
+  try {
+    const mic = new Engine();
+    if (!('processLocally' in mic)) return;
+    mic.processLocally = true;
+    mic.lang = language;
+    mic.continuous = mic.interimResults = false;
+    if (mic.processLocally !== true) return;
+    const state = await Engine.available({ langs: [language], processLocally: true });
+    if (state === 'available') return oneTurn(mic);
+  } catch {
+    // Missing support or a blocked permissions policy keeps voice input off.
+    return;
+  }
+}
+
+function oneTurn(mic: Recognizer): LocalDictation {
+  let phase: 'ready' | 'listening' | 'stopping' | 'closed' = 'ready';
+  let timer: ReturnType<typeof setTimeout>;
+  let silence: ReturnType<typeof setTimeout>;
+  let ended: ((error?: string) => void) | undefined;
+  let words = '';
+
+  function release() {
+    try {
+      mic.abort();
+    } catch {
+      /* Already stopped. */
+    }
+  }
+
+  function close(error?: string, discard = false) {
+    if (phase === 'closed') return;
+    const active = phase !== 'ready';
+    phase = 'closed';
+    clearTimeout(timer);
+    clearTimeout(silence);
+    if (active && (error || discard)) release();
+    if (!discard) ended?.(error);
+  }
+
+  function stop() {
+    if (phase !== 'listening') return;
+    phase = 'stopping';
+    clearTimeout(timer);
+    clearTimeout(silence);
+    // Allow the last final result, but never wait indefinitely for onend.
+    timer = setTimeout(() => close('Dictation did not finish.'), 2500);
+    try {
+      mic.stop();
+    } catch {
+      close('Dictation stopped.');
+    }
+  }
+
+  return {
+    start(onText, onEnd) {
+      if (phase !== 'ready') return;
+      ended = onEnd;
+      if (mic.processLocally !== true) return close('On-device dictation is unavailable.');
+      phase = 'listening';
+      mic.onaudiostart = () => {
+        // Permission may arrive after the user has already left this turn.
+        if (phase !== 'listening') return release();
+        silence = setTimeout(stop, 7000);
+      };
+      mic.onspeechstart = () => clearTimeout(silence);
+      mic.onresult = (event) => {
+        if (phase === 'closed') return;
+        const text = Array.from(event.results)
+          .filter((result) => result.isFinal)
+          .map((result) => result[0].transcript.trim())
+          .join(' ');
+        if (text && text !== words) {
+          words = text;
+          try {
+            onText(text);
+          } catch {
+            close('The spoken text could not be kept.');
+          }
+        }
+      };
+      mic.onspeechend = stop;
+      mic.onend = () => close(words ? undefined : 'No speech was recognized.');
+      mic.onerror = (event) =>
+        close(
+          event.error === 'not-allowed' || event.error === 'service-not-allowed'
+            ? 'Microphone access was denied.'
+            : 'On-device dictation stopped.'
+        );
+      timer = setTimeout(stop, 45000);
+      try {
+        mic.start();
+      } catch {
+        close('On-device dictation could not start.');
+      }
+    },
+    stop,
+    abort: () => close(undefined, true),
+  };
+}

@@ -1,5 +1,7 @@
 .tasks-workspace { container: tasks-workspace / inline-size; padding: 20px clamp(14px, 2.2vw, 32px) 28px; }
 .tasks-workspace > * { max-width: 1440px; }
+.tasks-workspace .daily-task.skipped .check-button { font-size:18px; color:var(--muted); }
+.tasks-workspace .daily-task.skipped .check-button::before { box-shadow:none; }
 .task-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .task-page-heading .task-heading h1 { margin: 0; font-size: 26px; }
 .task-page-heading .task-heading p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }

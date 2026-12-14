@@ -107,14 +107,43 @@
 .dc-reply-markdown .table-wrapper table { min-width: 480px; }
 .dc-reply-markdown .table-wrapper { max-width: 100%; }
 .dc-reply-markdown .dc-code-block { margin: 14px 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
-.dc-reply-markdown .dc-code-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--raised); }
-.dc-reply-markdown .dc-code-language { font: 12px ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
-.dc-reply-markdown .dc-code-line-count { margin-inline-start: 8px; }
-.dc-reply-markdown .dc-code-copy { flex: none; display: inline-flex; gap: 6px; align-items: center; min-height: 44px; min-width: 44px; padding: 6px 10px; font-size: 12px; border-radius: 10px; }
+.dc-reply-markdown .dc-code-header {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px;
+  padding: 5px 10px 5px 14px; border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--soft-violet) 30%, var(--raised));
+}
+.dc-reply-markdown .dc-code-language {
+  display: flex; flex-wrap: wrap; gap: 4px 10px; padding-block: 5px;
+  font: 600 var(--type-control) ui-monospace, monospace; color: var(--text); overflow-wrap: anywhere;
+}
+.dc-reply-markdown .dc-code-line-count { font-weight: 400; color: var(--muted); }
+.dc-code-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dc-code-header .dc-code-controls { margin-inline-start: auto; }
+:root .dc-reply-markdown .dc-code-controls button {
+  display: inline-flex; gap: 5px; align-items: center; justify-content: center;
+  min-height: 36px; padding: 4px 9px; font-size: calc(13px * var(--interface-text-scale)); border-radius: 10px;
+}
+@media (pointer: coarse) {
+  :root .dc-reply-markdown .dc-code-controls button { min-height: 44px; }
+}
 .dc-reply-markdown .dc-copy-success { color: var(--green); }
-.dc-reply-markdown .dc-code-expand { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; gap: 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-size: 12px; box-shadow: none; }
+.dc-reply-markdown .dc-code-expand { display: flex; width: 100%; min-height: 44px; align-items: center; justify-content: center; gap: 8px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--raised); font-size: var(--type-control); box-shadow: none; }
 .dc-reply-markdown .dc-code-block pre { margin: 0; padding: 16px; font-size: .87em; line-height: 1.6; }
 .dc-reply-markdown .dc-code-block pre code { background: transparent; border: 0; color: inherit; padding: 0; font-family: ui-monospace, SFMono-Regular, monospace; }
-.dc-reply-markdown .dc-code-block .field-error { padding: 8px 12px; }
+.dc-reply-markdown .dc-code-block[data-wrap=false] pre { overflow-x: auto !important; }
+.dc-reply-markdown .dc-code-block[data-wrap=false] pre,
+.dc-reply-markdown .dc-code-block[data-wrap=false] pre :is(code, span) {
+  white-space: pre !important; word-break: normal !important; overflow-wrap: normal !important;
+}
+.dc-reply-markdown .dc-code-block pre:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+.dc-reply-markdown .dc-code-manual {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px;
+  border-bottom: 1px solid var(--line); background: var(--canvas); font-size: var(--text-secondary);
+}
+.dc-reply-markdown .dc-code-manual p { margin: 0; }
+:root .dc-reply-markdown .dc-code-manual textarea {
+  width: 100%; min-width: 0; padding: 10px; resize: vertical; white-space: pre;
+  font: var(--text-secondary)/1.5 ui-monospace, monospace; background: var(--surface); color: var(--text);
+}
 
 .dc-reply-markdown .table-wrapper th,.dc-reply-markdown .table-wrapper td { min-width: 10ch; overflow-wrap: normal; }

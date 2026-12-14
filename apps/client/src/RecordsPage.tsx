@@ -37,7 +37,10 @@ const AgentHub = lazy(() => import('./AgentHub'));
 const AgentSkills = lazy(() => import('./AgentSkills'));
 
 type Page = 'contacts' | 'content' | 'agents' | 'profile';
-export type RecordTarget = { kind: RecordKind; id: string; nonce: string; attemptId?: string; admitted?: AdmittedRecordTarget };
+export type RecordTarget = {
+  kind: RecordKind; id: string; nonce: string; attemptId?: string; admitted?: AdmittedRecordTarget;
+  fromChat?: { epoch: string; deviceId: string; conversationId: string; agentId: string; agentRevision: number };
+};
 const headings: Record<Page, { title: string; eyebrow: string; detail: string; kind: RecordKind }> = {
   contacts: { title: 'People, kept close.', eyebrow: 'Contacts', detail: 'Keep the context. Follow through on what matters.', kind: 'contact' },
   content: { title: 'Room for your next idea.', eyebrow: 'Content', detail: 'Shape a brief, keep your drafts, and move the work forward.', kind: 'content' },
@@ -142,13 +145,18 @@ export default function RecordsPage({ page, snapshot, refresh, editTask, target,
     return navigateIndex(kind, kept, { ...kept.value, selected: id, attempt: attemptId ? { id: attemptId, epoch: snapshot.epoch } : undefined, seenTarget: target?.nonce }, undefined, seenTarget);
   };
   const openPlan = (id: string, attemptId?: string) => openRecord('assignment', id, attemptId);
-  const assignWork = (agentId: string) => {
+  const assignWork = (agentId: string, request?: RecordTarget) => {
     if (pendingNavigation.current) { setNavigationError('Retry opening the original kept item first.'); return; }
     const agent = snapshot.records?.agent.find(record => record.id === agentId && !record.value.archived); if (!agent) { setNavigationError('Choose a current agent before assigning work.'); return; }
+    const source = request?.fromChat;
+    if (source && (source.epoch !== snapshot.epoch || source.deviceId !== snapshot.deviceId || source.agentRevision !== agent.revision)) {
+      setNavigationError('The original agent changed. Return to Chat and review the saved agent before assigning work.'); return;
+    }
     const kept = readIndex('assignment'); if (!kept || !canNavigate()) return;
-    const id = `assignment:${crypto.randomUUID()}`;
+    const id = request?.id ?? `assignment:${crypto.randomUUID()}`;
     const value = { ...blankRecord('assignment', snapshot.layout.value.timezone), agentId, agentRevision: agent.revision, title: `Assignment for ${agent.value.name}` };
-    navigateIndex('assignment', kept, { ...kept.value, selected: id, drafts: [...kept.value.drafts, id], attempt: undefined, seenTarget: target?.nonce }, { key: `e3:journal:${snapshot.deviceId}:${id}:${retainedWindowId}`, value: { value, revision: 0, epoch: snapshot.epoch, dirty: true } });
+    navigateIndex('assignment', kept, { ...kept.value, selected: id, drafts: [...kept.value.drafts, id], attempt: undefined, seenTarget: target?.nonce },
+      { key: `e3:journal:${snapshot.deviceId}:${id}:${retainedWindowId}`, value: { value, revision: 0, epoch: snapshot.epoch, dirty: true } }, request?.nonce);
   };
   const openRoutine = (id: string) => { const kept = readIndex('routines'); if (kept) navigateIndex('routines', kept, { ...kept.value, selected: id }); };
   const continueFromAgent = (next: () => void) => { if (!canNavigate()) { setNavigationError('Keep the current Agents writing before opening its linked work.'); return; } next(); };
@@ -162,16 +170,19 @@ export default function RecordsPage({ page, snapshot, refresh, editTask, target,
       if (kept && target.kind === 'agent') setAgentIndex(kept);
       return;
     }
-    if (target.nonce === agentSelection.target) return;
+    if (viewRef.current.ok && target.nonce === viewRef.current.value.target) return;
+    if (target.fromChat) { assignWork(target.fromChat.agentId, target);return; }
     openRecord(target.kind as 'agent' | 'assignment', target.id, target.attemptId, target.nonce);
   }, [target?.nonce, page]);
+  // Mount the assignment editor only after its exact draft and selection are kept.
+  const preparing = page === 'agents' && target?.fromChat && target.nonce !== agentSelection.target && target.nonce !== dismissedTarget;
   const heading = headings[page]; const kind = page === 'agents' ? agentView : heading.kind;
   return <main ref={scrollRef} onScroll={event => saveLocal(scrollKey, event.currentTarget.scrollTop)} className={`page-scroll records-page records-page-${page}${page === 'agents' && ['agent', 'hub'].includes(kind) ? ' records-hub' : ''}`}>
     {page !== 'agents' && page !== 'content' && <div className="page-intro"><h1>{heading.eyebrow}</h1><ComposerMenu label={`About ${heading.eyebrow}`} icon={<Help size={20}/>} placement="below" align="right">{() => <p>{heading.detail}</p>}</ComposerMenu></div>}
     {page === 'agents' && <><AgentsWorkspaceNavigation view={agentView} choose={setAgentView}/>{!viewRead.ok && <p className="field-error" role="alert">{viewRead.error}</p>}{kind === 'routines' || kind === 'skills' ? <h1 className="sr-only">{kind === 'routines' ? 'Routines' : 'Skills'}</h1> : null}</>}
     {navigationError && <p role="alert" className="field-error">{navigationError}</p>}{hasPendingNavigation && <button className="compact-action" onClick={() => pendingNavigation.current?.()}>Retry Opening Kept Writing</button>}
-    {kind === 'skills' ? <Suspense fallback={<LoadingRing label="Opening skills…"/>}><AgentSkills key={scope} snapshot={snapshot}/></Suspense> : page === 'agents' && (kind === 'hub' || kind === 'agent') ? <Suspense fallback={<LoadingRing label="Opening your team…"/>}><AgentHub openChat={openAgentChat ? (id, revision) => continueFromAgent(() => openAgentChat(id, revision)) : undefined} openSettings={openAssistantSettings ? () => continueFromAgent(openAssistantSettings) : undefined} key={scope} snapshot={snapshot} openWork={openWork ? id => continueFromAgent(() => openWork(id)) : undefined} presentation={kind === 'hub' ? 'hub' : 'team'} setPresentation={view => setAgentView(view === 'hub' ? 'hub' : 'agent')} openAgent={openDesign} assignWork={assignWork} openPlan={openPlan} openRoutine={openRoutine} openContent={agentContent} editTask={agentTask} manage={setAgentView} unfinished={agentIndex.drafts.filter(id => !snapshot.records?.agent.some(a => a.id === id))}/></Suspense> : kind === 'routines' ? <AgentRoutines key={scope} snapshot={snapshot} openPlan={openPlan}/> : kind === 'profile' ? <Suspense fallback={<LoadingRing label="Opening Profile…"/>}><ProfilePage key={`${snapshot.deviceId}:${snapshot.epoch}`} snapshot={snapshot} refresh={refresh} editTask={editTask}/></Suspense> : <RecordCollection key={page === 'agents' ? `${scope}:${kind}` : `${snapshot.deviceId}:${snapshot.epoch}:${kind}`} kind={kind as RecordKind} snapshot={snapshot} refresh={refresh} editTask={page === 'agents' ? agentTask : editTask} target={target} outputs={outputs} openContent={page === 'agents' ? agentContent : openContent} openSource={page === 'agents' ? agentSource : openSource} openEmail={openEmail} openAssistantSettings={openAssistantSettings}/>}
-    {page === 'agents' && agentIndex.selected && <Dialog title={snapshot.records?.agent.some(a => a.id === agentIndex.selected) ? 'Agent settings' : 'Create agent'} close={closeDesign}><RecordEditor kind="agent" id={agentIndex.selected} key={`${scope}:${agentIndex.selected}`} entity={snapshot.records?.agent.find(a => a.id === agentIndex.selected)} snapshot={snapshot} refresh={refresh} editTask={agentTask} onSaved={closeDesign} removeDraft={() => keepAgentIndex({ selected: null, drafts: agentIndex.drafts.filter(id => id !== agentIndex.selected) })}/></Dialog>}
+    {preparing ? null : kind === 'skills' ? <Suspense fallback={<LoadingRing label="Opening skills…"/>}><AgentSkills key={scope} snapshot={snapshot}/></Suspense> : page === 'agents' && (kind === 'hub' || kind === 'agent') ? <Suspense fallback={<LoadingRing label="Opening your team…"/>}><AgentHub openChat={openAgentChat ? (id, revision) => continueFromAgent(() => openAgentChat(id, revision)) : undefined} openSettings={openAssistantSettings ? () => continueFromAgent(openAssistantSettings) : undefined} key={scope} snapshot={snapshot} openWork={openWork ? id => continueFromAgent(() => openWork(id)) : undefined} presentation={kind === 'hub' ? 'hub' : 'team'} setPresentation={view => setAgentView(view === 'hub' ? 'hub' : 'agent')} openAgent={openDesign} assignWork={assignWork} openPlan={openPlan} openRoutine={openRoutine} openContent={agentContent} editTask={agentTask} manage={setAgentView} unfinished={agentIndex.drafts.filter(id => !snapshot.records?.agent.some(a => a.id === id))}/></Suspense> : kind === 'routines' ? <AgentRoutines key={scope} snapshot={snapshot} openPlan={openPlan}/> : kind === 'profile' ? <Suspense fallback={<LoadingRing label="Opening Profile…"/>}><ProfilePage key={`${snapshot.deviceId}:${snapshot.epoch}`} snapshot={snapshot} refresh={refresh} editTask={editTask}/></Suspense> : <RecordCollection key={page === 'agents' ? `${scope}:${kind}` : `${snapshot.deviceId}:${snapshot.epoch}:${kind}`} kind={kind as RecordKind} snapshot={snapshot} refresh={refresh} editTask={page === 'agents' ? agentTask : editTask} target={target} outputs={outputs} openContent={page === 'agents' ? agentContent : openContent} openSource={page === 'agents' ? agentSource : openSource} openEmail={openEmail} openAssistantSettings={openAssistantSettings}/>}
+    {page === 'agents' && !preparing && (!target?.fromChat || kind === 'agent' || kind === 'hub') && agentIndex.selected && <Dialog title={snapshot.records?.agent.some(a => a.id === agentIndex.selected) ? 'Agent settings' : 'Create agent'} close={closeDesign}><RecordEditor kind="agent" id={agentIndex.selected} key={`${scope}:${agentIndex.selected}`} entity={snapshot.records?.agent.find(a => a.id === agentIndex.selected)} snapshot={snapshot} refresh={refresh} editTask={agentTask} onSaved={closeDesign} removeDraft={() => keepAgentIndex({ selected: null, drafts: agentIndex.drafts.filter(id => id !== agentIndex.selected) })}/></Dialog>}
   </main>;
 }
 function RecordCollection({ kind, snapshot, refresh, editTask, target, outputs, openContent, openSource, openEmail, openWork, openAssistantSettings }: SourceActions & { kind: RecordKind; snapshot: Snapshot; refresh: () => Promise<void>; editTask: (task: Entity<Task>) => void; target?: RecordTarget | null }) {
@@ -212,7 +223,7 @@ function RecordCollection({ kind, snapshot, refresh, editTask, target, outputs, 
   const openRecord = (id: string, element?: HTMLElement, publication = false) => { if (kind === 'assignment') { if (!keep({ ...index, selected: id, attempt: undefined })) return; opener.current = element ?? null; setNeedsFocus(true); return; } if(!keep({ ...index, selected: id, attempt: undefined }))return;opener.current = element ?? null; setPublicationRequest(publication ? { id, nonce: crypto.randomUUID() } : undefined); setNeedsFocus(true); };
   const closeRecord = () => { const id = index.selected; if (!keep({ ...index, selected: null, attempt: undefined })) return; setPublicationRequest(undefined); const card = Array.from(listArea.current?.querySelectorAll<HTMLElement>('[data-content-id]') ?? []).find(node => node.dataset.contentId === id)?.querySelector<HTMLButtonElement>('button'); requestAnimationFrame(()=>(opener.current?.isConnected ? opener.current : card ?? listArea.current)?.focus()); };
   useEffect(() => {
-    if (target?.kind !== kind || target.nonce === index.seenTarget) return;
+    if (target?.fromChat || target?.kind !== kind || target.nonce === index.seenTarget) return;
     const destination=target.admitted?.restore?target.admitted.restore.selected:target.id;
     if(kind==='content'&&destination!==index.selected&&!mayLeaveRecordDrafts()){setError('Keep the current writing before opening another Content item. Then reopen that item.');return;}
     if (target.admitted) {

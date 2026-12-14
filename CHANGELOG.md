@@ -1,3 +1,12 @@
+## [2.32.0] - 2026-12-13 · Nova Dream 4.0 — Momentum
+
+- Start with one task on Today. Plan My Day totals known estimates, flags missing times and suggests a first work block you can edit before sending.
+- Follow confirmed task credit, corrections, Studio Levels and nine illustrated achievements. Four milestones add Studio XP without changing past credits.
+- Search Team by saved permissions. Review all nine workspace modules together, hand a chat to Assign Work and let a permitted assignment propose settings changes for review.
+- Use device speech where installed, keep dictated words editable and hear the matching reply. Copy full code even when clipboard access is blocked.
+- Inspect browser snapshots by tab, find page controls and reject actions when a page or permission changes.
+- Start with fewer downloads, skip unchanged offline writes and see automatic repair results in Settings under Updates.
+
 ## [2.31.1] - 2026-12-13 · Nova 3 Focus — A Calmer Workspace
 
 - Tap the page title on a phone to open a labeled list of all sections in your saved order. The dock shows whole buttons and keeps Settings in reach.

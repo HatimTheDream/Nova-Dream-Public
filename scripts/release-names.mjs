@@ -15,7 +15,7 @@ export function namedHistory(source, builds, { version, buildVersion }) {
   let previous = -1;
   const covered = new Set();
   for (const [major, first, last, label] of milestones) {
-    if (!/^(0|[1-9]\d*)(?:\.[1-9])?(?: [A-Z][a-z]{1,14})?$/.test(label) || first > last || parseFloat(label) <= previous)
+    if (!/^(0|[1-9]\d*)(?:\.[0-9])?(?: [A-Z][a-z]{1,14})?$/.test(label) || first > last || parseFloat(label) <= previous)
       throw Error('Choose a new generation or a single decimal milestone');
     previous = parseFloat(label);
     for (let i = first; i <= last; i++) {

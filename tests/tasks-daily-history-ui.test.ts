@@ -96,6 +96,19 @@ test('a completed-today row remains in its group and row position with a reversi
   assert.match(renderToStaticMarkup(tree), /1 open · 1 done/);
 });
 
+test('skipping a routine remains distinct from completion and reopens the original occurrence', () => {
+  const f = fixture(), task = f.snapshot.tasks[2];
+  task.value.status = 'skipped';
+  f.snapshot.taskState!.presentation![task.id].skippedAt = new Date(f.hooks.now).toISOString();
+  const tree = f.hooks.render(f.props);
+  const skip = elements(tree).find(n => n.type === 'button' && n.props['aria-label'] === 'Reopen skipped current-daily');
+  assert.ok(skip);
+  assert.equal(skip.props['aria-pressed'], undefined);
+  assert.match(renderToStaticMarkup(tree), /0 done · 1 skipped/);
+  skip.props.onClick();
+  assert.deepEqual(f.changed, [{ task, status: 'open' }]);
+});
+
 test('Daily History reports all matching occurrences when its rendered page is limited', () => {
   const f = fixture(), state = f.snapshot.taskState!;
   for (let n = 0; n < 60; n++) {

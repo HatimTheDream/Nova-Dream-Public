@@ -9,7 +9,7 @@ export const milestones: readonly (readonly [number, number, number, string])[] 
   [2, 0, 0, '2'], [2, 1, 5, '2.1'], [2, 6, 8, '2.2'],
   [2, 9, 10, '2.3'], [2, 11, 15, '2.4'], [2, 16, 20, '2.5'],
   [2, 21, 25, '2.6'], [2, 26, 28, '2.7'], [2, 29, 29, '2.8'],
-  [2, 30, 30, '2.9 Connect'], [2, 31, 31, '3 Focus'],
+  [2, 30, 30, '2.9 Connect'], [2, 31, 31, '3 Focus'], [2, 32, 32, '4.0'],
 ];
 
 export function releaseTitle(version: string, includeVersion = false) {
@@ -17,7 +17,7 @@ export function releaseTitle(version: string, includeVersion = false) {
   const group = parts && milestones.find(([major, first, last]) =>
     major === +parts[1] && first <= +parts[2] && last >= +parts[2]);
   if (!group) return version;
-  return 'Nova ' + group[3] + (includeVersion ? ' (' + version + ')' : '');
+  return (parseInt(group[3], 10) >= 4 ? 'Nova Dream ' : 'Nova ') + group[3] + (includeVersion ? ' (' + version + ')' : '');
 }
 
 // Only the Nova 1.0.N build series has a confirmed short counter.

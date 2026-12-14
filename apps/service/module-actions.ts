@@ -14,7 +14,7 @@ import { questCommandSchema } from '../../packages/domain/profile-progression.js
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { Store, Fault } from './store.js';
-import { canonical, layoutSchema, appIconSchema, taskSchema, projectSchema, type Kind } from '../../packages/domain/contracts.js';
+import { canonical, layoutSchema, taskSchema, projectSchema, type Kind } from '../../packages/domain/contracts.js';
 import { blankRecord, recordSchemas, type RecordKind } from '../../packages/domain/workspace-records.js';
 import { routineSchema } from '../../packages/domain/tasks.js';
 import { moduleInvocationSchema, moduleDecisionSchema, type ModuleAction, type ModuleInvocation } from '../../packages/domain/module-actions.js';
@@ -36,6 +36,7 @@ import { mailTriagePrepareSchema } from '../../packages/domain/mail-triage.js';
 import { crmReadSchema, organizationSaveSchema, activitySaveSchema } from '../../packages/domain/crm.js';
 import { assignmentStartSchema } from '../../packages/domain/assignments.js';
 import { createConversationOperations } from './module-conversation-actions.js';
+import { createSettingsOperations } from './module-settings-actions.js';
 import { createWorkspaceOperations, type WorkspaceModuleServices } from './module-workspace-actions.js';
 import { appOpenSchema, appAppearanceSchema, appActionReceiptSchema, appActionReadySchema } from '../../packages/domain/app-actions.js';
 const kinds=['layout','task','project','routine','contact','content','agent','assignment','profile'] as const;
@@ -60,12 +61,8 @@ export class ModuleActions {
   this.operations={
    ...createConversationOperations(s),
    ...createWorkspaceOperations(s),
-   'settings.read':{title:'Read shared app settings and their current revision',module:'Settings',ownerOnly:true,schema:z.object({}).strict(),read:()=>({settings:store.readEntity('layout','layout'),deviceAppearance:'Use app.appearance for this device’s fonts and text sizes. Use app.open to reach account, Assistant, usage, devices or data controls.'})},
-   'settings.save':{title:'Change shared theme, icon, timezone, navigation or Home settings',module:'Settings',ownerOnly:true,write:true,schema:z.object({expectedRevision:z.number().int().positive(),changes:z.object({...layoutSchema.shape,appIcon:appIconSchema}).partial().strict().refine(value=>Object.keys(value).length>0,'Choose at least one setting.')}).strict(),
-    capture:input=>{const current=store.readEntity('layout','layout');if(!current||current.revision!==input.expectedRevision)throw new Fault(409,'revision_conflict','Read the current settings before changing them.');return {...input,value:layoutSchema.parse({...current.value,...input.changes})};},
-    preview:input=>input.changes,
-    run:a=>store.mutate(a.deviceId,{requestId:a.id,epoch:a.epoch,kind:'layout',entityId:'layout',expectedRevision:a.input.expectedRevision as number,payload:a.input.value})},
-   'app.state':{title:'Read app controls and shared appearance',module:'App & Settings',ownerOnly:true,schema:z.object({}).strict(),read:(_d,_i,owner)=>({layout:store.readEntity('layout','layout'),recentWindowActions:this.list(owner.conversationId).filter(a=>a.operation==='app.open'||a.operation==='app.appearance').slice(0,10),instructions:'Use app.open for any module or Settings category. Use records.save kind layout for shared theme, app icon, timezone, navigation order and Home widgets. app.appearance changes font and text size on the requesting device. A window request is not complete until its saved result says opened or saved. Credentials, pairing, access grants, native approvals and recovery remain in their dedicated Settings controls.'})},
+   ...createSettingsOperations(store),
+   'app.state':{title:'Read app controls and shared appearance',module:'App & Settings',ownerOnly:true,schema:z.object({}).strict(),read:(_d,_i,owner)=>({layout:store.readEntity('layout','layout'),recentWindowActions:this.list(owner.conversationId).filter(a=>a.operation==='app.open'||a.operation==='app.appearance').slice(0,10),instructions:'Use app.open for any module or Settings category. Use settings.read and settings.save for shared theme, app icon, timezone, navigation order and Home widgets. app.appearance changes font and text size on the requesting device. A window request is not complete until its saved result says opened or saved. Credentials, pairing, access grants, native approvals and recovery remain in their dedicated Settings controls.'})},
    'app.open':{title:'Open an app module or Settings category',module:'App & Settings',ownerOnly:true,write:true,schema:appOpenSchema,run:a=>({state:'requested',destination:a.input,message:'Requested navigation in the visible app window on this device. Check actions.read for opened or blocked; preserve unsaved writing.'}),check:a=>this.get(a.id).result,resultState:r=>r?.state==='opened'?'applied':r?.state==='blocked'?'failed':'unknown'},
    'app.appearance':{title:'Change fonts or text size on this device',module:'App & Settings',ownerOnly:true,write:true,schema:appAppearanceSchema,run:a=>({state:'requested',preferences:a.input,message:'Requested device appearance. Check actions.read for saved or blocked before claiming completion.'}),check:a=>this.get(a.id).result,resultState:r=>r?.state==='saved'?'applied':r?.state==='blocked'?'failed':'unknown'},
    ...(s.hostBrowser ? {
@@ -102,7 +99,7 @@ export class ModuleActions {
    'contacts.crm':{title:'Read contact activity and organizations',module:'Contacts',schema:strip(crmReadSchema),read:(d,i)=>crm.read(d,{...i,epoch:store.epoch})},
    'contacts.activity':{title:'Save contact activity',module:'Contacts',write:true,schema:strip(activitySaveSchema),run:a=>crm.saveActivity(a.deviceId,envelope(a))},
    'contacts.organization':{title:'Save organization',module:'Contacts',write:true,schema:strip(organizationSaveSchema),run:a=>crm.saveOrganization(a.deviceId,envelope(a))},
-   'profile.progress':{title:'Read personal experience and quests',module:'Profile',schema:z.object({}).strict(),read:()=>store.profileProgress()},
+   'profile.progress':{title:'Read base experience, credited activity and quests',module:'Profile',schema:z.object({}).strict(),read:()=>store.profileProgress()},
    'profile.history':{title:'Read earned history',module:'Profile',schema:z.object({before:z.string().min(1).max(200).optional()}).strict(),read:(_d,i)=>store.profileHistory(i.before)},
    'profile.quests.save':{title:'Save a personal quest',module:'Profile',write:true,schema:questCommandSchema.options[0].omit({requestId:true,epoch:true,action:true}),run:a=>store.saveQuest(a.deviceId,{...envelope(a),action:'save'})},
    'profile.quests.archive':{title:'Archive or restore a personal quest',module:'Profile',write:true,schema:questCommandSchema.options[1].omit({requestId:true,epoch:true,action:true}),run:a=>store.saveQuest(a.deviceId,{...envelope(a),action:'archive'})},
@@ -212,14 +209,33 @@ export class ModuleActions {
  private async invokeAuthorized(input:ModuleInvocation,owner:ReturnType<ModuleActions['current']>){
   if(input.operation==='catalog'){
    if(input.write)throw new Fault(400,'read_required','Use nova_read for the catalog.');
+   const visibleSetting = (name: string, write: boolean) =>
+     !name.startsWith('settings.') || this.teamMayUse(owner.conversationId, name, {}, write);
+   if (typeof input.input.operation === 'string' && !visibleSetting(input.input.operation, !!this.def(input.input.operation).write)) {
+     throw new Fault(403, 'team_agent_access', 'This team member does not have this workspace capability.');
+   }
    if(owner.assignmentId && typeof input.input.kind==='string') this.current({...input, operation:'records.read',input:{kind:input.input.kind},write:false});
    if(owner.assignmentId && typeof input.input.operation==='string' && !input.input.operation.startsWith('records.')) this.current({...input,operation:input.input.operation,input:{},write:!!this.def(input.input.operation).write});
    if(typeof input.input.kind==='string'&&Object.hasOwn(schemas,input.input.kind))return {kind:input.input.kind,schema:z.toJSONSchema(schemas[input.input.kind as keyof typeof schemas],{unrepresentable:'any'}),note:'records.save merges changes into the current record. Read first; supply its exact revision. Arrays replace the whole array; preserve items you did not mean to change.'};
    if(typeof input.input.operation==='string'){const op=this.def(input.input.operation);if(op.ownerOnly&&(owner.assignmentId||this.s.store.internalRead('team:conversation:'+owner.conversationId)))throw new Fault(403,'owner_action','This action belongs to the owner Assistant.');return {operation:input.input.operation,title:op.title,write:!!op.write,review:!!op.external||!!op.review,schema:z.toJSONSchema(op.schema,{unrepresentable:'any'})};}
-   return {operations:Object.entries(this.operations).filter(([operation,o])=>(!o.ownerOnly||!owner.assignmentId&&!this.s.store.internalRead('team:conversation:'+owner.conversationId))&&(!owner.assignmentId || operation.startsWith('records.') || this.s.assignments.canReviewModule(owner.assignmentId,operation,{},!!o.write))).map(([operation,o])=>({operation,module:o.module,title:o.title,write:!!o.write,review:!!o.external||!!o.review})),recordKinds:owner.assignmentId?kinds.filter(kind=>this.s.assignments.canReviewModule(owner.assignmentId,'records.read',{kind},false)):kinds,instructions:'Use catalog with input.operation for a command schema, or input.kind for record fields. Discover app actions here before saying you cannot interact with Nova. Read exact IDs and revisions first. Do not alter unsent drafts. Never invent successful effects. Delete chats means move them to Deleted unless the owner explicitly requests permanent removal. Bulk conversation changes freeze their targets for review; apply after this reply finishes to include this chat. Guarded writes, reviewed operations and provider changes use the owner’s review card. Account credentials, permission grants, security approvals, device pairing and workspace recovery use their dedicated Settings controls; never grant yourself access.'};
+   return {operations:Object.entries(this.operations).filter(([operation,o])=>visibleSetting(operation, !!o.write)&&(!o.ownerOnly||!owner.assignmentId&&!this.s.store.internalRead('team:conversation:'+owner.conversationId))&&(!owner.assignmentId || operation.startsWith('records.') || this.s.assignments.canReviewModule(owner.assignmentId,operation,{},!!o.write))).map(([operation,o])=>({operation,module:o.module,title:o.title,write:!!o.write,review:!!o.external||!!o.review})),recordKinds:owner.assignmentId?kinds.filter(kind=>this.s.assignments.canReviewModule(owner.assignmentId,'records.read',{kind},false)):kinds,instructions:'Use catalog with input.operation for a command schema, or input.kind for record fields. Discover app actions here before saying you cannot interact with Nova. Read exact IDs and revisions first. Do not alter unsent drafts. Never invent successful effects. Delete chats means move them to Deleted unless the owner explicitly requests permanent removal. Bulk conversation changes freeze their targets for review; apply after this reply finishes to include this chat. Guarded writes, reviewed operations and provider changes use the owner’s review card. Account credentials, permission grants, security approvals, device pairing and workspace recovery use their dedicated Settings controls; never grant yourself access.'};
   }
   const def=this.def(input.operation);if(!!def.write!==input.write)throw new Fault(400,'wrong_tool','Use nova_read for reads and nova_write for changes.');
-  if(!input.write&&input.operation==='actions.read'){const value=def.schema.parse(input.input) as {id?:string};return (owner.assignmentId?this.listAssignment(owner.assignmentId):this.list(owner.conversationId)).filter(a=>!value.id||a.id===value.id);}
+  if (!input.write && input.operation === 'actions.read') {
+    const {id} = def.schema.parse(input.input) as {id?: string};
+    const actions = owner.assignmentId ? this.listAssignment(owner.assignmentId) : this.list(owner.conversationId);
+    return actions.filter(action => {
+      if (id && id !== action.id) return false;
+      // Layout receipts include the entire merged record for replay. A revoked
+      // grant must not expose widgets from an earlier permitted request.
+      const layout = action.operation === 'settings.save' ||
+        (action.operation === 'records.save' && action.input.kind === 'layout');
+      if (!layout) return true;
+      return owner.assignmentId
+        ? this.s.assignments.canReviewModule(owner.assignmentId, action.operation, action.input, true)
+        : this.teamMayUse(owner.conversationId, action.operation, action.input, true);
+    });
+  }
   if(!input.write){const result=await def.read!(owner.deviceId,def.schema.parse(input.input),owner);this.current(input);
    if(input.operation.startsWith('team.handoffs.')||input.operation==='team.reviews.read'){const scope=this.teamHandoffs(owner),ids=input.operation==='team.handoffs.list'?(result as {handoffs:{id:string}[]}).handoffs.map(h=>h.id):[input.operation==='team.reviews.read'?(result as {operationId:string}).operationId:(result as {id:string}).id];if(ids.some(id=>!scope.ids.includes(id)))throw new Fault(403,'team_handoff_access','Access to this handoff changed before reading finished.');}
    if(input.operation==='sources.read'){const reading=result as import('../../packages/domain/source-reader.js').SourceReading;if(!this.sourceFiles(owner).some(source=>canonical(source.file)===canonical(reading.file)))throw new Fault(403,'source_access_changed','Access to this source changed before reading finished.');this.s.store.internalWrite(`source-reading:${input.epoch}:${owner.operationId}:${reading.file.id}:${reading.page}:${reading.view}`,{fileId:reading.file.id,name:reading.file.name,sha256:reading.file.sha256,page:reading.page,pages:reading.pages,view:reading.view,truncated:reading.truncated,at:stamp()});}

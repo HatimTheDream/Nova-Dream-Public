@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import type { Entity, Snapshot } from '../packages/domain/contracts';
-import type { PersonalProfile, RecordValue } from '../packages/domain/workspace-records';
+import type { AgentDesign, PersonalProfile, RecordValue } from '../packages/domain/workspace-records';
 import { blankRecord } from '../packages/domain/workspace-records';
 import { createMascotAppearance, defaultMascotAppearance } from '../packages/domain/mascot-appearance';
 const key=Symbol.for('nova.test.creator-retained');
@@ -17,6 +17,7 @@ const hooks=registerHooks({
 });
 const {useRetained,retainedWindowId}=await import('../apps/client/src/useWorkspace');
 const {RecordEditor}=await import('../apps/client/src/RecordEditor');
+const {AgentAccessFields}=await import('../apps/client/src/RecordFields');
 hooks.deregister();
 const saved:PersonalProfile={name:'Saved Name',position:'Designer',about:'Saved biography',appearance:{...createMascotAppearance()}};
 const changed={...createMascotAppearance({...defaultMascotAppearance,face:'adventurous'})};
@@ -33,6 +34,60 @@ function fixture(t:any){
  return{state,storage,snapshot,journalKey,render,full:(v:boolean)=>{full=v;},entity:()=>entity,update:(next:Entity<RecordValue>)=>{entity=next;},remount:()=>{state.values=[];return render();}};
 }
 function nodes(node:any):any[]{return Array.isArray(node)?node.flatMap(nodes):node?.props?[node,...nodes(node.props.children)]:[];}
+for (const existing of [false, true]) test(`all app access stays in the ${existing ? 'edited' : 'new'} agent draft until an explicit save`, async t => {
+  const f = fixture(t), id = 'agent:designer', calls: any[] = [];
+  const access: AgentDesign['access'] = existing ? { tasks: 'edit', calendar: 'read', browser: 'edit', computer: 'read' } : {};
+  const original = { ...blankRecord('agent', 'UTC') as AgentDesign, name: 'Ivy', position: 'Designer', access };
+  const entity = existing ? { id, revision: 7, value: original, deviceId: 'device', updatedAt: '2026-10-19T00:00:00Z' } : undefined;
+  f.storage.set(`e3:agent-creator-step:device:${id}:${retainedWindowId}`, JSON.stringify('work'));
+  t.mock.method(globalThis, 'fetch', async (_url: any, init: RequestInit) => {
+    const command = JSON.parse(String(init.body)); calls.push(command);
+    return Response.json({ id, revision: existing ? 8 : 1, value: command.payload });
+  });
+  function render() {
+    f.state.index = 0;
+    return RecordEditor({ kind: 'agent', id, entity, snapshot: f.snapshot, refresh: async () => {}, editTask() {} });
+  }
+  const fields = () => nodes(render()).find(n => n.type === AgentAccessFields).props;
+  const panel = () => nodes(AgentAccessFields(fields()));
+  const selector = (module: string) => panel().find(n => n.props['aria-label'] === `${module} capability`);
+  assert.deepEqual(fields().value, access);
+  const disclosure = panel().find(n => n.type === 'details');
+  assert.ok(disclosure && !disclosure.props.open);
+  const additions = nodes(disclosure).find(n => n.type === 'p').props.children.join('');
+  assert.match(additions, /Home, Settings/);
+  assert.doesNotMatch(additions, /Computer|Browser/);
+  assert.equal(additions.includes('Tasks'), !existing);
+  const apply = nodes(disclosure).find(n => n.type === 'button');
+  assert.equal(apply.props.type, 'button');
+  assert.equal(calls.length, 0);
+  const review = { open: false, querySelector: () => ({ focus() {} }) };
+  const selectAll = () => apply.props.onClick({ currentTarget: { closest: () => review } });
+  selectAll();
+  assert.deepEqual(fields().value, access, 'A closed review cannot add permissions');
+  review.open = true;
+  selectAll();
+  assert.equal(review.open, false);
+  const staged = { ...access, tasks: 'edit', calendar: 'edit', inbox: 'edit', contacts: 'edit', content: 'edit',
+    projects: 'edit', profile: 'edit', home: 'edit', settings: 'edit' };
+  assert.deepEqual(fields().value, staged);
+  assert.equal(selector('browser').props.value, existing ? 'edit' : 'none');
+  assert.equal(selector('computer').props.value, existing ? 'read' : 'none');
+  assert.equal(panel().some(n => n.type === 'button'), false);
+  selector('home').props.onChange({ target: { value: 'read' } });
+  selector('inbox').props.onChange({ target: { value: 'none' } });
+  if (!existing) {
+    const identity = nodes(render()).find(n => n.type?.name === 'RecordFields').props;
+    identity.change({ ...identity.value, name: 'Ivy', position: 'Designer' });
+  }
+  assert.equal(calls.length, 0);
+  nodes(render()).find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].expectedRevision, existing ? 7 : 0);
+  const { inbox, ...kept } = staged;
+  assert.deepEqual(calls[0].payload.access, { ...kept, home: 'read' });
+});
 test('scoped flush saves only appearance and keeps unrelated edits across ack, reload and the next full save',async t=>{
  const f=fixture(t),calls:any[]=[];
  t.mock.method(globalThis,'fetch',async(_url:any,init:RequestInit)=>{const c=JSON.parse(String(init.body));calls.push(c);return Response.json({...f.entity(),revision:7+calls.length,value:c.payload});});

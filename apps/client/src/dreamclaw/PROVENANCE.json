@@ -219,7 +219,7 @@
         "Reuse original registered Prism languages, syntax themes, 30-line collapse/10-line preview and full-source Copy.",
         "Use isolated IconPark imports, E3 data-theme updates and 44px controls; retain visible failure if clipboard denies copy. Load syntax highlighting only for completed code."
       ],
-      "currentSha256": "64fa0363d28234e4834b9a9607eec564771f6f9647523ad9a577cac4646fb37b"
+      "currentSha256": "1ac01bc86d96f3253ad954d61b6cc4fab70fe53f378ef87eb206486094d2675f"
     },
     {
       "source": "src/processing/remarkUnderline.ts",
@@ -250,7 +250,7 @@
       "initialChanges": [
         "Extract original Markdown typography; scope to dc-reply-markdown and map accepted colors to current E3 tokens. Add original code controls, table overflow and 44px targets."
       ],
-      "currentSha256": "d113978dab33025c49d95b2593b5a183438245ae9fe89128af91f1703280c1e5"
+      "currentSha256": "4cce065cb7e1dbbe887e936f17436ffca9808ebdf58fb0bfa914460f8f437eb6"
     },
     {
       "source": "src/services/native/gmail.ts",

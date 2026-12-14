@@ -1,6 +1,4 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import type { AssistantOperation, Conversation } from '../../../packages/domain/assistant';
-import type { HomeFeedTarget } from '../../../packages/domain/home-feed';
 import type { HomeSpaceProps } from './HomeSpace';
 import { HomeLibrary, useHomeLibrary, type HomeSourceActions } from './HomeLibrary';
 import { HomeIdeas } from './HomeIdeas';
@@ -18,11 +16,10 @@ type View = 'today' | 'library' | 'ideas' | 'feed';
 const viewIcons = { today: Sun, library: Folder, ideas: Sparkles, feed: FileText };
 const views: View[] = ['today', 'library', 'ideas', 'feed'];
 const NewsFeed=lazy(()=>import('./NewsFeed'));
-type Props = HomeSpaceProps & Omit<HomeSourceActions, 'onPrepareAssignment'> & {
+type Props = Pick<HomeSpaceProps, 'snapshot' | 'open' | 'editTask'> & Omit<HomeSourceActions, 'onPrepareAssignment'> & {
  openLibraryAssignment?: (id: string) => boolean;
- openDraft?: (id: string) => void; openConversation?: (conversation: Conversation) => void;
- operations?: AssistantOperation[]; conversations?: Conversation[]; activityRead?: 'loading' | 'ready' | 'error';
- openFeedTarget?: (target: HomeFeedTarget) => void; libraryTarget?: LibraryTarget; clearLibraryTarget?: () => void;
+ openDraft?: (id: string) => void;
+ libraryTarget?: LibraryTarget; clearLibraryTarget?: () => void;
  taskActions?: HomeTaskActions;
 };
 export function Home(props: Props) {

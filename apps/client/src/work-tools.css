@@ -1,5 +1,35 @@
 .github-picker,.work-publish{display:grid;gap:12px;min-width:0}.github-connection .section-heading{align-items:center;gap:12px}.github-connection p{margin:4px 0}.github-device-code{font-size:1.4rem;letter-spacing:.12em}.repository-list{display:grid;gap:6px;max-height:240px;overflow:auto}.repository-list button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;min-height:52px;gap:3px;overflow-wrap:anywhere}.repository-list button[aria-pressed=true]{border-color:var(--action-edge);background:var(--selection)}.repository-list small{color:var(--muted)}.work-branch-picker{display:grid;gap:8px}.work-publish label{display:grid;gap:6px}.work-publish details{min-width:0;overflow-wrap:anywhere}.work-publish .button-row{flex-wrap:wrap}.work-publication{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:6px}.work-publication p{margin:0}.work-source-options{display:flex;gap:8px;margin-bottom:12px}.work-source-options button[aria-pressed=true]{background:var(--selection);border-color:var(--action-edge)}.work-host-location{overflow-wrap:anywhere}.work-publish summary{min-height:44px;padding:10px 0}.work-publish input,.work-publish textarea,.github-picker input,.github-picker select{width:100%;min-width:0}
 
-.host-browser-panel{display:grid;gap:12px;min-width:0}.browser-address{display:grid;gap:8px}.browser-address label{display:grid;gap:6px}.browser-tabs{display:grid;gap:6px}.browser-tab-row{display:flex;gap:6px;align-items:center}.browser-tab-row>button:first-child{flex:1;min-width:0;display:grid;gap:4px;text-align:left;overflow-wrap:anywhere}.browser-tab-row small{font-size:.75rem;word-break:break-word}.browser-observation{min-width:0;display:grid;gap:8px}.browser-observation img{display:block;max-width:100%;border-radius:12px;border:1px solid var(--line)}.browser-observation pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto;font-size:.8rem}
+.host-browser-panel, .browser-address, .browser-address label, .browser-tabs, .browser-observation {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:8px; min-width:0;
+}
+.host-browser-panel { gap:12px; overflow-wrap:anywhere; }
+.host-browser-panel :is(h3, p) { margin:0; }
+.host-browser-panel .section-heading { flex-wrap:wrap; align-items:center; gap:8px; }
+.host-browser-panel input { min-width:0; width:100%; }
+.browser-tabs { max-height:min(32dvh, 20rem); overflow:auto; gap:6px; }
+.browser-tab-row { display:flex; align-items:center; gap:6px; }
+:root .browser-tab-row > button:first-child {
+  flex:1; min-width:0; height:auto; display:grid; grid-template-columns:minmax(0,1fr); gap:3px;
+  padding:8px 10px; text-align:left; white-space:normal; overflow-wrap:anywhere;
+}
+:root .browser-tab-row > button[aria-current=true] { background:var(--selection); border-color:var(--action-edge); }
+.browser-tab-row small { color:var(--muted); font-size:var(--text-secondary); font-weight:400; }
+.browser-tab-row button:focus-visible { outline-offset:-3px; }
+.browser-observation { border-top:1px solid var(--line); padding-top:14px; }
+.browser-observation strong { flex:1 1 9rem; min-width:0; }
+.browser-observation img { display:block; width:100%; border-radius:12px; border:1px solid var(--line); }
+.browser-observation summary { min-height:44px; }
+.browser-observation input { margin-bottom:6px; }
+.browser-observation pre {
+  margin:6px 0 0; padding:10px; border:1px solid var(--line); border-radius:var(--control-radius);
+  background:var(--canvas); white-space:pre-wrap; overflow-wrap:anywhere; font-size:.85rem; line-height:1.6;
+  max-height:min(50dvh, 26rem); overflow:auto;
+}
+@media (max-width:800px), (pointer:coarse) {
+  :root .host-browser-panel :is(input,button) { min-height:44px; }
+  :root .host-browser-panel .icon-button { min-width:44px; }
+  .host-browser-panel input { font-size:max(16px,var(--text-body)); }
+}
 
 .team-work-panel{display:grid;gap:12px;min-width:0}.team-work-panel form,.team-work-panel fieldset,.team-stage-edit{display:grid;gap:12px}.team-work-panel label{display:grid;gap:6px}.team-work-panel select,.team-work-panel input,.team-work-panel textarea{width:100%;min-width:0}.team-stages{padding:0;list-style-position:inside;display:grid;gap:12px}.team-stages li{padding:12px;border:1px solid var(--line);border-radius:12px;display:grid;gap:8px}.team-stages p{margin:0}.team-work-panel .button-row{flex-wrap:wrap}

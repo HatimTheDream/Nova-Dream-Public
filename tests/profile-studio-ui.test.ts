@@ -25,7 +25,7 @@ const loader = registerHooks({
   if (url === 'nova-profile-test:react') return { format: 'module', shortCircuit: true, source: `export * from ${JSON.stringify(react)};${f}export const useState=v=>f().state(v);export const useRef=v=>f().ref(v);export const useCallback=(fn,deps)=>f().callback(fn,deps);export const useEffect=(fn,deps)=>f().effect(fn,deps);` };
   if (url === 'nova-profile-test:api') return { format: 'module', shortCircuit: true, source: `${f}export class ApiError extends Error{};export const readLocal=k=>f().read(k);export const saveLocal=(k,v)=>f().save(k,v);export const request=(p,d)=>f().request(p,d);` };
   if (url === 'nova-profile-test:window') return { format: 'module', shortCircuit: true, source: `export const retainedWindowId='studio-test-window';` };
-  if (url === 'nova-profile-test:prepared') return { format: 'module', shortCircuit: true, source: `${f}export const readPreparedView=()=>f().progress;` };
+  if (url === 'nova-profile-test:prepared') return { format: 'module', shortCircuit: true, source: `${f}export const readPreparedView=()=>f().progress; export const keepPreparedView=(snapshot,path,value)=>{f().progress=value;};` };
   if (url === 'nova-profile-test:child') return { format: 'module', shortCircuit: true, source: `export const ProfileIdentityEditor=()=>null;export const ProfileQuestEditor=()=>null;export const SquareLynx=()=>null;` };
   if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: '' };
   return next(url, context);

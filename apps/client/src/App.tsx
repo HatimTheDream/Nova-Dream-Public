@@ -2,6 +2,7 @@ import { SetupJourneyJournal, captureSetupPosition, restoreSetupPosition, type S
 import { SavedDraftArticle } from './SavedDraftArticle';
 import { captureLayoutReset, undoLayoutReset, type LayoutResetUndo } from './layout-reset';
 import { assistantSpace, spaceDraftId } from '../../../packages/domain/assistant-space';
+import { TaskFeedback } from './TaskFeedback';
 import { useTaskActions } from './useTaskActions';
 import { keepInboxTarget } from './inbox-target';
 import type { MailContactSource } from '../../../packages/domain/mail-contact';
@@ -21,10 +22,11 @@ import { matchingReminderReturn, preparedReminderReturnMatches, readReminderView
 import { keepCalendarTarget } from './calendar-target';
 import { calendarWindowIdentity } from './calendar-window';
 import { Suspense, useEffect, useRef, useState } from 'react';
-import { lazy, preloadModules } from './preload-lazy';
+import { lazy } from './preload-lazy';
+import { visited, warmFrequentView } from './workspace-warmup';
 import { prepareInitialViews } from './prepared-views';
 import { inboxLoadingPercent } from './inbox-startup-progress';
-import { Bell, Bot, CalendarDays, Check, CheckSquare2, ChevronDown, CircleHelp, CloudOff, ContentIcon, FileText, Home as HomeIcon, Inbox, Menu, MessageSquare, MoreHorizontal, Moon, Plus, Search, Settings, Sun, Users, UserRound, X, type Icon as AppIcon } from './icons';
+import { Bell, Bot, CalendarDays, Check, CheckSquare2, ChevronDown, CircleHelp, CloudOff, ContentIcon, FileText, Home as HomeIcon, Inbox, Menu, MessageSquare, MoreHorizontal, Moon, Plus, Search, Settings, Sun, Users, UserRound, type Icon as AppIcon } from './icons';
 import { defaultLayout, emptyDraft, moduleIds, type Command, type Entity, type Layout, type ModuleId, type Snapshot, type Task } from '../../../packages/domain/contracts';
 import { ApiError, commit, readLocal, saveLocal } from './api';
 import { retainedWindowId, useRetained, useWorkspace } from './useWorkspace';
@@ -39,7 +41,6 @@ import type { GeneralSettingsSaveContext } from './GeneralSettings';
 import type { SharedGeneralSettings } from './general-settings-state';
 import { applyHomeHandoff, homeHandoffProject, prepareWorkHandoff, type HandoffDraftJournal } from './home-assistant-handoff';
 import type { HomeAssistantHandoff, HomeReference } from '../../../packages/domain/home-library';
-import type { HomeFeedTarget } from '../../../packages/domain/home-feed';
 import { homeFeedOpenSchema, type HomeFeedOpenRequest, type HomeDestinationLink } from '../../../packages/domain/home-feed';
 const HomeDestination = lazy(() => import('./HomeDestination').then(module => ({ default: module.HomeDestination })));
 import { dismissFrontendNoticeFromKeyboard, refreshFrontend } from './frontend-update';
@@ -108,7 +109,10 @@ export function App() {
     report();
     if (restricted) { setPreparation(100); setHandoff('finishing'); return; }
     void (async () => {
-      await preloadModules((done, total) => { parts.modules = total ? done / total : 1; report(); });
+      // Open the daily workspace without evaluating every editor and tool.
+      // Inbox preparation below still completes before the handoff.
+      await Promise.all([Home.preload(), Tasks.preload(), MailInbox.preload()]);
+      if (!active) return;
       parts.modules = 1; report();
       await Promise.all([
         restricted ? Promise.resolve() : import('./OriginalInbox').then(module => module.prepareInboxStartup(snapshot, progress => { parts.inbox = inboxLoadingPercent(progress) / 100; report(); })),
@@ -116,6 +120,11 @@ export function App() {
       ]);
       if (!active) return;
       setPreparation(100);
+      const network = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+      warmFrequentView(snapshot, {
+        assistant: Assistant, settings: SettingsPage, calendar: Calendar, contacts: Contacts,
+        content: RecordsPage, profile: RecordsPage, agents: RecordsPage
+      }, network?.saveData);
       first = requestAnimationFrame(() => { second = requestAnimationFrame(() => { if (active) setHandoff('finishing'); }); });
     })().catch(() => { if (active) setStartupError('A few things could not get ready. Reload the app to try again. Your saved work and kept writing remain available.'); });
     return () => { active = false; cancelAnimationFrame(first); cancelAnimationFrame(second); };
@@ -163,6 +172,7 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
   const [setupJourney, setSetupJourney] = useState(setupJournal.value), [setupError, setSetupError] = useState(setupJournal.error);
   const setupPosition = useRef<SetupPosition | undefined>(undefined), setupWritingFocus = useRef<HTMLElement | null>(null);
   const [route, setRoute] = useState<Route>(() => taskWorkspace.state?.active ? taskWorkspace.state.origin.route : search.view?.open ? search.view.origin.route : setupJournal.value ? 'settings' : restoredWorkRoute(snapshot, retainedWindowId) ?? 'home');
+  useEffect(() => { visited(snapshot, route); }, [route, snapshot.deviceId, snapshot.epoch]);
   const assistant = useAssistant(snapshot, route === 'assistant', setupJournal.value?.selection);
   const setupCurrentRoute = useRef(route); setupCurrentRoute.current = route;
   const directScope = { epoch: snapshot.epoch, deviceId: snapshot.deviceId, windowId: retainedWindowId };
@@ -297,6 +307,19 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
     return true;
   };
   const openContent = (id: string) => { if (!open('content')) return; setRecordTarget({ kind: 'content', id, nonce: crypto.randomUUID() }); };
+  const assignFromChat = (conversationId: string) => {
+    const current = directCurrent.current;
+    const chat = assistant.conversations.find(row => row.id === conversationId);
+    const recipient = chat?.directAgent?.recipient;
+    if (!recipient || chat.archived || chat.deleted || current.route !== 'assistant' || current.selectedId !== conversationId
+      || current.snapshot.epoch !== snapshot.epoch || current.snapshot.deviceId !== snapshot.deviceId
+      || !current.snapshot.records?.agent.some(row => row.id === recipient.agentId && row.revision === recipient.agentRevision && !row.value.archived)) return false;
+    if (!open('agents')) return false;
+    setRecordTarget({ kind: 'assignment', id: 'assignment:' + crypto.randomUUID(), nonce: crypto.randomUUID(),
+      fromChat: { ...recipient, conversationId, epoch: snapshot.epoch, deviceId: snapshot.deviceId } });
+    return true;
+  };
+  const fromChat = recordTarget?.fromChat;
   const openLibraryAssignment = (id: string, attemptId?: string) => {
     if (route === 'agents' && (!mayLeaveRecordDrafts() || !mayLeaveAgentDrafts())) {
       setHomeNavigationError('Your current writing could not be kept. Restore browser storage before changing assignments.');
@@ -324,7 +347,6 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
     setHomeNavigationError(''); setHomeDestination(input); return true;
   };
   const openHomeResource = (reference: HomeReference) => { keepHomeDestination({ epoch: snapshot.epoch, reference }); };
-  const openHomeFeedTarget = (target: HomeFeedTarget) => { keepHomeDestination({ epoch: snapshot.epoch, target }); };
   const openHomeDestinationLink = (link: HomeDestinationLink) => {
     if (!mayLeaveAssistantDraft()) return;
     if (link.kind === 'project') setShowProject(link.id);
@@ -413,7 +435,6 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
     editTask(!defaults && kept ? kept : { id: `task:${crypto.randomUUID()}`, revision: 0, deviceId: snapshot.deviceId, updatedAt: new Date().toISOString(), value: { title: '', notes: '', status: 'open', planned: '', due: '', timezone: snapshot.layout.value.timezone, ...defaults } });
   };
   const changeTaskStatus = (item: Entity<Task>, status: Task['status']) => { void taskActions.run([{ task: item, value: { ...item.value, status } }], status === 'done' ? 'Task completed' : 'Task updated'); };
-  const complete = (item: Entity<Task>) => changeTaskStatus(item, ['done', 'skipped'].includes(item.value.status) ? 'open' : 'done');
   const searchScope = search.navigation.scope;
   const keepLibraryTarget = (target: LibraryTarget, library?: typeof search.library) =>
     admitLibraryTarget(searchScope, library ?? { epoch: snapshot.epoch, items: [], collections: [] }, target, { read: readNavigationLocal, write: saveLocal });
@@ -548,12 +569,19 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
       {access?.recoveryLocal && <div className="notice" role="status">Recovered workspace Â· Local editing is enabled. Accounts, Assistant and routines remain paused until their recovery is verified.</div>}{access?.recovery && <div className="notice" role="status">Recovered workspace Â· Review only. Changes, notifications and connected services are paused. Your original workspace is separate.</div>}{updateRequired ? <AppUpdate/> : frontendUpdate && <FrontendUpdate onLater={dismissFrontendUpdate}/>}{!online && !updateRequired && <div className="connection-banner" role="status"><CloudOff size={18}/><span>{error}</span><button onClick={() => void reconnect()}>Reconnect</button></div>}
       {layout.conflict && <Conflict name="Layout" message={layout.conflict.message} current={layout.conflict.current ? JSON.stringify(layout.conflict.current.value, null, 2) : undefined} reapply={layout.reapply} discard={layout.discard}/>}
       {layout.dirty && !layout.conflict && <div className="layout-status" role="status">{layout.status}<button className="text-button" onClick={() => void layout.flush()}>Retry</button></div>}
-      {(taskActions.state.error || taskActions.state.notice || taskActions.state.queue.length > 0) && <div className="connection-banner task-feedback" role={taskActions.state.error ? 'alert' : 'status'}><span>{taskActions.state.error || (taskActions.busy ? 'Saving task changes...' : taskActions.state.queue.length ? 'Task changes are waiting for confirmation.' : taskActions.state.notice)}</span>{taskActions.state.queue.length > 0 && !taskActions.busy && <button onClick={() => void taskActions.retry()}>Retry task changes</button>}{!taskActions.state.queue.length && taskActions.state.undo.length > 0 && <button disabled={taskActions.busy} onClick={() => void taskActions.undo()}>Undo</button>}<button className="icon-button" disabled={taskActions.busy} aria-label="Dismiss task notice" onClick={taskActions.dismiss}><X size={16}/></button></div>}
+      <TaskFeedback actions={taskActions} snapshot={snapshot}/>
       {setupError && <div className="notice warning" role="alert">{setupError}</div>}
-      {renderRoute('home') && <div className="global-search-origin" hidden={searchVisible || route !== 'home'}><RenderingFallback fallback={<main className="page-scroll"><Empty title="Home could not load" action={<button onClick={() => location.reload()}>Reload Home</button>}>Your kept writing and original saves remain on this device.</Empty></main>}><Suspense fallback={<ModuleLoading module="Home"/>}><Home openLibraryAssignment={openLibraryAssignment} taskActions={taskActions} libraryTarget={libraryTarget} clearLibraryTarget={() => setLibraryTarget(undefined)} onAssistantHandoff={acceptHomeHandoff} openResource={openHomeResource} openFeedTarget={openHomeFeedTarget} snapshot={snapshot} layout={currentLayout} saveLayout={layout.change} open={route => { if (!mayLeaveAssistantDraft()) return; if (route === 'assistant') { setPreviewRequest(null); assistant.select(null, 'chat'); } open(route); }} openSettings={tab => openSettings(tab, 'home')} operations={assistant.operations} conversations={assistant.conversations} activityRead={assistant.statusRead} openConversation={conversation => { if (!mayLeaveAssistantDraft()) return; setPreviewRequest(null); assistant.select(conversation.id, assistantSpace(conversation)); open('assistant'); }} openDraft={id => { const item = snapshot.drafts.find(draft => draft.id === id); if (!item || !mayLeaveAssistantDraft()) return; assistant.select(item.deviceId === snapshot.deviceId ? item.value.conversationId ?? null : null, assistantSpace(item.value)); if (open('assistant')) setPreviewRequest({ id: item.id, nonce: crypto.randomUUID() }); }} newTask={newTask} editTask={editTask} complete={complete} draft={draft.value} dirty={draft.dirty} draftStatus={draft.status}/></Suspense></RenderingFallback></div>}
+      {renderRoute('home') && <div className="global-search-origin" hidden={searchVisible || route !== 'home'}><RenderingFallback fallback={<main className="page-scroll"><Empty title="Home could not load" action={<button onClick={() => location.reload()}>Reload Home</button>}>Your kept writing and original saves remain on this device.</Empty></main>}><Suspense fallback={<ModuleLoading module="Home"/>}><Home openLibraryAssignment={openLibraryAssignment} taskActions={taskActions} libraryTarget={libraryTarget} clearLibraryTarget={() => setLibraryTarget(undefined)} onAssistantHandoff={acceptHomeHandoff} openResource={openHomeResource} snapshot={snapshot} open={open} openDraft={id => { const item = snapshot.drafts.find(draft => draft.id === id); if (!item || !mayLeaveAssistantDraft()) return; assistant.select(item.deviceId === snapshot.deviceId ? item.value.conversationId ?? null : null, assistantSpace(item.value)); if (open('assistant')) setPreviewRequest({ id: item.id, nonce: crypto.randomUUID() }); }} editTask={editTask}/></Suspense></RenderingFallback></div>}
       {directError && <div className="notice" role="alert">{directError}<button onClick={() => setDirectError('')}>Dismiss</button></div>}
+      {route === 'agents' && !searchVisible && fromChat && fromChat.epoch === snapshot.epoch && fromChat.deviceId === snapshot.deviceId && fromChat.conversationId === assistant.selectedId &&
+        <div className="connection-banner"><span>Chat messages and drafts stay separate.</span>
+          <button onClick={() => {
+            const current = directCurrent.current;
+            if (current.route === 'agents' && current.selectedId === fromChat.conversationId && current.snapshot.epoch === fromChat.epoch && current.snapshot.deviceId === fromChat.deviceId && open('assistant')) setRecordTarget(null);
+          }}>Back to Chat</button>
+        </div>}
       {route === 'assistant' && directTarget && !directTarget.conversationId && <Suspense fallback={<ModuleLoading module="Assistant"/>}><DirectAgentChooser key={directTarget.token} target={directTarget} snapshot={snapshot} controller={assistant} current={() => exactDirect(directTarget.token)} open={conversation => openDirect(conversation.id, directTarget.token)} close={() => { closeDirect(directTarget.token); }}/></Suspense>}
-      {renderRoute('assistant') && <div className="global-search-origin" hidden={searchVisible || route !== 'assistant'} inert={searchVisible || route !== 'assistant'} onFocusCapture={event => { const node = event.target; if (node instanceof HTMLElement && ['TEXTAREA', 'INPUT'].includes(node.tagName)) setupWritingFocus.current = node; }}><Suspense fallback={<ModuleLoading module="Assistant"/>}>{searchPreview?.standalone ? <main className="page-scroll search-saved-draft" aria-label="Saved Assistant Draft">{savedSearchDraft ? <SavedDraftArticle draft={savedSearchDraft}/> : <Empty title="This saved draft changed or is unavailable.">Its exact Search reference is kept.</Empty>}<p className="metadata">This is the host-saved original. Opening the Assistant workspace keeps its current conversation and draft separately.</p><button onClick={() => { if (retainSearchOwners()) setSearchPreview(undefined); }}>Open Assistant Workspace</button></main> : <Assistant openAgentChat={(id, revision) => openAgentChat(id, revision, 'assistant')} directBack={directTarget?.conversationId === assistant.selectedId ? () => closeDirect(directTarget.token) : undefined} onSearchDraft={search.publishDraft} searchPreview={searchPreview} searchRequest={searchQuery?.destination === 'assistant' ? searchQuery.request : undefined} onOpenApp={destination => destination.module === 'settings' ? openSettings(destination.settingsTab ?? 'index', 'assistant') : open(destination.module)} appIcon={appIcon} contentActions={{ snapshot, refresh, openContent }} sourceRequest={sourceRequest} controller={assistant} voice={voice} key={previewRequest?.nonce ?? "working"} initialPreview={previewRequest && ![spaceDraftId(snapshot.deviceId, 'chat'), spaceDraftId(snapshot.deviceId, 'work')].includes(previewRequest.id) ? snapshot.drafts.find(item => item.id === previewRequest.id) : undefined} snapshot={snapshot} legacyJournal={draft} refreshWorkspace={refresh} openSettings={tab => openSettings(tab ?? 'assistant', 'assistant')} newProject={() => setShowProject('new')} editProject={id => setShowProject(id)}/>}</Suspense></div>}
+      {renderRoute('assistant') && <div className="global-search-origin" hidden={searchVisible || route !== 'assistant'} inert={searchVisible || route !== 'assistant'} onFocusCapture={event => { const node = event.target; if (node instanceof HTMLElement && ['TEXTAREA', 'INPUT'].includes(node.tagName)) setupWritingFocus.current = node; }}><Suspense fallback={<ModuleLoading module="Assistant"/>}>{searchPreview?.standalone ? <main className="page-scroll search-saved-draft" aria-label="Saved Assistant Draft">{savedSearchDraft ? <SavedDraftArticle draft={savedSearchDraft}/> : <Empty title="This saved draft changed or is unavailable.">Its exact Search reference is kept.</Empty>}<p className="metadata">This is the host-saved original. Opening the Assistant workspace keeps its current conversation and draft separately.</p><button onClick={() => { if (retainSearchOwners()) setSearchPreview(undefined); }}>Open Assistant Workspace</button></main> : <Assistant assignFromChat={assignFromChat} openAgentChat={(id, revision) => openAgentChat(id, revision, 'assistant')} directBack={directTarget?.conversationId === assistant.selectedId ? () => closeDirect(directTarget.token) : undefined} onSearchDraft={search.publishDraft} searchPreview={searchPreview} searchRequest={searchQuery?.destination === 'assistant' ? searchQuery.request : undefined} onOpenApp={destination => destination.module === 'settings' ? openSettings(destination.settingsTab ?? 'index', 'assistant') : open(destination.module)} appIcon={appIcon} contentActions={{ snapshot, refresh, openContent }} sourceRequest={sourceRequest} controller={assistant} voice={voice} key={previewRequest?.nonce ?? "working"} initialPreview={previewRequest && ![spaceDraftId(snapshot.deviceId, 'chat'), spaceDraftId(snapshot.deviceId, 'work')].includes(previewRequest.id) ? snapshot.drafts.find(item => item.id === previewRequest.id) : undefined} snapshot={snapshot} legacyJournal={draft} refreshWorkspace={refresh} openSettings={tab => openSettings(tab ?? 'assistant', 'assistant')} newProject={() => setShowProject('new')} editProject={id => setShowProject(id)}/>}</Suspense></div>}
       {renderRoute('calendar') && <div className="global-search-origin" hidden={searchVisible || route !== 'calendar'}><RenderingFallback fallback={<main className="page-scroll"><Empty title="Calendar could not load" action={<button onClick={() => location.reload()}>Reload Calendar</button>}>Your saved events and kept writing remain available on this device.</Empty></main>}><Suspense fallback={<ModuleLoading module="Calendar"/>}><Calendar reminderReturn={calendarReminderReturn?.kind === 'calendar' ? calendarReminderReturn : undefined} canReturnToReminders={prepareReminderReturn} returnToReminders={returnToReminders} refresh={refresh} editRoutine={id => { setRoutineTarget({ id, nonce: crypto.randomUUID() }); open('tasks'); }} snapshot={snapshot} online={online} editTask={editTask} openSettings={() => openSettings('accounts', 'calendar')} openInbox={() => open('inbox')} openContent={openContent}/></Suspense></RenderingFallback></div>}
       {renderRoute('inbox') && <div className="global-search-origin" hidden={searchVisible || route !== 'inbox'}><RenderingFallback fallback={<main className="page-scroll"><Empty title="Inbox could not load" action={<button onClick={() => location.reload()}>Reload Inbox</button>}>Your kept writing remains on this device.</Empty></main>}><Suspense fallback={<ModuleLoading module="Inbox" percent={0}/>}><MailInbox searchRequest={searchQuery?.destination === 'inbox' ? searchQuery.request as InboxSearchRequest : undefined} prepare={online && !access?.recoveryLocal && !access?.recovery} refresh={refresh} openContact={id => { setRecordTarget({ kind: 'contact', id, nonce: crypto.randomUUID() }); open('contacts'); }} snapshot={snapshot} openSettings={() => openSettings('accounts', 'inbox')} openCalendar={() => open('calendar')}/></Suspense></RenderingFallback></div>}
       {renderRoute('tasks') && <div className="global-search-origin" hidden={searchVisible || route !== 'tasks'}><Suspense fallback={<ModuleLoading module="Tasks"/>}><Tasks openCalendar={() => open('calendar')} routineTarget={routineTarget} clearRoutineTarget={() => setRoutineTarget(null)} snapshot={snapshot} newTask={newTask} editTask={editTask} changeStatus={changeTaskStatus} actions={taskActions} refresh={refresh}/></Suspense></div>}

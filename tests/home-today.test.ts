@@ -42,10 +42,45 @@ test('the day suggestion includes only planned unfinished titles and estimates f
  assert.deepEqual(source,original);
 });
 
-test('the planning prompt states its limit and uses the home day, including near midnight', () => {
- const source = snapshot(Array.from({length:15},(_,i) => task('item'+i)));
+test('the day brief calculates only the remaining estimates in Today order, including after reopening', () => {
+ const data = state(), at = new Date(now).toISOString();
+ data.presentation = { delivered: { completedAt: at }, postponed: { skippedAt: at } };
+ data.orders = [{ date: '2026-10-19', timezone: 'America/Los_Angeles', revision: 1, taskIds: ['delivered','postponed','write','edit','send'] }];
+ const source = snapshot([
+  task('edit', {estimateMinutes: 15}), task('write', {status: 'active', estimateMinutes: 40, due: '2026-10-21', dueTime: '12:45', plannedTime: '10:15', timezone: 'Europe/London', notes: 'confidential'}),
+  task('delivered', {status: 'done', estimateMinutes: 30}), task('postponed', {status: 'skipped', estimateMinutes: 90}), task('send', {estimateMinutes: 0}),
+ ], data);
+ assert.equal(homeTodayState(source, now).planned.length, 5);
+ const text = planDayBrief(source, now);
+ assert.match(text, /55 min estimated for 2 of 3 tasks/);
+ assert.match(text, /up to 40 min/);
+ assert.deepEqual(text.split('\n').slice(1), ['• "write" (40 min)', '• "edit" (15 min)', '• "send"']);
+ assert.doesNotMatch(text, /delivered|postponed|2026-10-21|12:45|10:15|London|confidential/);
+ source.tasks[2] = task('delivered', {estimateMinutes: 30});
+ const reopened = planDayBrief(source, now);
+ assert.match(reopened, /85 min estimated for 3 of 4 tasks/);
+ assert.match(reopened, /up to 30 min/);
+});
+
+test('unestimated work and empty plans ask for direction without inferring free time or exposing excluded work', () => {
+ const unknown = planDayBrief(snapshot([task('draft'), task('review', {estimateMinutes: 0})]), now);
+ assert.match(unknown, /No estimates yet/);
+ assert.match(unknown, /how long the first task/);
+ assert.doesNotMatch(unknown, /\d+ min/);
+ const empty = planDayBrief(snapshot([]), now);
+ assert.equal(empty, planDayBrief(snapshot([task('hidden', {projectId:'unavailable', estimateMinutes: 999}), task('removed', {trashed:true})]), now));
+ for (const prompt of [unknown, empty]) {
+  assert.match(prompt, /how much time I have/);
+  assert.match(prompt, /Leave my schedule unchanged/);
+ }
+});
+
+test('the planning prompt totals only its visible tasks and uses the home day, including near midnight', () => {
+ const source = snapshot(Array.from({length:15},(_,i) => task('item'+(10+i), {estimateMinutes: i < 12 ? 5 : 900})));
  const before = planDayBrief(source, Date.parse('2026-10-20T06:59:00Z'));
  assert.match(before, /first 12 of 15/);
+ assert.match(before, /60 min estimated/);
+ assert.doesNotMatch(before, /900|item22|item23|item24/);
  assert.equal(before.split('\n').length,13);
  assert.doesNotMatch(planDayBrief(source, Date.parse('2026-10-20T07:01:00Z')), /item/);
 });

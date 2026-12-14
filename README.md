@@ -1,7 +1,7 @@
 # Nova Dream
 
 <!-- nova-update -->
-**Nova 3 Focus — A Calmer Workspace · Dec 13, 2026**
+**Nova Dream 4.0 — Momentum · Dec 13, 2026**
 <!-- /nova-update -->
 
 Open Settings, select the release name and expand **About Nova Dream** for the update title and date. Search the [release history](docs/RELEASE-HISTORY.md) for an older title, date or build, or read [what changed](CHANGELOG.md).
@@ -9,7 +9,7 @@ Open Settings, select the release name and expand **About Nova Dream** for the u
 <details>
 <summary>Technical Details</summary>
 
-![Version](https://img.shields.io/badge/Version-2.31.1-blue)
+![Version](https://img.shields.io/badge/Version-2.32.0-blue)
 
 The app shows its original version and build in **About Nova Dream → Technical Details**.
 

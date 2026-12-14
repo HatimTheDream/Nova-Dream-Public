@@ -5,6 +5,7 @@ import type { AppIconChoice, Snapshot } from '../../../packages/domain/contracts
 import type { AccessContext } from '../../../packages/domain/phone';
 import { Connections } from './Connections';
 import { ProviderAccounts } from './ProviderAccounts';
+import { MaintenanceDetails } from './MaintenanceDetails';
 import { AboutSettings } from './AboutSettings';
 import { clientIdentity } from './client-identity';
 import { loadedUpdateTitle, releaseTitle } from './release-title';
@@ -93,7 +94,19 @@ export function SettingsPage({ appIcon, selected, select, snapshot, online, acce
         {!phone && <SettingsPanel id="usage" active={currentId === 'usage'}><UsageSettings identity={identity} active={currentId === 'usage'} online={online && !recoveryPaused}/></SettingsPanel>}
         <SettingsPanel id="phone" active={currentId === 'phone'}><InstallSettings appIcon={appIcon} epoch={snapshot.epoch} access={access} active={currentId === 'phone'}/>{access?.surface === 'web' ? <details className="settings-disclosure"><summary>Optional Tailscale device pairing</summary><div className="settings-disclosure-body"><PhoneSettings epoch={snapshot.epoch} deviceId={snapshot.deviceId} access={access}/></div></details> : <PhoneSettings epoch={snapshot.epoch} deviceId={snapshot.deviceId} access={access}/>} {phone && <AboutSettings identity={identity} active={currentId === 'phone'} online={online}/>}</SettingsPanel>
         {!phone && <SettingsPanel id="data" active={currentId === 'data'}><StorageSettings remoteHost={access?.surface === 'web'} epoch={snapshot.epoch} deviceId={snapshot.deviceId}/></SettingsPanel>}
-        {!phone && <SettingsPanel id="updates" active={currentId === 'updates'}><SoftwareUpdateSettings identity={identity} epoch={snapshot.epoch} active={currentId === 'updates'} online={online} restricted={recoveryPaused ? 'Updates are paused while this copy is in recovery.' : undefined}/><AboutSettings identity={identity} active={currentId === 'updates'} online={online}/></SettingsPanel>}
+        {!phone && (
+          <SettingsPanel id="updates" active={currentId === 'updates'}>
+            <SoftwareUpdateSettings
+              identity={identity}
+              epoch={snapshot.epoch}
+              active={currentId === 'updates'}
+              online={online}
+              restricted={recoveryPaused ? 'Updates are paused while this copy is in recovery.' : undefined}
+            />
+            <MaintenanceDetails online={online}/>
+            <AboutSettings identity={identity} active={currentId === 'updates'} online={online}/>
+          </SettingsPanel>
+        )}
       </div>
     </div>
   </main>;

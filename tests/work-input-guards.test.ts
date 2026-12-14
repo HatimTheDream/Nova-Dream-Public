@@ -58,18 +58,69 @@ function controls(node: any): any[] {
   return node && typeof node === 'object' && node.props ? [node, ...controls(node.props.children)] : [];
 }
 function fixture(t: any, values: unknown[]) {
-  const state = { index: 0, values }, storage = new Map<string, string>(), requests: any[] = [];
+  const state = { index: 0, values }, storage = new Map<string, string>(), requests: any[] = [], paths: string[] = [];
   for (const [key, value] of [[fixtureKey, state], ['localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) }]] as const) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, value });
     t.after(() => { if (previous) Object.defineProperty(globalThis, key, previous); else Reflect.deleteProperty(globalThis, key); });
   }
-  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+  t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
+    paths.push(String(url));
     if (init.body) requests.push(JSON.parse(String(init.body)));
     return new Response(JSON.stringify({ code: 'client_update', message: 'Reload first.' }), { status: 409 });
   });
-  return { state, storage, requests };
+  return { state, storage, requests, paths };
 }
+
+test('page filtering preserves reference lines locally and distinguishes moved and unavailable tabs', t => {
+  const epoch = randomUUID(), tab = { id: 'one', title: 'One', url: 'https://one.example/' };
+  const page = { targetId: tab.id, id: randomUUID(), url: tab.url, at: 1000,
+    text: '  - link "Detail" [ref=e1]\n  - button "Save" [ref=e2]\n- heading "Detail" [ref=e3]' };
+  const state = { enabled: true, available: true, tabs: [{...tab}, {...tab, id:'two'}] };
+  const f = fixture(t, [state, page, '', false, '', undefined, undefined]);
+  function render() {
+    f.state.index = 0;
+    return controls(HostBrowserPanel({epoch, active: false}));
+  }
+  const reader = () => render().find(node => node.type === 'pre');
+  const filter = (value: string) => render().find(node => node.props.type === 'search').props.onChange({target:{value}});
+  const repeat = () => render().find(node => node.props.children === 'Observe again');
+  assert.equal(render().filter(node => node.props['aria-current']).length, 1);
+  assert.equal(reader().props.tabIndex, 0);
+  filter('  DETAIL ');
+  assert.equal(reader().props.children, '  - link "Detail" [ref=e1]\n- heading "Detail" [ref=e3]');
+  filter('e2');
+  assert.equal(reader().props.children, '  - button "Save" [ref=e2]');
+  filter('');
+  assert.equal(reader().props.children, page.text);
+  state.tabs[0].url = 'https://changed.example/';
+  assert.ok(render().some(node => node.props.role === 'status' && /previous page/.test(node.props.children)));
+  assert.equal(render().some(node => node.props['aria-current']), false);
+  assert.equal(repeat().props.disabled, false);
+  state.tabs.shift();
+  assert.equal(repeat().props.disabled, true, 'a different tab at the original URL is not the same target');
+  state.enabled = false;
+  assert.equal(reader(), undefined);
+  assert.deepEqual(f.paths, []);
+  assert.equal(f.storage.size, 0);
+});
+
+test('two immediate open activations submit one retained request and only explicit checking can replay it', async t => {
+  const epoch = randomUUID(), url = 'https://one.example/';
+  const f = fixture(t, [{enabled: true, tabs: []}, undefined, url, false, '', undefined, undefined]);
+  const form = () => {
+    f.state.index = 0;
+    return controls(HostBrowserPanel({epoch, active: false})).find(node => node.type === 'form');
+  };
+  const submit = form().props.onSubmit, event = { preventDefault() {} };
+  submit(event); submit(event);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.requests[0].input, { action: 'open', url });
+  assert.deepEqual(JSON.parse(f.storage.get(`e3:host-browser:${epoch}`)!), f.requests[0]);
+  form().props.onSubmit(event);
+  assert.equal(f.requests.length, 1);
+});
 
 test('fresh unsupported browser addresses stay editable without saving or dispatching a request', t => {
   const f = fixture(t, []);

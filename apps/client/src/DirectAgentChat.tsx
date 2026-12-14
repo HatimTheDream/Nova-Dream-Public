@@ -96,8 +96,9 @@ export function DirectAgentAccount({ conversation, history, operations }: {
   </div>;
 }
 
-export function DirectAgentStatus({ conversation, snapshot, controller, scope, back }: {
+export function DirectAgentStatus({ conversation, snapshot, controller, scope, back, assign }: {
   conversation: Conversation; snapshot: Snapshot; controller: AssistantController; scope: DirectChatScope; back?: () => void;
+  assign?: (conversationId: string) => boolean;
 }) {
   const binding = conversation.directAgent!;
   const agent = snapshot.records?.agent.find(value => value.id === binding.recipient.agentId);
@@ -111,6 +112,11 @@ export function DirectAgentStatus({ conversation, snapshot, controller, scope, b
   const status: DirectConnectionStatus | undefined = statuses.length === 1 && statuses[0].conversationRevision === conversation.revision ? statuses[0] : undefined;
   const unavailable = !agent || agent.value.archived || agent.revision < binding.recipient.agentRevision;
   const connected = !!conversation.nativeId && conversation.state === 'ready' && !conversation.nativeRestorePending;
+  const canAssign = assign && connected && !conversation.archived && !conversation.deleted && !unavailable && agent.revision === binding.recipient.agentRevision;
+  const prepare = () => {
+    if (!exact() || busy || !canAssign || !owner.retain()) { changed();return; }
+    if (!assign(conversation.id)) setNotice('Keep your writing and check the current agent before opening a brief.');
+  };
   const check = async () => {
     if (!exact() || busy) return;
     setBusy(true); setNotice('');
@@ -133,7 +139,14 @@ export function DirectAgentStatus({ conversation, snapshot, controller, scope, b
     finally { if (sameOwner()) setBusy(false); }
   };
   return <section className="direct-agent-status" aria-label="Direct chat recipient">
-    <div className="direct-agent-person"><SquareLynx appearance={binding.design.appearance} size="icon" accessibility={{ mode: 'decorative' }}/><div><strong>{binding.design.name}</strong><span className="metadata">Direct chat · {binding.design.position || 'Saved agent'} · Original revision {binding.recipient.agentRevision}</span></div>{back && <button className="text-button" onClick={() => { if (owner.retain()) back(); else changed(); }}>Back</button>}</div>
+    <div className="direct-agent-person">
+      <SquareLynx appearance={binding.design.appearance} size="icon" accessibility={{ mode: 'decorative' }}/>
+      <div><strong>{binding.design.name}</strong><span className="metadata">Direct chat · {binding.design.position || 'Saved agent'} · Original revision {binding.recipient.agentRevision}</span></div>
+      {(canAssign || back) && <span className="compact-actions">
+        {canAssign && <button className="compact-action" disabled={busy} onClick={prepare} title="Open a separate brief without sharing chat messages">Assign Work</button>}
+        {back && <button className="compact-action" onClick={() => { if (owner.retain()) back(); else changed(); }}>Back</button>}
+      </span>}
+    </div>
     {unavailable ? <p role="status">This agent is unavailable. Saved messages and your draft are kept.</p> : agent.revision !== binding.recipient.agentRevision && <p className="metadata">Current agent revision {agent.revision}. Earlier messages keep their original captured identity and access.</p>}
     {!connected && <div className="direct-agent-connection"><span role="status">{status?.canContinueUnsent ? 'Saved chat · the original connection failed before dispatch.' : status?.state === 'preparing' || status?.state === 'dispatching' ? 'Original connection in progress · no second request will be sent.' : status ? 'Original connection is unconfirmed. Your draft is kept.' : 'Connection status is unavailable. A missing status is not permission to connect again.'}</span><button disabled={busy} onClick={() => void check()}>{busy ? 'Checking…' : 'Check Original Status'}</button>
       {status?.canContinueUnsent && (!owner.value || owner.value.confirmation) && <button disabled={busy || unavailable || !!owner.error || conversation.archived || conversation.deleted} onClick={() => void proceed()}>Continue Original Connection</button>}</div>}

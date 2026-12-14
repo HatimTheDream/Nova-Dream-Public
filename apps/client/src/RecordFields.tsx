@@ -14,10 +14,49 @@ function Field({ label, value, change, max = 240, rows, type = 'text', required 
   return <label>{label}{rows ? <textarea rows={rows} maxLength={max} value={value} onChange={e => change(e.target.value)} required={required}/> : <input type={type} maxLength={max} value={value} onChange={e => change(e.target.value)} required={required}/>}</label>;
 }
 
+const appModules = agentModules.filter(module => module !== 'computer' && module !== 'browser');
+const moduleName = (module: string) => module[0].toUpperCase() + module.slice(1);
+
 export function AgentAccessFields({ value, change }: { value: AgentAccess; change: (value: AgentAccess) => void }) {
-  return <fieldset className="agent-access-fields"><legend>Workspace capabilities</legend><p className="metadata">Choose what this agent can read or edit. Removing access also restricts an attempt already running; added access applies to a new attempt.</p><div className="record-field-grid">{agentModules.map(module => <label key={module}>{module[0].toUpperCase() + module.slice(1)}<select aria-label={`${module} capability`} value={value[module] ?? 'none'} onChange={e => {
-    const next = { ...value }; if (e.target.value === 'none') delete next[module]; else next[module] = e.target.value as 'read' | 'edit'; change(next);
-  }}><option value="none">No access</option><option value="read">Read</option><option value="edit">Read & edit</option></select></label>)}</div></fieldset>;
+  const additions = appModules.filter(module => value[module] !== 'edit');
+  function stageAppAccess(button: HTMLButtonElement) {
+    const review = button.closest('details');
+    if (!review?.open || !additions.length) return;
+    const next = { ...value };
+    for (const module of additions) next[module] = 'edit';
+    change(next);
+    review.open = false;
+    review.querySelector('summary')?.focus();
+  }
+  function setModule(module: keyof AgentAccess, level: string) {
+    const next = { ...value };
+    if (level === 'none') delete next[module];
+    else if (level === 'read' || level === 'edit') next[module] = level;
+    else return;
+    change(next);
+  }
+  return <fieldset className="agent-access-fields">
+    <legend>Workspace capabilities</legend>
+    <p className="metadata">After saving, added access applies to new assignments. Removing access also restricts work in progress. Direct chats stay read-only.</p>
+    <details className="record-optional">
+      <summary>{additions.length ? 'Review all app access' : 'All app modules set to Read & edit'}</summary>
+      {additions.length > 0 && <p>Give this agent Read &amp; edit access to {additions.map(moduleName).join(', ')}.</p>}
+      <p className="metadata">Computer and Browser stay unchanged. Host restrictions and required approvals still apply.</p>
+      {additions.length > 0 && <>
+        <p className="metadata">Review each setting below before choosing Save changes.</p>
+        <button type="button" onClick={event => stageAppAccess(event.currentTarget)}>Set all app modules</button>
+      </>}
+    </details>
+    <div className="record-field-grid">
+      {agentModules.map(module => <label key={module}>{moduleName(module)}
+        <select aria-label={`${module} capability`} value={value[module] ?? 'none'} onChange={event => setModule(module, event.target.value)}>
+          <option value="none">No access</option><option value="read">Read</option><option value="edit">Read &amp; edit</option>
+        </select>
+        {module === 'home' && <small className="metadata">Widget changes need Read &amp; edit for both Home and Settings.</small>}
+        {module === 'settings' && <small className="metadata">Appearance, time zone and navigation also need at least Read access to Home.</small>}
+      </label>)}
+    </div>
+  </fieldset>;
 }
 function Tags({ value, change }: { value: string[]; change: (value: string[]) => void }) {
   const [draft, setDraft] = useState('');

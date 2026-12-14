@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { defaultLayout, emptyDraft, type Entity, type Snapshot, type Task } from '../packages/domain/contracts';
+import { defaultLayout, type Entity, type Snapshot, type Task } from '../packages/domain/contracts';
 import { mayLeaveHomeDraft, registerHomeDraftNavigation } from '../apps/client/src/home-draft-navigation';
 const react = pathToFileURL(createRequire(import.meta.url).resolve('react')).href;
 const symbol = Symbol.for('nova.test.home-today');
@@ -58,10 +58,123 @@ const capture = (tree: any) => nodes(tree).find(row => row.type === 'input' && r
 const form = (tree: any) => nodes(tree).find(row => row.type === 'form');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+test('an empty day accepts one task directly and resumes the same local draft after reload', async context => {
+ const { f, render, props, quickKey, changed, resolve } = setup();
+ context.mock.method(Date, 'now', () => f.now);
+ const title = 'Finish the invitation 雪';
+ try {
+  let tree = render();
+  assert.equal(button(tree, 'Plan Today'), undefined);
+  assert.equal(nodes(tree).filter(row => row.type === 'button' && text(row) === 'Add').length, 1);
+  assert.equal(button(tree, 'Add').props.disabled, true);
+  assert.equal(capture(tree).props.autoFocus, undefined);
+  assert.equal(nodes(tree).some(row => row.type === 'progress'), false);
+  assert.doesNotMatch(text(tree), /0 estimated minutes/);
+  assert.deepEqual(f.writes, []);
+  capture(tree).props.onChange({ target: { value: title } });
+  const original = JSON.parse(f.rows.get(quickKey)!);
+  f.close();f.slots = [];tree = render();
+  assert.equal(capture(tree).props.value, title);
+  assert.equal(button(tree, 'Add').props.disabled, false);
+  assert.deepEqual(f.writes, [quickKey]);
+  const submit = form(tree).props.onSubmit;
+  submit({ preventDefault() {} });submit({ preventDefault() {} });
+  assert.equal(changed.length, 1);
+  const task = changed[0][0].task;
+  assert.equal(task.id, original.id); assert.equal(task.value.title, title);
+  assert.equal(task.value.planned, '2026-10-19');
+  assert.deepEqual(JSON.parse(f.rows.get(quickKey)!), original);
+  props.snapshot.tasks = [{ ...task, revision: 1 }];
+  resolve(true);await tick();tree = render();
+  assert.equal(JSON.parse(f.rows.get(quickKey)!).title, '');
+  assert.equal(capture(tree), undefined);
+  assert.equal(nodes(tree).find(row => row.type === 'progress').props.value, 0);
+  nodes(tree).find(row => row.props?.['aria-label'] === 'Complete ' + title).props.onChange();
+  assert.equal(changed[1][0].task, props.snapshot.tasks[0]);
+  assert.equal(changed[1][0].value.status, 'done');
+ } finally { f.close(); }
+});
+
+test('uncertain first save leaves the exact draft and does not claim completion or send again while busy', async () => {
+ const { f, render, props, quickKey, changed, resolve } = setup();
+ try {
+  capture(render()).props.onChange({ target: { value: '  Keep this original  ' } });
+  const original = f.rows.get(quickKey), submit = () => form(render()).props.onSubmit({ preventDefault() {} });
+  submit();props.actions.busy = true;resolve(false);await tick();
+  const tree = render();
+  assert.equal(capture(tree).props.value, '  Keep this original  ');
+  assert.equal(button(tree, 'Add').props.disabled, true);
+  assert.equal(nodes(tree).some(row => row.type === 'progress'), false);
+  submit();assert.equal(changed.length, 1);
+  assert.equal(f.rows.get(quickKey), original);
+ } finally { f.close(); }
+});
+
+test('a malformed review remains reachable on an empty day without changing either original', () => {
+ const { f, props, render, changed, quickKey } = setup();
+ const planKey = `e3:home-today-plan:${props.snapshot.epoch}:${props.snapshot.deviceId}:this-window`;
+ f.rows.set(quickKey, 'original capture');f.rows.set(planKey, 'original plan');
+ try {
+  const tree = render();
+  assert.equal(capture(tree).props.disabled, true);
+  button(tree, 'Plan Today').props.onClick();
+  assert.match(text(render()), /Unreadable plan/);
+  assert.deepEqual(f.writes, []);assert.deepEqual(changed, []);
+  assert.equal(f.rows.get(quickKey), 'original capture');assert.equal(f.rows.get(planKey), 'original plan');
+ } finally { f.close(); }
+});
+
+test('backlog planning survives a disappearing candidate and preserves quick capture independently', () => {
+ const { f, props, render, changed, quickKey } = setup();
+ props.snapshot.tasks = [{ id: 'task:later', revision: 5, deviceId: 'fixture', updatedAt: '',
+  value: { title: 'Send the invitation', notes: '', status: 'open', planned: '2026-11-03', due: '' } }];
+ try {
+  let tree = render();
+  assert.equal(capture(tree), undefined);
+  button(tree, 'Add').props.onClick();
+  capture(render()).props.onChange({ target: { value: 'Keep this title' } });
+  nodes(render()).find(row => row.props?.['aria-label'] === 'Keep capture and close').props.onClick();
+  button(render(), 'Resume Draft').props.onClick();
+  assert.equal(capture(render()).props.value, 'Keep this title');
+  nodes(render()).find(row => row.props?.['aria-label'] === 'Keep capture and close').props.onClick();
+  button(render(), 'Plan Today').props.onClick();
+  nodes(render()).find(row => row.props?.type === 'checkbox').props.onChange({ target: { checked: true } });
+  button(render(), 'Keep For Later').props.onClick();
+  props.snapshot.tasks = [];f.close();f.slots = [];tree = render();
+  assert.equal(capture(tree).props.value, 'Keep this title');
+  button(tree, 'Plan Today').props.onClick();
+  assert.equal(button(render(), 'Start Fresh Review').props.disabled, false);
+  assert.equal(JSON.parse(f.rows.get(quickKey)!).title, 'Keep this title');
+  assert.deepEqual(changed, []);
+ } finally { f.close(); }
+});
+
+test('Today reports confirmed finishes separately from skips and reopens the exact task in either state', () => {
+ const { f, props, render, changed } = setup();
+ const done: Entity<Task> = { id: 'task:done', revision: 4, deviceId: 'fixture', updatedAt: '',
+  value: { title: 'Draft', notes: 'Keep', status: 'done', planned: '2026-10-19', due: '' } };
+ const skipped: Entity<Task> = { ...done, id: 'task:skipped', value: { ...done.value, title: 'Walk', status: 'skipped' } };
+ props.snapshot.tasks = [done, skipped];
+ props.snapshot.taskState = { occurrences: [], events: [], routineEvents: [], focus: [], earnedXp: 10,
+  presentation: { [done.id]: { completedAt: new Date(f.now).toISOString() }, [skipped.id]: { skippedAt: new Date(f.now).toISOString() } } };
+ try {
+  const tree = render(), meter = nodes(tree).find(row => row.type === 'progress');
+  assert.equal(meter.props.max, 2);assert.equal(meter.props.value, 1);
+  assert.match(meter.props['aria-valuetext'], /1 done · 1 skipped/);
+  assert.doesNotMatch(text(tree), /All done|0 estimated minutes/);
+  const checked = nodes(tree).find(row => row.props?.['aria-label'] === 'Reopen Draft');
+  const skip = nodes(tree).find(row => row.props?.['aria-label'] === 'Reopen skipped Walk');
+  assert.equal(checked.props.checked, true);assert.equal(skip.type, 'button');
+  assert.equal(nodes(tree).filter(row => row.props?.checked).length, 1);
+  checked.props.onChange();skip.props.onClick();
+  assert.deepEqual(changed, [done, skipped].map(task => [{ task, value: { ...task.value, status: 'open' } }]));
+ } finally { f.close(); }
+});
+
 test('Home opens read-only; failed capture retention blocks all departures and keeps exact text until explicit retry succeeds', () => {
  const { f, render, calls, quickKey } = setup();
  try {
-  let tree = render();assert.equal(f.writes.length, 0);button(tree, 'Add').props.onClick();tree = render();
+  let tree = render();assert.equal(f.writes.length, 0);assert.ok(capture(tree));
   f.failed = true;capture(tree).props.onChange({ target: { value: 'Keep this unsaved writing 雪' } });tree = render();
   assert.equal(mayLeaveHomeDraft(), false);nodes(tree).find(row => row.type === 'button' && text(row).startsWith('TasksAll')).props.onClick();assert.deepEqual(calls, []);
   const event = { prevented: false, returnValue: undefined, preventDefault() { this.prevented = true; } };f.listeners.get('beforeunload')!(event);assert.equal(event.prevented, true);
@@ -77,7 +190,7 @@ test('quick capture adopts richer original editor and preserves newer capture wr
  const { f, props, render, changed, opened, quickKey, resolve } = setup();
  const quick = { id: 'task:' + crypto.randomUUID(), title: 'Original capture' };f.rows.set(quickKey, JSON.stringify(quick));
  try {
-  let tree = render();button(tree, 'Add').props.onClick();tree = render();
+  let tree = render();assert.ok(capture(tree));
   const editorKey = `e3:task-editor:${props.snapshot.deviceId}:${quick.id}`;
   const pending = { requestId: crypto.randomUUID(), epoch: props.snapshot.epoch, kind: 'task', entityId: quick.id, expectedRevision: 0, payload: { title: quick.title, notes: 'Original pending writing', status: 'open', planned: '', due: '' } };
   const editor = JSON.stringify({ epoch: props.snapshot.epoch, revision: 0, pending, value: { title: '', notes: 'Richer writing', status: 'open', planned: 'unfinished date', due: '' } });f.rows.set(editorKey, editor);
@@ -107,7 +220,7 @@ test('current Plan Today applies exact revisions through the supplied queue and 
 test('old scope callbacks cannot dispatch or replace new writing; failed old-scope text stays recoverable under its original key', () => {
  const { f, props, render, changed, quickKey } = setup();
  try {
-  let tree = render();button(tree, 'Add').props.onClick();tree = render();const staleChange = capture(tree).props.onChange;
+  let tree = render();assert.ok(capture(tree));const staleChange = capture(tree).props.onChange;
   f.failed = true;staleChange({ target: { value: 'Previous workspace text' } });tree = render();
   props.snapshot = { ...props.snapshot, epoch: crypto.randomUUID() };render();tree = render();
   staleChange({ target: { value: 'Late old callback' } });assert.equal(changed.length, 0);
@@ -130,8 +243,7 @@ test('Home opens Today on first use and preserves every saved tab without rewrit
   const expected = !saved || saved === 'legacy' ? 'today' : saved;
   try {
    const tree = f.render(() => Home({
-    snapshot: props.snapshot, layout: props.snapshot.layout.value, saveLayout() {}, open() {}, openSettings() {},
-    newTask() {}, editTask() {}, complete() {}, draft: structuredClone(emptyDraft), dirty: false, draftStatus: '',
+    snapshot: props.snapshot, open() {}, editTask() {},
    }));
    const selected = nodes(tree).filter(n => n.props?.role === 'tab' && n.props['aria-selected']);
    assert.deepEqual(selected.map(n => n.props.id), [`home-tab-${expected}`]);
@@ -146,7 +258,7 @@ test('Home opens Today on first use and preserves every saved tab without rewrit
 test('Home keeps Library mounted, writes tab selection before changing it and refuses unkept/stale tab or continuation callbacks', () => {
  const { f, props } = setup(), opened: string[] = [];
  f.rows.set(`e3:home-view:${props.snapshot.deviceId}`, '"library"');
- const homeProps: Parameters<typeof Home>[0] = { snapshot: props.snapshot, layout: props.snapshot.layout.value, saveLayout() {}, open: route => { opened.push(route); }, openSettings() {}, newTask() {}, editTask() {}, complete() {}, draft: structuredClone(emptyDraft), dirty: false, draftStatus: '' };
+ const homeProps: Parameters<typeof Home>[0] = { snapshot: props.snapshot, open: route => { opened.push(route); }, editTask() {} };
  const render = () => f.render(() => Home(homeProps)), tab = (tree: any, name: string) => nodes(tree).find(row => row.props?.id === `home-tab-${name}`);
  let kept = false;const unregister = registerHomeDraftNavigation(() => kept);
  try {
@@ -167,7 +279,7 @@ test('Search derives Library without changing the Home preference and clears its
  f.rows.set(key, '"today"');
  const target: NonNullable<Parameters<typeof Home>[0]['libraryTarget']> = { epoch: props.snapshot.epoch, deviceId: props.snapshot.deviceId, windowId: 'this-window', nonce: 'original-search-target', target: { kind: 'collection', id: 'collection:kept', revision: 2 } };
  let cleared = 0, kept = false;
- const homeProps: Parameters<typeof Home>[0] = { snapshot: props.snapshot, layout: props.snapshot.layout.value, saveLayout() {}, open() {}, openSettings() {}, newTask() {}, editTask() {}, complete() {}, draft: structuredClone(emptyDraft), dirty: false, draftStatus: '', libraryTarget: target,
+ const homeProps: Parameters<typeof Home>[0] = { snapshot: props.snapshot, open() {}, editTask() {}, libraryTarget: target,
   clearLibraryTarget() { assert.equal(f.rows.get(key), '"today"');cleared++;homeProps.libraryTarget = undefined; } };
  const render = () => f.render(() => Home(homeProps)), tab = (tree: any, name: string) => nodes(tree).find(row => row.props?.id === `home-tab-${name}`);
  const unregister = registerHomeDraftNavigation(() => kept);
@@ -189,7 +301,7 @@ test('Search derives Library without changing the Home preference and clears its
 
 test('legacy explicit null capture opens a fresh stable draft without touching storage on read', () => {
  const { f, render, quickKey } = setup();f.rows.set(quickKey, 'null');
- try { let tree = render();button(tree, 'Add').props.onClick();tree = render();assert.equal(capture(tree).props.disabled, false);assert.equal(capture(tree).props.value, '');assert.equal(f.writes.length, 0); }
+ try { const tree = render();assert.ok(capture(tree));assert.equal(capture(tree).props.disabled, false);assert.equal(capture(tree).props.value, '');assert.equal(f.writes.length, 0); }
  finally { f.close(); }
 });
 
@@ -202,7 +314,7 @@ test('selectively unreadable or malformed retained owners refuse quick commands 
   const retained = kind.endsWith('editor') ? '{broken original editor' : JSON.stringify({ quickSource: quick, id: 'routine:kept', value: { title: 'Incomplete original', cadence: [] } });
   f.rows.set(key, retained);if (kind.startsWith('unreadable')) f.failedRead = key;
   try {
-   let tree = render();button(tree, 'Add').props.onClick();tree = render();form(tree).props.onSubmit({ preventDefault() {} });tree = render();
+   let tree = render();assert.ok(capture(tree));form(tree).props.onSubmit({ preventDefault() {} });tree = render();
    assert.equal(changed.length, 0, kind);assert.equal(opened.length, 0, kind);assert.equal(f.rows.get(key), retained);assert.equal(f.rows.get(quickKey), original);
    assert.match(text(tree), /preserved/);assert.equal(f.writes.length, 0);
   } finally { f.close(); }
@@ -215,7 +327,7 @@ test('valid linked repeating draft keeps its exact source and directs continuati
  const key = `e3:new-routine:${props.snapshot.deviceId}`, retained = JSON.stringify({ id: 'routine:' + crypto.randomUUID(), revision: 0, deviceId: props.snapshot.deviceId, updatedAt: '2026-10-19T23:00:00Z', quickSource: quick, value: { title: '', notes: 'Original routine writing', kind: 'task', state: 'active', startsOn: '2026-10-19', timezone: 'America/Los_Angeles', cadence: 'daily', weekdays: [1, 2, 3, 4, 5], projectId: null, plannedTime: '', priority: 'normal', estimateMinutes: 0 } });
  f.rows.set(key, retained);
  try {
-  let tree = render();button(tree, 'Add').props.onClick();tree = render();form(tree).props.onSubmit({ preventDefault() {} });tree = render();
+  let tree = render();assert.ok(capture(tree));form(tree).props.onSubmit({ preventDefault() {} });tree = render();
   assert.equal(changed.length, 0);assert.equal(opened.length, 0);assert.equal(f.rows.get(key), retained);assert.match(text(tree), /repeating-task draft already uses this capture/);
  } finally { f.close(); }
 });
@@ -224,7 +336,7 @@ test('a successful write with failed readback is acknowledged on retry without r
  for (const concurrent of [false, true]) {
   const { f, render, quickKey } = setup();
   try {
-   let tree = render();button(tree, 'Add').props.onClick();tree = render();f.failReadback = quickKey;
+   let tree = render();assert.ok(capture(tree));f.failReadback = quickKey;
    capture(tree).props.onChange({ target: { value: 'Written but not verified' } });tree = render();
    assert.equal(JSON.parse(f.rows.get(quickKey)!).title, 'Written but not verified');assert.equal(mayLeaveHomeDraft(), false);assert.equal(f.writes.length, 1);
    const exactWritten = f.rows.get(quickKey)!;

@@ -19,7 +19,7 @@ const now = Date.parse('2026-09-18T07:30:00Z');
 const layout: Layout = { ...defaultLayout, timezone: 'America/Los_Angeles' };
 const task = (id: string, value: Partial<Task> = {}): Entity<Task> => ({ id, revision: 1, deviceId: 'fixture', updatedAt: new Date(now).toISOString(), value: { title: id, notes: '', status: 'open', planned: '', due: '', ...value } });
 const state = (tasks: Entity<Task>[], options: Partial<Layout> = {}, at = now) => homeTaskState({ tasks }, { ...layout, ...options }, at);
-const homeProps = (tasks: Entity<Task>[], options: Partial<Layout> = {}, dirty = false, draft: Partial<Draft> = {}, extra: Partial<Pick<Snapshot, 'projects' | 'taskState'>> = {}): Parameters<typeof Home>[0] => {
+const homeProps = (tasks: Entity<Task>[], options: Partial<Layout> = {}, dirty = false, draft: Partial<Draft> = {}, extra: Partial<Pick<Snapshot, 'projects' | 'taskState'>> = {}): Parameters<typeof HomeSpace>[0] => {
   const currentLayout = { ...layout, ...options };
   const snapshot: Snapshot = { epoch: 'fixture', cursor: 0, deviceId: 'fixture', layout: { id: 'layout', revision: 1, deviceId: 'fixture', updatedAt: '', value: currentLayout }, tasks, drafts: [], projects: [], capabilities: { assistant: false, voice: false, reason: '' }, ...extra };
   return { snapshot, layout: currentLayout, saveLayout() {}, open() {}, openSettings() {}, newTask() {}, editTask() {}, complete() {}, draft: { ...emptyDraft, text: dirty ? 'Keep this unsaved thought' : '', ...draft }, dirty, draftStatus: 'Waiting to save' };
@@ -38,7 +38,15 @@ const section = (rendered: string, title: string) => {
   return match[0];
 };
 
-test('Home preserves Library landing and exposes Today while retired widget writing stays in recovery', context => {
+test('Home restores a saved Library view and exposes Today while retired widget writing stays in recovery', context => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => key === 'e3:home-view:fixture' ? JSON.stringify('library') : null
+  } });
+  context.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
   context.mock.method(Date, 'now', () => now);
   const note = { ...createHomeWidget('note'), title: 'My private note', settings: { text: 'Saved note content' } };
   const props = homeProps([], { widgets: [note] });
@@ -67,10 +75,10 @@ test('Home restores approved views and falls back safely from retired views with
   const original = structuredClone({ snapshot: props.snapshot, draft: props.draft });
   const writes: string[] = [];
   try {
-    for (const kept of ['library', 'ideas', 'feed', 'today', 'space', 'unknown']) {
+    for (const kept of [null, 'library', 'ideas', 'feed', 'today', 'space', 'unknown']) {
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => key === 'e3:home-view:fixture' ? JSON.stringify(kept) : null, setItem: (key: string) => { writes.push(key); } } });
       const rendered = renderToStaticMarkup(createElement(Home, props));
-      const selected = ['today', 'library', 'ideas', 'feed'].includes(kept) ? kept : 'library';
+      const selected = kept && ['today', 'library', 'ideas', 'feed'].includes(kept) ? kept : 'today';
       assert.match(rendered, new RegExp(`id="home-tab-${selected}" role="tab" aria-selected="true"`));
       assert.equal((rendered.match(/id="home-tab-(?:today|library|ideas|feed)" role="tab" aria-selected="true"/g) ?? []).length, 1);
       assert.deepEqual({ snapshot: props.snapshot, draft: props.draft }, original);

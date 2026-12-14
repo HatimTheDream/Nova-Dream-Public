@@ -8,6 +8,8 @@ test('milestones are concise and retain one name across maintenance builds', () 
   assert.equal(releaseTitle('2.31.0'), 'Nova 3 Focus');
   assert.equal(releaseTitle('2.31.1'), 'Nova 3 Focus');
   assert.equal(releaseTitle('2.31.12', true), 'Nova 3 Focus (2.31.12)');
+  assert.equal(releaseTitle('2.32.0'), 'Nova Dream 4.0');
+  assert.equal(releaseTitle('2.32.1', true), 'Nova Dream 4.0 (2.32.1)');
   assert.equal(releaseTitle('1.0.0'), 'Nova 1');
   assert.equal(releaseTitle('2.9.0'), 'Nova 2.3');
   assert.equal(buildLabel('1.0.428'), 'Build 428');

@@ -331,6 +331,91 @@ test('Content opening refusal leaves no deferred record selection after the writ
   } finally { release(); f.close(); restore(); }
 });
 
+test('Assign Work keeps the exact direct chat, starts only an empty brief and returns without sending', async () => {
+  const data = directSnapshot(), row = { ...directConversation(), nativeId: randomUUID() };
+  data.records!.agent.unshift({ ...data.records!.agent[0], id: 'agent:same-name' });
+  const controller = directController([row]);controller.selectedId = row.id;
+  const restore = installController(controller), f = fixture();
+  const draftKey = `e3:journal:${scope.deviceId}:draft:${scope.deviceId}:${row.id}:${scope.windowId}`;
+  const indexKey = recordIndexKey(scope.deviceId, 'assignment', scope.windowId);
+  f.storage.set(draftKey, 'Unsent private writing');
+  f.storage.set(indexKey, JSON.stringify({ selected: null, drafts: ['assignment:older'] }));
+  f.storage.set(`e3:agent-view:${scope.deviceId}:${scope.windowId}`, JSON.stringify({ view: 'assignment' }));
+  let kept = false;
+  const unregister = registerAssistantDraftNavigation(() => kept);
+  try {
+    kept = true;
+    const app = f.mount(Workspace, appProps(data));await app.flush();app.button('Assistant').props.onClick();await app.flush();
+    const assign = app.find(node => node.props.assignFromChat).props.assignFromChat;
+    const status = f.mount(DirectAgentStatus, { conversation: row, snapshot: data, controller, scope, assign });await status.flush();
+    kept = false;status.button('Assign Work').props.onClick();await app.flush();
+    assert.equal(currentRoute(app), 'assistant');
+    kept = true;status.button('Assign Work').props.onClick();await app.flush();
+    assert.equal(currentRoute(app), 'agents');
+    assert.equal(assign(row.id), false);
+    const props = app.find(node => node.props.page === 'agents').props;
+    const page = f.mount(RecordsPage, props);await page.flush();
+    const id = props.target.id, key = `e3:journal:${scope.deviceId}:${id}:${scope.windowId}`;
+    const journal = JSON.parse(f.storage.get(key)!);
+    assert.deepEqual(journal, { epoch: scope.epoch, revision: 0, dirty: true,
+      value: { ...blankRecord('assignment', 'UTC'), ...recipient, title: 'Assignment for Same Name' } });
+    const index = JSON.parse(f.storage.get(indexKey)!);
+    assert.equal(index.selected, id);assert.deepEqual(index.drafts, ['assignment:older', id]);
+    page.close();
+    const mounted = f.mount(RecordsPage, props);await mounted.flush();
+    assert.deepEqual(JSON.parse(f.storage.get(indexKey)!), index);
+    app.button('Back to Chat').props.onClick();await app.flush();
+    assert.equal(currentRoute(app), 'assistant');assert.equal(controller.selectedId, row.id);
+    assert.equal(f.storage.get(draftKey), 'Unsent private writing');
+    assert.deepEqual(JSON.parse(f.storage.get(key)!), journal);assert.deepEqual(postCalls(f), []);
+  } finally { unregister(); f.close(); restore(); }
+});
+
+test('a failed direct brief navigation retries only the staged draft and keeps the former selection', async () => {
+  const f = fixture(), data = directSnapshot(), viewKey = `e3:agent-view:${scope.deviceId}:${scope.windowId}`;
+  const id = 'assignment:' + randomUUID(), target = { kind: 'assignment', id, nonce: randomUUID(),
+    fromChat: { ...scope, ...recipient, conversationId: randomUUID() } };
+  const indexKey = recordIndexKey(scope.deviceId, 'assignment', scope.windowId);
+  const original = JSON.stringify({ selected: 'assignment:existing', drafts: ['assignment:existing'] });
+  f.storage.set(indexKey, original);
+  f.storage.set(viewKey, JSON.stringify({ view: 'assignment' }));
+  f.refuse(key => key === indexKey);
+  try {
+    const page = f.mount(RecordsPage, { page: 'agents', snapshot: data, target, outputs: [] });await page.flush();
+    const key = `e3:journal:${scope.deviceId}:${id}:${scope.windowId}`, staged = f.storage.get(key);
+    assert.ok(staged);
+    assert.equal(f.storage.get(indexKey), original);
+    f.refuse(() => false);
+    page.button('Retry Opening Kept Writing').props.onClick();await page.flush();
+    assert.equal(f.storage.get(key), staged);
+    assert.deepEqual(JSON.parse(f.storage.get(indexKey)!).drafts, ['assignment:existing', id]);
+    assert.equal(JSON.parse(f.storage.get(viewKey)!).target, target.nonce);
+    assert.deepEqual(postCalls(f), []);
+  } finally { f.close(); }
+});
+
+test('a changed agent or closed conversation cannot silently substitute a new assignment recipient', async () => {
+  const data = directSnapshot(), row = { ...directConversation(), nativeId: randomUUID() };
+  const controller = directController([row]);controller.selectedId = row.id;
+  const f = fixture(), calls: string[] = [];
+  try {
+    const view = f.mount(DirectAgentStatus, { conversation: row, snapshot: data, controller, scope, assign: (id: string) => calls.push(id) });
+    await view.flush();
+    const stale = view.button('Assign Work').props.onClick;
+    await view.update({ conversation: { ...row, archived: true, revision: 2 } });
+    stale();assert.deepEqual(calls, []);
+    assert.equal(nodes(view.tree).some(node => node.type === 'button' && text(node) === 'Assign Work'), false);
+    data.records!.agent[0].revision++;
+    await view.update({ conversation: row, snapshot: data });
+    assert.equal(nodes(view.tree).some(node => node.type === 'button' && text(node) === 'Assign Work'), false);
+    const target = { kind: 'assignment', id: 'assignment:' + randomUUID(), nonce: randomUUID(), fromChat: { ...scope, ...recipient, conversationId: row.id } };
+    const page = f.mount(RecordsPage, { page: 'agents', snapshot: data, target, outputs: [] });await page.flush();
+    assert.match(text(page.tree), /original agent changed/);
+    assert.equal(f.storage.has(recordIndexKey(scope.deviceId, 'assignment', scope.windowId)), false);
+    assert.deepEqual(postCalls(f), []);
+  } finally { f.close(); }
+});
+
 test('actual Team callback respects retained writer and exact saved revision without sending', async () => {
   const f = fixture(), calls: unknown[][] = []; let release: (() => void) | undefined;
   try {

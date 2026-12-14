@@ -1,5 +1,6 @@
-.direct-agent-person { display:flex; align-items:center; gap:10px; min-width:0; }
-.direct-agent-person > div { min-width:0; flex:1; }
+.direct-agent-person { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0; }
+.direct-agent-person > div { min-width:0; flex:1 1 145px; overflow-wrap:anywhere; }
+.direct-agent-person > .compact-actions { margin-inline-start:auto; }
 .direct-agent-person .metadata { display:block; margin:2px 0; }
 .direct-agent-status { flex:none; padding:10px 16px; border-bottom:1px solid var(--border); }
 .direct-agent-status p { margin:6px 0 0; font-size:.82rem; }
@@ -14,6 +15,4 @@
 @media(max-width:650px) {
   .direct-agent-status { padding:8px 12px; }
   .direct-agent-account { padding:6px 12px; }
-  .direct-agent-person { flex-wrap:wrap; }
-  .direct-agent-person > button { margin-left:auto; }
 }

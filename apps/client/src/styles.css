@@ -830,6 +830,7 @@
    covering the last task, editor controls or the phone navigation. */
 .task-feedback { position:relative; order:2; flex:none; align-self:stretch; width:auto; min-width:0; max-width:100%; max-height:min(30vh,12rem); overflow:auto; margin:0 12px 12px; padding:9px 12px; border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:none; }
 .task-feedback>span { overflow-wrap:anywhere; }
+.task-feedback .task-credit { display:inline-block; margin-inline-start:8px; padding:2px 8px; font-size:var(--text-secondary); color:rgb(var(--accent-rgb)); background:var(--soft-gold); border-radius:8px; }
 @media(max-width:800px),(pointer:coarse) { .task-feedback button { min-height:44px; min-width:44px; } }
 .tasks-workspace .check-button { box-shadow:none; background:transparent; }
 

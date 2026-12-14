@@ -2,6 +2,8 @@
 
 ## Update names and dates
 
+Starting with **Nova Dream 4.0**, use the full product name and a single decimal digit. Start a generation at .0 and advance the decimal for a distinct milestone. Maintenance updates keep that number and receive a new title. Technical version 2.32.0 opens the 4.0 line. Preserve earlier labels exactly.
+
 One generation can cover several technical releases. **Nova 2.9 Connect** covers versions 2.30.0 through 2.30.2. **Nova 3 Focus** starts with 2.31.0. Use a new whole number for a major change in the product, a single decimal for a distinct milestone and an optional short word for a memorable theme. Fixes keep the same generation. Never add a second decimal or patch count to a display name.
 
 Give **every** update a unique title of a few plain words. For example, the GitHub title **Nova 3 Focus — Plan My Day · Dec 13, 2026** uses the same name, title and record date shown in Settings. The date describes the update record. GitHub retains its own publication date and time. For same-day investigation, use the original timestamps and time zones from release evidence. Never convert a build counter to a date.

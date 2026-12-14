@@ -27,7 +27,7 @@
 .hub-team-row > .hub-state:is([data-state=waiting-owner],[data-state=waiting-provider]) { color:var(--text); background:var(--soft-gold); }
 .hub-team-row > .hub-state:is([data-state=failed],[data-state=stale]) { color:var(--danger); }
 @media (max-width:600px) {
- .hub-team-row:has(> .hub-state[data-state=idle]) > .hub-current-work { display:none; }
+ .hub-team-list:not([data-searching=true]) .hub-team-row:has(> .hub-state[data-state=idle]) > .hub-current-work { display:none; }
 }
 .hub-list-empty { padding:24px 16px; }
 .agent-hub [data-state=working]{--hub-status:#278361}.agent-hub [data-state=waiting-owner],.agent-hub [data-state=waiting-provider]{--hub-status:#ab751c}.agent-hub [data-state=idle]{--hub-status:#637c91}.agent-hub [data-state=offline],.agent-hub [data-state=stale]{--hub-status:#8b8995}.hub-state{display:inline-flex;align-items:center;gap:7px;font-size:11px;white-space:nowrap}.hub-state::before{content:'';width:7px;height:7px;flex:none;border-radius:50%;background:var(--hub-status)}

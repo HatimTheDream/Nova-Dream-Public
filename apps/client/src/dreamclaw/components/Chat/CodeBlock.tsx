@@ -1,5 +1,5 @@
 // Adapted from the fixed Nova Dream CodeBlock; see PROVENANCE.json.
-import { useState, useMemo, useEffect, useRef, memo } from 'react';
+import { useState, useMemo, useEffect, useId, useRef, memo } from 'react';
 import type { SyntaxHighlighterProps } from 'react-syntax-highlighter';
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light';
 import oneDark from 'react-syntax-highlighter/dist/esm/styles/prism/one-dark';
@@ -60,17 +60,12 @@ SyntaxHighlighter.registerLanguage('ini', ini);
 SyntaxHighlighter.registerLanguage('jsx', jsx);
 SyntaxHighlighter.registerLanguage('tsx', tsx);
 
-// ═══════════════════════════════════════════════════════════
-// Code Block — Theme-aware (dark/light) matching AEGIS design
-// Uses CSS variables: --aegis-code-bg, --aegis-code-header
-// ═══════════════════════════════════════════════════════════
-
 interface CodeBlockProps {
   language: string;
   code: string;
 }
 
-/** Build syntax theme from base (oneDark/oneLight) with AEGIS overrides */
+/** Keep the syntax palette while using the workspace surface and spacing. */
 function buildTheme(base: NonNullable<SyntaxHighlighterProps['style']>) {
   return {
     ...base,
@@ -101,113 +96,151 @@ function buildTheme(base: NonNullable<SyntaxHighlighterProps['style']>) {
 const COLLAPSE_THRESHOLD = 30; // Lines before auto-collapse
 const PREVIEW_LINES = 10;     // Lines shown when collapsed
 
-export const CodeBlock = memo(function CodeBlock({ language, code }: CodeBlockProps) {
-  const [copied, setCopied] = useState(false), [copyError, setCopyError] = useState('');
+type CodeHeaderProps = CodeBlockProps & {
+  blockId: string;
+  lines: number;
+  wrap: boolean;
+  toggleWrap: () => void;
+};
+
+// Keep clipboard feedback local so a copy never re-highlights a long answer.
+function CodeHeader({ code, language, blockId, lines, wrap, toggleWrap }: CodeHeaderProps) {
+  const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'manual'>('idle');
+  const attempt = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  useEffect(() => { setCopied(false); setCopyError(''); clearTimeout(timer.current); }, [code]);
+  const plain = useRef<HTMLTextAreaElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
 
-  const totalLines = useMemo(() => code.split('\n').length, [code]);
-  const isLong = totalLines > COLLAPSE_THRESHOLD;
-  const [collapsed, setCollapsed] = useState(isLong);
+  useEffect(() => {
+    setCopy('idle');
+    return () => {
+      attempt.current++;
+      clearTimeout(timer.current);
+    };
+  }, [code]);
 
-  const displayCode = useMemo(() => {
-    if (collapsed && isLong) {
-      return code.split('\n').slice(0, PREVIEW_LINES).join('\n');
-    }
-    return code;
-  }, [code, collapsed, isLong]);
-
-  const handleCopy = async () => {
+  async function copyAll() {
+    if (copy === 'copying') return;
+    const current = ++attempt.current;
+    clearTimeout(timer.current);
+    setCopy('copying');
     try {
-      await navigator.clipboard.writeText(code); // Always copy FULL code, including collapsed lines.
-      setCopied(true); setCopyError(''); clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 2000);
-    } catch { setCopyError('Copy was unavailable. Select the code to copy it.'); }
-  };
+      await navigator.clipboard.writeText(code);
+      if (current !== attempt.current) return;
+      setCopy('copied');
+      timer.current = setTimeout(() => setCopy('idle'), 2000);
+    } catch {
+      if (current === attempt.current) setCopy('manual');
+    }
+  }
 
+  const copied = copy === 'copied';
+  return (
+    <>
+      <div className="dc-code-header">
+        <span className="dc-code-language">
+          {language}
+          {lines > COLLAPSE_THRESHOLD && <span className="dc-code-line-count">{lines} lines</span>}
+        </span>
+        <div className="dc-code-controls">
+          <button type="button" aria-controls={blockId} aria-pressed={wrap} onClick={toggleWrap}>
+            Wrap Lines
+          </button>
+          <button
+            ref={trigger}
+            type="button"
+            className="dc-code-copy"
+            aria-label={copied ? 'Code copied' : 'Copy code'}
+            aria-disabled={copy === 'copying'}
+            onClick={copyAll}
+          >
+            {copied ? <Check size={16} className="dc-copy-success"/> : <Copy size={16}/>}
+            <span aria-live="polite">{copied ? 'Copied' : copy === 'copying' ? 'Copying…' : 'Copy'}</span>
+          </button>
+        </div>
+      </div>
+
+      {copy === 'manual' && (
+        <div className="dc-code-manual">
+          <p role="status">Clipboard unavailable. Select the full code below and use your device’s Copy command.</p>
+          <textarea
+            ref={plain}
+            readOnly
+            spellCheck={false}
+            rows={4}
+            aria-label={`Full ${language} code`}
+            value={code}
+          />
+          <div className="dc-code-controls">
+            <button type="button" onClick={() => { plain.current?.focus(); plain.current?.select(); }}>Select All</button>
+            <button type="button" onClick={() => { setCopy('idle'); trigger.current?.focus(); }}>Close</button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export const CodeBlock = memo(function CodeBlock({ language, code }: CodeBlockProps) {
+  const blockId = useId();
+  const [wrap, setWrap] = useState(true);
+  const { lineCount, excerpt } = useMemo(() => {
+    const lines = code.split('\n');
+    return { lineCount: lines.length, excerpt: lines.slice(0, PREVIEW_LINES).join('\n') };
+  }, [code]);
+  const isLong = lineCount > COLLAPSE_THRESHOLD;
+  const [collapsed, setCollapsed] = useState(isLong);
+  const preview = collapsed && isLong;
   const displayLang = language || 'text';
 
-  // Pick syntax theme based on current theme
   const [isDark, setDark] = useState(() => typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark');
   useEffect(() => {
     const observer = new MutationObserver(() => setDark(document.documentElement.dataset.theme === 'dark'));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
-  const theme = buildTheme(isDark ? oneDark : oneLight);
 
   return (
-    <div className="dc-code-block" dir="ltr"
-      style={{ background: 'var(--surface)' }}>
-      {/* Header */}
-      <div className="dc-code-header"
-        style={{ background: 'var(--raised)' }}>
-        <span className="dc-code-language">
-          {displayLang}
-          {isLong && (
-            <span className="dc-code-line-count">{totalLines} lines</span>
-          )}
-        </span>
-        <button
-          onClick={handleCopy}
-          className="dc-code-copy"
-          title="Copy code" aria-label={copied ? "Code copied" : "Copy code"} type="button"
-        >
-          {copied ? (
-            <>
-              <Check size={16} className="dc-copy-success" />
-              <span className="dc-copy-success">Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy size={16} />
-              <span >Copy</span>
-            </>
-          )}
-        </button>
-      </div>
-
-      {copyError && <p role="status" className="field-error">{copyError}</p>}
-      {/* Code */}
+    <div className="dc-code-block" dir="ltr" data-wrap={wrap}>
+      <CodeHeader
+        blockId={blockId}
+        code={code}
+        language={displayLang}
+        lines={lineCount}
+        wrap={wrap}
+        toggleWrap={() => setWrap(current => !current)}
+      />
       <SyntaxHighlighter
-        language={language || 'text'}
-        style={theme}
-        showLineNumbers={totalLines > 3}
+        id={blockId}
+        role="region"
+        aria-label={`${displayLang} code${preview ? `, first ${PREVIEW_LINES} of ${lineCount} lines` : ''}`}
+        tabIndex={wrap ? undefined : 0}
+        language={displayLang}
+        style={buildTheme(isDark ? oneDark : oneLight)}
+        showLineNumbers={lineCount > 3}
         lineNumberStyle={{
           color: 'var(--muted)',
           fontSize: '0.78em',
           paddingRight: '1em',
           minWidth: '2.5em',
           textAlign: 'right',
+          userSelect: 'none',
         }}
-        wrapLongLines
-        customStyle={{
-          background: 'var(--surface)',
-          margin: 0,
-        }}
+        wrapLongLines={wrap}
+        customStyle={{ background: 'var(--surface)', margin: 0 }}
       >
-        {displayCode}
+        {preview ? excerpt : code}
       </SyntaxHighlighter>
 
-      {/* Collapse/Expand button */}
       {isLong && (
         <button
-          onClick={() => setCollapsed(c => !c)}
-          className="dc-code-expand" type="button" aria-expanded={!collapsed}
-          style={{ background: 'var(--raised)' }}
+          onClick={() => setCollapsed(current => !current)}
+          className="dc-code-expand"
+          type="button"
+          aria-expanded={!collapsed}
+          aria-controls={blockId}
         >
-          {collapsed ? (
-            <>
-              <ChevronDown size={13} />
-              Show all {totalLines} lines
-            </>
-          ) : (
-            <>
-              <ChevronUp size={13} />
-              Collapse code
-            </>
-          )}
+          {collapsed ? <><ChevronDown size={13}/> Show all {lineCount} lines</> : <><ChevronUp size={13}/> Collapse code</>}
         </button>
       )}
     </div>

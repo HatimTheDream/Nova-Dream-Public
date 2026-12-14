@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { defaultLayout, type Snapshot } from '../packages/domain/contracts';
-import { blankRecord } from '../packages/domain/workspace-records';
+import { blankRecord, type AgentDesign } from '../packages/domain/workspace-records';
 import { defaultAgentActivityPreferences } from '../packages/domain/agent-activity';
 import { mayLeaveAgentDrafts } from '../apps/client/src/agent-workspace-navigation';
 
@@ -77,6 +77,49 @@ test('Team search disclosure retains exact query through Escape and reopen witho
     assert.equal(JSON.parse(f.rows.get(hubKey + ':view')!).searchOpen, false);
     button(f.tree, 'Search: Saved query 雪').props.onClick(); await f.render(make);
     assert.equal(nodes(f.tree).find(node => node.type === 'input').props.value, 'Saved query 雪');
+    assert.ok(f.calls.every(call => call.body === undefined));
+  } finally { f.close(); }
+});
+test('Team finds saved access by module and level without exposing stale grants or overriding review status', async () => {
+  const f = new Fixture(), source = structuredClone(snapshot);
+  const agent = (id: string, access: AgentDesign['access']) => ({
+    id, revision: 2, updatedAt: '', deviceId: 'device',
+    value: { ...blankRecord('agent', 'UTC') as AgentDesign, name: id, position: 'Producer', access, instructions: 'Private briefing' },
+  });
+  const records = source.records!.agent = [
+    agent('June', { tasks: 'read', content: 'edit' }), agent('Kai', { tasks: 'edit' }),
+    agent('Old', { tasks: 'edit' }), agent('Retired', { tasks: 'edit' }),
+  ];
+  const roster = records.map(({id, value}) => ({
+    id, revision: id === 'Old' ? 1 : 2, name: id, position: value.position, archived: id === 'Retired',
+    status: id === 'Kai' ? 'waiting-owner' : 'idle', reason: id === 'Kai' ? 'Check the original change.' : '',
+  }));
+  Object.assign(f.hub, { roster, total: roster.length, runtimeReady: true });
+  f.open();
+  const make = () => AgentHub({ snapshot: source, presentation: 'team', setPresentation() {}, manage() {}, unfinished: [], ...actions,
+    assignWork() { assert.fail('A search cannot assign work'); }, openChat() { assert.fail('A search cannot open a chat'); } });
+  const rows = () => nodes(f.tree).filter(node => node.props?.className === 'hub-team-row');
+  const search = async (value: string) => {
+    nodes(f.tree).find(node => node.type === 'input' && node.props['aria-label'] === 'Find An Agent').props.onChange({target:{value}});
+    await f.render(make);
+    return rows().map(text);
+  };
+  try {
+    await f.render(make);
+    assert.match(text(rows()[0]), /Read Tasks · Read & edit Content/);
+    assert.doesNotMatch(text(f.tree), /Private briefing/);
+    button(f.tree, 'Search Team').props.onClick(); await f.render(make);
+    assert.equal((await search('Tasks')).length, 2);
+    assert.equal((await search('read Tasks')).length, 2);
+    const match = await search('  EDIT tasks ');
+    assert.equal(match.length, 1);
+    assert.match(match[0], /Kai.*New assignments.*Read & edit Tasks.*Check the original change.*Needs review/);
+    assert.deepEqual(await search('Read & edit Tasks'), match);
+    assert.deepEqual(await search('Private briefing'), []);
+    assert.equal((await search('Producer')).length, 4);
+    assert.equal((await search('edit Content')).length, 1);
+    rows()[0].props.onClick({currentTarget: null}); await f.render(make);
+    assert.match(text(nodes(f.tree).find(node => node.type === 'aside')), /Saved access for new assignments.*Read Tasks · Read & edit Content/);
     assert.ok(f.calls.every(call => call.body === undefined));
   } finally { f.close(); }
 });
