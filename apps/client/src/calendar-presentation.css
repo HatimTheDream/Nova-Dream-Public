@@ -25,7 +25,16 @@
 }
 .calendar-module .dc-calendar-date-number {
   display:grid; place-items:center; width:28px; height:28px;
-  border-radius:4px; font-variant-numeric:tabular-nums;
+  border-radius:8px; font-variant-numeric:tabular-nums;
+}
+.calendar-module .dc-calendar-date[aria-current=date] .dc-calendar-date-number { box-shadow:inset 0 0 0 1px var(--gold); }
+/* Empty dates can use the entire cell. Never cover an event or the overflow control. */
+.calendar-module .dc-calendar-date[data-calendar-day]:has(+ .dc-calendar-month-events:empty)::after {
+  content:""; position:absolute; inset:0;
+}
+@container calendar-day (max-width:76px) {
+  :root .dreamclaw-module.calendar-module button.dc-calendar-date[data-calendar-day]:not(:has(.dc-calendar-inline-count)) { justify-content:center; }
+  :root .dreamclaw-module.calendar-module .dc-calendar-month-events button.dc-calendar-more { text-align:center; }
 }
 .calendar-module .dc-calendar-date[data-outside-month] .dc-calendar-date-number { color:rgb(var(--dim-rgb)); }
 .calendar-module .dc-calendar-date[aria-current=date] .dc-calendar-date-number {
@@ -68,14 +77,21 @@
 :root .dreamclaw-module.calendar-module button.dc-calendar-more {
   display:block; flex:none; width:100%; height:var(--calendar-more-height); min-height:0;
   padding:0 4px; border:0; border-radius:0; background:transparent; box-shadow:none;
-  color:var(--muted); font-size:10px; font-weight:600; line-height:var(--calendar-more-height);
+  color:var(--violet); font-size:11px; font-weight:650; line-height:var(--calendar-more-height);
   text-align:start; text-transform:none; white-space:nowrap; translate:none;
 }
 :root .calendar-module .dc-calendar-more:focus-visible { outline-offset:-2px; }
 .calendar-module .dc-calendar-inline-count { margin-inline-start:auto; font-size:9px; color:var(--muted); }
-:root .calendar-module .dc-calendar-agenda-event {
-  padding:8px 12px; background:var(--raised); border-inline-start:3px solid var(--line);
+.calendar-module .dc-calendar-context > section > div:first-child { flex-wrap:wrap; }
+.calendar-module .dc-calendar-context h2#selected-day-heading { font-size:var(--text-secondary); line-height:1.4; }
+.calendar-module .dc-calendar-context > details > summary { min-height:44px; font-size:var(--type-meta); color:var(--text); }
+:root .calendar-module .dc-calendar-agenda > button.dc-calendar-agenda-event {
+  min-height:44px; padding:8px 12px; border-inline-start:3px solid var(--selection-edge);
+  background:color-mix(in srgb,var(--soft-gold) 26%,var(--surface));
 }
+.calendar-module .dc-calendar-agenda-event > span:first-child { font-size:var(--text-secondary); line-height:1.4; font-weight:600; }
+.calendar-module .dc-calendar-agenda-event > span + span { color:var(--muted); margin-top:3px; }
+:root .calendar-module .dc-calendar-agenda > button.dc-calendar-agenda-event:hover { background:var(--soft-gold); border-inline-start-color:var(--gold); }
 
 /* Calendar keeps time navigation separate from the app's create actions. */
 .calendar-module .dc-calendar-toolbar { padding: 18px 20px 12px; }
@@ -133,4 +149,39 @@
  .calendar-module .dc-calendar-toolbar { padding:10px 12px; }
  .calendar-module .dc-calendar-title h1 { font-size:20px; }
  .calendar-module .dc-calendar-heading { flex-wrap:wrap; gap:8px; }
+}
+
+/* Keep the period, creation tools and date navigation on one line when they fit. */
+@container calendar-page (min-width:940px) {
+ .calendar-module .dc-calendar-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:12px 20px; }
+ .calendar-module .dc-calendar-heading { flex:1 1 auto; min-width:0; margin:0; }
+ .calendar-module .dc-calendar-controls { gap:20px; }
+}
+@container calendar-page (min-width:1100px) {
+ .calendar-module .dc-calendar-layout { grid-template-columns:minmax(0,1fr) clamp(280px,22%,320px); }
+}
+@media (pointer:fine) and (min-width:1000px) {
+ :root .calendar-module .dc-calendar-toolbar :is(.dc-calendar-actions,.dc-calendar-period-nav,.dc-calendar-view) > button {
+   --button-compact-depth:2px; min-height:36px; min-width:36px; height:auto; padding:6px 10px;
+ }
+ :root .calendar-module .dc-calendar-toolbar :is(.dc-calendar-actions,.dc-calendar-period-nav) > button:has(> .e3-icon:only-child) { padding-inline:0; }
+}
+.calendar-module .account-setup-inline { padding-block:8px; border-bottom:1px solid var(--line); text-align:start; }
+.calendar-module .account-setup-inline .account-setup-mark { color:var(--sky); background:var(--soft-sky); border:0; border-radius:12px; }
+.calendar-module .account-setup-inline > button { margin-inline:auto 0; }
+@media (max-width:720px) {
+ /* Only the optional connection invitation uses this row. Calendar errors,
+    reconnect notices and local events remain independent. */
+ .calendar-module .account-setup-inline { display:flex; align-items:center; gap:8px; padding:4px 12px; }
+ .calendar-module .account-setup-inline > div:nth-child(2) { flex:1 1 96px; min-width:0; }
+ .dreamclaw-module.calendar-module .account-setup-inline h2 { font-size:13px; margin:0; }
+ .calendar-module .account-setup-inline :is(.account-setup-mark,p) { display:none; }
+ :root .calendar-module .account-setup-inline > button {
+   --button-shadow-depth:0px; margin-inline:0; padding:6px; min-height:44px;
+   border:0; background:transparent; color:var(--violet); font-size:13px;
+ }
+}
+@media (max-height:540px) {
+ .dreamclaw-module.calendar-module { overflow-y:auto; }
+ .calendar-module .dc-calendar-page { flex-shrink:0; min-height:360px; }
 }

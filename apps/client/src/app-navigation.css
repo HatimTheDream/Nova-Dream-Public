@@ -8,14 +8,31 @@
   height:var(--app-tile-size); min-height:var(--app-tile-size); max-height:var(--app-tile-size);
   padding:0; border-radius:var(--button-radius); corner-shape:round;
 }
-:root .bottom-navigation button.active {
+:root :is(.primary-rail,.bottom-navigation) button[data-navigation-label].active {
   --button-fill:var(--action); --button-edge:var(--action-edge); --button-border:transparent; --button-border-hover:transparent;
-  background:var(--button-fill); border-color:var(--button-border); color:var(--action-ink);
+  color:var(--action-ink);
+}
+:root .app-shell > .topbar .breadcrumb { font-size:var(--text-body); }
+:root .app-shell > .topbar .icon-button { --button-compact-depth:3px; }
+:root .app-shell > .topbar .icon-button:focus-visible,
+:root :is(.primary-rail,.bottom-navigation) button[data-navigation-label]:focus-visible { outline-offset:-5px; }
+/* Dark mode uses a pale focus color. Keep the ring legible on gold. */
+:root :is(.primary-rail,.bottom-navigation) button[data-navigation-label].active:focus-visible { outline-color:var(--action-ink); }
+@media (hover:hover) {
+  :root .app-shell :is(.primary-rail,.bottom-navigation) button[data-navigation-label]:hover:not(:disabled),
+  :root .app-shell > .topbar .icon-button:hover:not(:disabled) {
+    filter:none;
+    background:color-mix(in srgb,var(--button-fill) 65%,var(--soft-gold));
+    border-color:var(--button-border-hover);
+  }
+}
+@media (min-width:801px) {
+  /* Match the mark to the rail's seven-pixel inset. */
+  :root .app-shell > .topbar { padding-inline-start:7px; }
 }
 :root .primary-rail .nav-item-wrap { margin-bottom:var(--space-3); }
 :root .primary-rail .nav-item-wrap:last-child { margin-bottom:0; }
 :root .primary-rail .rail-modules { padding-block:var(--space-2); }
-:root .primary-rail .nav-item:focus-visible { outline-offset:-4px; }
 .bottom-navigation-settings-icon { display:inline-flex; position:relative; }
 .navigation-label {
   position:fixed; z-index:200; width:max-content; max-width:min(240px,calc(100vw - 24px));
@@ -27,26 +44,62 @@
 .navigation-label-right { translate:0 -50%; }
 .navigation-label-top { translate:-50% -100%; }
 
+:root .breadcrumb .section-switch { display:none; }
+:root dialog.dialog.dialog-choice:has(.section-choices) { width:min(390px,calc(100vw - 24px)); }
+.section-choices {
+  display:grid; gap:8px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,122px),1fr));
+}
+:root .section-choices button {
+  justify-content:flex-start; min-width:0; padding:10px; min-height:48px;
+  text-align:start; background:var(--canvas); border:1px solid transparent; box-shadow:none;
+}
+:root .section-choices button:hover { border-color:var(--control); }
+:root .section-choices button[aria-current] {
+  background:var(--soft-gold); border-color:var(--action-edge); color:var(--text);
+}
+.section-choices .e3-icon { color:var(--muted); }
+@media(max-width:375px) {
+ :root .section-choices button { padding-inline:5px; gap:5px; }
+ :root:is([data-interface-text-size=large],[data-interface-text-size=extra-large]) .section-choices .e3-icon { display:none; }
+}
+.section-choices [aria-current] .e3-icon { color:rgb(var(--accent-rgb)); }
 @media(max-width:800px) {
+  :root .breadcrumb > strong { display:none; }
+  :root .breadcrumb .section-switch {
+    display:inline-flex; min-width:0; min-height:44px; padding:4px; gap:4px;
+    font:inherit; white-space:nowrap; background:transparent; box-shadow:none; border:0;
+  }
+  :root .breadcrumb .section-switch:hover { background:var(--canvas); }
+  .section-switch .e3-icon { color:var(--muted); }
   :root .app-shell { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; }
-  :root .app-shell > .topbar { grid-area:1 / 1; }
+  :root .app-shell > .topbar {
+    grid-area:1 / 1;
+    padding-left:max(8px,env(safe-area-inset-left)); padding-right:max(8px,env(safe-area-inset-right));
+  }
+  :root .app-shell > .topbar .breadcrumb { font-size:var(--text-secondary); }
+  :root .app-shell > .topbar .topbar-leading { gap:var(--space-2); }
   :root .app-shell > nav.primary-rail,
   :root .app-shell > .topbar .navigation-toggle { display:none; }
   :root .app-shell > .workspace { grid-area:2 / 1; min-width:0; min-height:0; }
   :root .app-shell > .bottom-navigation {
-    grid-area:3 / 1; display:grid; grid-template-columns:minmax(0,1fr) 44px; column-gap:25px; min-width:0; position:relative;
+    grid-area:3 / 1; display:grid; grid-template-columns:minmax(0,1fr) 44px; column-gap:16px; min-width:0; position:relative;
     height:calc(76px + env(safe-area-inset-bottom));
-    padding:0 max(14px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(14px,env(safe-area-inset-left));
+    padding:0 max(8px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px,env(safe-area-inset-left));
     border-top:var(--surface-border); background:var(--surface);
   }
   .bottom-navigation-strip {
-    display:flex; gap:8px; overflow-x:auto; overflow-y:hidden; min-width:0;
-    padding:13px 0 7px; scroll-snap-type:x proximity; scrollbar-width:none;
+    /* Fit whole 44px buttons, including only the 6px gaps between them.
+       Use the available track after safe areas and the fixed Settings tile. */
+    display:flex; gap:6px; overflow-x:auto; overflow-y:hidden; min-width:0;
+    justify-self:center; width:100%;
+    max-width:max(44px,calc(round(down, 100% + 6px, 50px) - 6px));
+    padding:13px 0 7px; scroll-snap-type:x mandatory; scrollbar-width:none;
     touch-action:pan-x; overscroll-behavior-x:contain; user-select:none;
   }
   .bottom-navigation-strip::-webkit-scrollbar { display:none; }
   .bottom-navigation-fixed { position:relative; display:flex; align-items:flex-start; padding-top:13px; width:44px; }
-  .bottom-navigation-fixed::before { content:""; position:absolute; inset-inline-start:-13px; top:19px; width:1px; height:32px; background:var(--line); pointer-events:none; }
+  .bottom-navigation-fixed::before { content:""; position:absolute; inset-inline-start:-8px; top:19px; width:1px; height:32px; background:var(--line); pointer-events:none; }
   :root .bottom-navigation button.bottom-navigation-item {
     --app-tile-size:44px; margin:0; scroll-snap-align:start;
   }
@@ -61,13 +114,12 @@
     transition:scale 160ms ease,translate 160ms ease;
   }
   :root .bottom-navigation > .bottom-navigation-item.reorder-floating.reorder-settling { scale:1; translate:0 0; }
-  :root .bottom-navigation button.bottom-navigation-item:focus-visible { outline-offset:-5px; }
   .bottom-navigation-strip.dragging,
   .bottom-navigation-strip[data-reorder-active] { scroll-snap-type:none; cursor:grabbing; }
   .bottom-navigation-strip.dragging > button { cursor:grabbing; }
   .bottom-navigation-progress {
-    display:block; position:absolute; bottom:calc(8px + env(safe-area-inset-bottom));
-    inset-inline-start:calc((100% - 69px) / 2); translate:-50% 0; width:58px; height:3px; border-radius:4px;
+    display:block; position:absolute; grid-column:1 / 2; bottom:calc(8px + env(safe-area-inset-bottom));
+    inset-inline-start:50%; translate:-50% 0; width:58px; height:3px; border-radius:4px;
     background:var(--line); pointer-events:none;
   }
   .bottom-navigation-progress[hidden] { display:none; }
@@ -76,6 +128,16 @@
   }
   .bottom-navigation:dir(rtl) .bottom-navigation-progress { translate:50% 0; }
   :root .app-shell > .topbar .topbar-actions { gap:var(--space-2); }
+}
+
+/* Older engines without round() still use whole slots at standard widths.
+   The strip's 100% width always yields to a narrower safe area. */
+@supports not (width:round(down, 100%, 50px)) {
+  @media (max-width:519px) { .bottom-navigation-strip { max-width:394px; } }
+  @media (max-width:469px) { .bottom-navigation-strip { max-width:344px; } }
+  @media (max-width:419px) { .bottom-navigation-strip { max-width:294px; } }
+  @media (max-width:369px) { .bottom-navigation-strip { max-width:244px; } }
+  @media (max-width:319px) { .bottom-navigation-strip { max-width:194px; } }
 }
 
 @media(max-width:800px) and (pointer:fine) {

@@ -1,3 +1,11 @@
+## [2.31.1] - 2026-12-13 · Nova 3 Focus — A Calmer Workspace
+
+- Tap the page title on a phone to open a labeled list of all sections in your saved order. The dock shows whole buttons and keeps Settings in reach.
+- Use a single row of Home tabs, scan planned tasks and daily totals, preview what an idea creates and start a personalized Feed. Extra reading controls are under Feed Options.
+- Find Recover Writing, Templates and Brands under Tools in Content. Switch between the board, list and calendar with the view menu.
+- Drag a collection by its own illustrated symbol. Move sources with a small grip or the Organize menu. Existing icons, names and saved order carry forward.
+- Improve Chat contrast and make room for smaller phones in Calendar, Inbox, Contacts, Agents, Profile and Settings.
+
 ## [2.31.0] - 2026-12-13 · Nova 3 Focus — Plan My Day
 
 - Start on Today in a new workspace, see the planned portion of your task list and edit the day’s plan without losing filtered choices. Your saved Home tab still wins.

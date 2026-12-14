@@ -11,6 +11,7 @@ import {stableFeedEdition,feedStoryGuard,feedRefreshInput} from './news-feed-ret
 import {newsDiscuss,newsLibrarySave,savedNewsLocations} from './news-feed-actions';
 import {mayLeaveHomeDraft} from './home-draft-navigation';
 import {Empty} from './ui';
+import {ArrowRight,Folder,Settings,Sparkles} from './icons';
 import {LoadingRing} from './ModuleLoading';
 import './content-workspace.css';
 import './news-feed.css';
@@ -55,7 +56,12 @@ export default function NewsFeed({snapshot,library,onAssistantHandoff,openLibrar
   }
  };
  const closeReader=()=>{if(!handoffBusy)controller.keepReading({...controller.reading.value,reader:null});};
- const openSettings=()=>{if(!handoffBusy&&controller.keepReading({...view,reader:null})){setInterpretationsOpen(false);setSettingsOpen(true);}};
+ const settingsOpener=useRef<HTMLButtonElement|null>(null);
+ const openSettings=(event:{currentTarget:HTMLButtonElement})=>{
+  if(!handoffBusy&&controller.keepReading({...view,reader:null})){
+   settingsOpener.current=event.currentTarget;setInterpretationsOpen(false);setSettingsOpen(true);
+  }
+ };
  const openInterpretations=()=>{if(!handoffBusy&&mayLeaveHomeDraft()&&controller.keepReading({...view,reader:null})){setSettingsOpen(false);setInterpretationsOpen(true);}};
  const pending=controller.pending,blocked=controller.busy||!!pending||controller.invalid||checkedBusy;
  const feedback=(story:FeedStory,value:'more'|'less')=>{
@@ -108,11 +114,16 @@ export default function NewsFeed({snapshot,library,onAssistantHandoff,openLibrar
  const filtered=edition.rows.filter(row=>!view.topic||feedRowLabels(row).some(label=>feedTopicKey(label)===feedTopicKey(view.topic)));
  const topics=[...new Map(edition.rows.flatMap(row=>feedRowLabels(row).map(label=>[feedTopicKey(label),label] as const))).values()];
  const latest=controller.receipt?.value;
- return <section ref={root} className="news-feed" aria-label="Feed" data-compact={compact||undefined}>
-  <header className="home-approved-heading"><div><h1>Feed</h1><p>Reading Shaped By Your Interests</p></div><div className="news-header-actions">
-   <button disabled={!state||blocked||!state.value.profile.settings.sources.some(source=>source.enabled)} onClick={()=>void checkSources()}>{checkedBusy?'Checking Sources…':'Check For Stories'}</button>
-   <button ref={settingsButton} disabled={!controller.settingsState||handoffBusy} onClick={openSettings}>Feed Settings</button>
-   <button ref={interpretationsButton} disabled={!controller.authorized||handoffBusy} onClick={openInterpretations}>Interpretations</button>
+ const setup=state&&!state.stories.length&&state.interpretation.status==='unconfigured';
+ const canCheck=state?.value.profile.settings.sources.some(source=>source.enabled);
+ const checksButton=<button aria-expanded={sourceChecks} onClick={()=>setSourceChecks(value=>!value)}>Source Checks</button>;
+ return <section ref={root} className="news-feed" data-setup={setup||undefined} aria-label="Feed" data-compact={compact||undefined}>
+  <header className="home-approved-heading"><div><h1>Feed</h1>{!setup&&<p>Reading Shaped By Your Interests</p>}</div><div className="news-header-actions">
+   <button hidden={!!setup&&!canCheck} disabled={blocked||!canCheck} onClick={()=>void checkSources()}>{checkedBusy?'Checking Sources…':'Check For Stories'}</button>
+   <details className="news-options"><summary><Settings size={16}/>Feed Options</summary>
+   <div><button ref={settingsButton} disabled={!controller.settingsState||handoffBusy} onClick={openSettings}>Feed Settings</button>
+   {setup&&checksButton}
+   <button ref={interpretationsButton} disabled={!controller.authorized||handoffBusy} onClick={openInterpretations}>Interpretations</button></div></details>
   </div></header>
   {(controller.error||controller.requests.error||controller.reading.error)&&<div className="notice warning" role="alert"><p>{controller.error||controller.requests.error||controller.reading.error}{state?' Previously loaded reading remains available.':''}</p><button disabled={controller.loading} onClick={()=>void controller.load()}>Reload Saved Feed</button></div>}
   {pending&&<div className="notice warning"><p>{pending.kind==='refresh'?'Original Source Check':'Original Feed Change'} · Unconfirmed</p><div className="button-row">
@@ -120,10 +131,10 @@ export default function NewsFeed({snapshot,library,onAssistantHandoff,openLibrar
    <button disabled={controller.busy} onClick={()=>void controller.retry()}>{pending.kind==='mutation'?'Retry Original Change':'Retry Original Check'}</button>
   </div></div>}
   {controller.invalid&&<details><summary>Kept Recovery Records</summary><textarea readOnly aria-label="Copy Feed Recovery" value={[controller.requests.copy(),controller.settings.copy(),controller.reading.copy()].join('\n\n')}/></details>}
-  {controller.loading&&!controller.currentView?<LoadingRing label="Loading Feed…"/>:controller.currentView?.state==='unavailable'?<Empty title="Current Matching Is Unavailable"><p>Your kept reading remains available. Current matching details and supporting activity are not shown.</p><button disabled={!controller.settingsState} onClick={openSettings}>Review Feed Settings</button></Empty>:!state?<Empty title="Feed Is Unavailable"><p>Reconnect to refresh your current Feed.</p>{controller.settingsState&&<button onClick={openSettings}>Review Last Loaded Settings</button>}</Empty>:<>
-   <div className="news-reading-controls"><div className="segmented" aria-label="Feed Edition">
+  {controller.loading&&!controller.currentView?<LoadingRing label="Loading Feed…"/>:controller.currentView?.state==='unavailable'?<Empty title="Current Matching Is Unavailable" action={<button disabled={!controller.settingsState} onClick={openSettings}>Review Feed Settings</button>}>Your kept reading remains available. Current matching details and supporting activity are not shown.</Empty>:!state?<Empty title="Feed Is Unavailable" action={controller.settingsState&&<button onClick={openSettings}>Review Last Loaded Settings</button>}>Reconnect to refresh your current Feed.</Empty>:<>
+   {!setup&&<div className="news-reading-controls"><div className="segmented" aria-label="Feed Edition">
     {[false,true].map(following=><button key={String(following)} aria-pressed={view.following===following} onClick={()=>{if(mayLeaveHomeDraft()&&controller.keepReading({...view,following,order:[],anchor:null,reader:null})){setNotice('');void controller.load();}}}>{following?'Following':'For You'}</button>)}
-   </div><label>Topic<select value={view.topic} onChange={event=>controller.keepReading({...view,topic:event.target.value})}><option value="">All Matching Topics</option>{view.topic&&!topics.includes(view.topic)&&<option value={view.topic}>{view.topic}</option>}{topics.map(topic=><option key={topic} value={topic}>{topic}</option>)}</select></label><button onClick={()=>setSourceChecks(value=>!value)}>Source Checks</button></div>
+   </div><label>Topic<select value={view.topic} onChange={event=>controller.keepReading({...view,topic:event.target.value})}><option value="">All Matching Topics</option>{view.topic&&!topics.includes(view.topic)&&<option value={view.topic}>{view.topic}</option>}{topics.map(topic=><option key={topic} value={topic}>{topic}</option>)}</select></label>{checksButton}</div>}
    {sourceChecks&&<section className="news-source-checks"><h2>Source Checks</h2>
     {state.schedule&&<p role="status">{state.schedule.message}{state.schedule.nextAt&&<> Next Check: {new Date(state.schedule.nextAt).toLocaleString()}.</>} {state.schedule.retainedCount} Of {state.schedule.limit} Original Checks Retained.</p>}
     {state.sources.map(row=><div key={row.source.id}><span className="preserve-case">{row.source.title}</span><p>{row.fetchedAt?`Cached ${new Date(row.fetchedAt).toLocaleString()} · ${row.acceptedCount} parsed · ${row.rejectedCount} unsupported`:'No Cached Stories'}</p>
@@ -131,9 +142,13 @@ export default function NewsFeed({snapshot,library,onAssistantHandoff,openLibrar
     {latest&&controller.receipt?.kind==='refresh'&&<p role="status">{'message'in latest?latest.message:'The original source check remains unconfirmed.'}</p>}
    </section>}
    {edition.queued.length>0&&<button className="news-arrivals" onClick={()=>controller.keepReading({...view,order:state.stories.map(row=>row.story.id),profileRevision:state.value.profile.revision})}>{edition.queued.length} New {edition.queued.length===1?'Story':'Stories'}</button>}
-   {!state.stories.length&&state.interpretation.status==='unconfigured'?<Empty title="Make This Feed Yours"><p>Add interests and choose reading sources to begin.</p><button onClick={openSettings}>Personalize Feed</button></Empty>
-    :!state.stories.length&&state.interpretation.status==='pending'?<Empty title="Matching Pending"><p>Your complete directions are kept. Stories appear when your directions have supported matches.</p><button onClick={openSettings}>Review My Brief</button></Empty>
-    :!filtered.length?<Empty title={view.following?'No Matching Stories From Followed Publishers':view.topic?'No Stories In This Topic':'No Qualifying Stories Yet'}><p>{!state.sources.length?'Choose reading sources in Feed Settings.':'Your brief and exclusions still apply. Unrelated headlines will not fill this space.'}</p><button onClick={openSettings}>Review Feed Settings</button></Empty>
+   {setup?<section className="news-welcome">
+     <div className="news-sample" aria-hidden="true"><Sparkles size={24}/></div>
+     <h2>Make This Feed Yours</h2><p>Choose your interests and reading sources. Stories that match will appear here.</p>
+     <button className="primary" disabled={handoffBusy||!controller.settingsState} onClick={openSettings}>Personalize Feed<ArrowRight size={16}/></button>
+    </section>
+    :!state.stories.length&&state.interpretation.status==='pending'?<Empty title="Matching Pending" action={<button onClick={openSettings}>Review My Brief</button>}>Your complete directions are kept. Stories appear when your directions have supported matches.</Empty>
+    :!filtered.length?<Empty title={view.following?'No Matching Stories From Followed Publishers':view.topic?'No Stories In This Topic':'No Qualifying Stories Yet'} action={<button onClick={openSettings}>Review Feed Settings</button>}>{!state.sources.length?'Choose reading sources in Feed Settings.':'Your brief and exclusions still apply. Unrelated headlines will not fill this space.'}</Empty>
     :<div className="news-story-list">{filtered.map(({story})=><article className="news-story-card" key={story.id} data-news-story={story.id}>
      <div className="news-byline"><span aria-hidden="true" className="news-publisher-icon">{story.publisher.slice(0,1)}</span><span className="preserve-case">{story.publisher}</span><time dateTime={story.publishedAt??undefined}>{publication(story)}</time></div>
      <button className="news-story-open" onClick={()=>openStory(story)}><h2 className="preserve-case">{story.title}</h2><p className="news-excerpt preserve-case">{story.summary||'Open the original to read this story.'}</p></button>
@@ -142,7 +157,7 @@ export default function NewsFeed({snapshot,library,onAssistantHandoff,openLibrar
    {state.value.hidden.length>0&&<details className="news-hidden"><summary>Hidden Stories · {state.value.hidden.length}</summary><p>Hiding a story does not exclude its topic or mute its publisher.</p>
     {state.hiddenStories.map(story=><p key={story.id}><span className="preserve-case">{story.title??'Older Story · Source No Longer Cached'}</span> <button disabled={blocked} onClick={()=>void controller.mutate({type:'unhide',expectedRevision:state.value.revision,storyId:story.id})}>Unhide</button></p>)}
    </details>}
-   <button className="news-library-link" onClick={()=>openLibrary()}>Open Saved Reading In Library</button>
+   <button className="news-library-link" onClick={()=>openLibrary()}><Folder size={17}/>Open Saved Reading In Library</button>
   </>}
   {notice&&!currentStory&&<p role="status">{notice}</p>}
   {currentStory&&<ContentRecoveryPanel title="Reading" close={closeReader} fallbackFocus={()=>root.current?.querySelector<HTMLElement>(`[data-news-story="${currentStory.id}"] .news-story-open`)??settingsButton.current} breakpoint={800} backLabel="Back To Feed" tools>
@@ -166,7 +181,7 @@ export default function NewsFeed({snapshot,library,onAssistantHandoff,openLibrar
     {notice&&<p role="status">{notice}</p>}
    </article>
   </ContentRecoveryPanel>}
-  {settingsOpen&&controller.settingsState&&<NewsFeedSettings controller={controller} state={controller.settingsState} close={()=>setSettingsOpen(false)} focus={()=>settingsButton.current}/>}
+  {settingsOpen&&controller.settingsState&&<NewsFeedSettings controller={controller} state={controller.settingsState} close={()=>setSettingsOpen(false)} focus={()=>settingsOpener.current?.isConnected?settingsOpener.current:settingsButton.current}/>}
   {interpretationsOpen&&<Suspense fallback={<LoadingRing label="Loading Interpretations…"/>}><NewsFeedInterpretations scope={snapshot} authorized={controller.authorized}
    close={()=>setInterpretationsOpen(false)} fallbackFocus={()=>interpretationsButton.current}/></Suspense>}
  </section>;

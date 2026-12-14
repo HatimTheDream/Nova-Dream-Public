@@ -10,10 +10,12 @@ import { HomeToday, type HomeTaskActions } from './HomeToday';
 import { mayLeaveHomeDraft } from './home-draft-navigation';
 import { readLocal, saveLocal } from './api';
 import './home-library.css';
+import { FileText, Folder, Sparkles, Sun } from './icons';
 import { existingLibraryWorkDraft, keepLibraryWorkStart, type LibraryWorkStart } from './library-work-draft';
 import type { LibraryTarget } from './home-library-navigation';
 
 type View = 'today' | 'library' | 'ideas' | 'feed';
+const viewIcons = { today: Sun, library: Folder, ideas: Sparkles, feed: FileText };
 const views: View[] = ['today', 'library', 'ideas', 'feed'];
 const NewsFeed=lazy(()=>import('./NewsFeed'));
 type Props = HomeSpaceProps & Omit<HomeSourceActions, 'onPrepareAssignment'> & {
@@ -57,9 +59,12 @@ export function Home(props: Props) {
   await props.onAssistantHandoff!(incoming);
  } : undefined;
  return <main className="home-page home-quiet home-approved page-scroll" aria-label="Home" data-reorder-scroll>
-  <nav className="home-view-tabs" role="tablist" aria-label="Home Views" onKeyDown={e => { const index = views.indexOf(displayedView), next = e.key === 'Home' ? views[0] : e.key === 'End' ? views.at(-1) : e.key === 'ArrowRight' ? views[(index + 1) % views.length] : e.key === 'ArrowLeft' ? views[(index + views.length - 1) % views.length] : null;if (next) { e.preventDefault();if (select(next)) tabs.current.get(next)?.focus(); } }}>{views.map(id => <button className="compact-action" key={id} type="button" id={`home-tab-${id}`} role="tab" aria-selected={displayedView === id} aria-controls={`home-panel-${id}`} tabIndex={displayedView === id ? 0 : -1} ref={node => { if (node) tabs.current.set(id, node);else tabs.current.delete(id); }} onClick={() => select(id)}>{id[0].toUpperCase() + id.slice(1)}</button>)}</nav>
+  <nav className="home-view-tabs" role="tablist" aria-label="Home Views" onKeyDown={e => { const index = views.indexOf(displayedView), next = e.key === 'Home' ? views[0] : e.key === 'End' ? views.at(-1) : e.key === 'ArrowRight' ? views[(index + 1) % views.length] : e.key === 'ArrowLeft' ? views[(index + views.length - 1) % views.length] : null;if (next) { e.preventDefault();if (select(next)) tabs.current.get(next)?.focus(); } }}>{views.map(id => {
+    const Icon = viewIcons[id];
+    return <button className="compact-action" key={id} type="button" id={`home-tab-${id}`} role="tab" aria-selected={displayedView === id} aria-controls={`home-panel-${id}`} tabIndex={displayedView === id ? 0 : -1} ref={node => { if (node) tabs.current.set(id, node);else tabs.current.delete(id); }} onClick={() => select(id)}><Icon size={17}/>{id[0].toUpperCase() + id.slice(1)}</button>;
+  })}</nav>
   {error && <p role="alert">{error}</p>}
-  <div id="home-panel-today" role="tabpanel" aria-labelledby="home-tab-today" hidden={displayedView !== 'today'}><HomeToday snapshot={props.snapshot} actions={props.taskActions} editTask={task => leave(() => props.editTask(task))} openTasks={() => leave(() => props.open('tasks'))} openLibrary={() => select('library')} openIdeas={() => select('ideas')}/></div>
+  <div id="home-panel-today" role="tabpanel" aria-labelledby="home-tab-today" hidden={displayedView !== 'today'}><HomeToday snapshot={props.snapshot} actions={props.taskActions} editTask={task => leave(() => props.editTask(task))} openTasks={() => leave(() => props.open('tasks'))}/></div>
   <div id="home-panel-library" role="tabpanel" aria-labelledby="home-tab-library" hidden={displayedView !== 'library'}><HomeLibrary libraryTarget={libraryTarget} snapshot={props.snapshot} controller={controller} onAssistantHandoff={handoff} onPrepareAssignment={props.openLibraryAssignment ? prepareAssignment : undefined} openResource={props.openResource ? reference => leave(() => props.openResource!(reference)) : undefined}/></div>
   <div id="home-panel-ideas" role="tabpanel" aria-labelledby="home-tab-ideas" hidden={displayedView !== 'ideas'}>{view === 'ideas' && <HomeIdeas snapshot={props.snapshot} controller={controller} onAssistantHandoff={handoff} openResource={props.openResource ? reference=>leave(()=>props.openResource!(reference)):undefined} {...{ openDraft: props.openDraft ? (id: string) => leave(() => props.openDraft!(id)) : undefined }}/>}</div>
   <div id="home-panel-feed" role="tabpanel" aria-labelledby="home-tab-feed" hidden={displayedView !== 'feed'}>{view === 'feed' && <Suspense fallback={<LoadingRing label="Loading Feed…"/>}><NewsFeed key={scope} snapshot={props.snapshot} library={controller} onAssistantHandoff={handoff} openLibrary={id=>{

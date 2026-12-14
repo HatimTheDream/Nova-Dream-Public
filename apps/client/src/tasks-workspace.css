@@ -28,7 +28,12 @@
 .tasks-workspace .task-group .empty h3, .tasks-workspace .task-group .empty p { margin: 0; font-size: 13px; }
 .tasks-workspace .task-group-heading h2, .tasks-workspace .task-group > details > summary h2 { font-size: var(--text-heading-sm); }
 .tasks-workspace .daily-task .task-open strong { font-weight: 620; line-height: 1.4; }
-.tasks-workspace .task-plan-label { color:var(--muted); font-weight:400; font-size:12px; line-height:1.45; text-align:start; }
+.tasks-workspace .task-plan-label { color:var(--muted); font-weight:400; font-size:var(--type-meta); line-height:1.45; text-align:start; }
+.tasks-workspace .task-plan-label[data-planned] { color:var(--violet); font-weight:580; }
+.tasks-workspace .task-plan-label[data-planned]::before {
+  content:''; display:inline-block; width:6px; height:6px; margin-inline-end:6px;
+  border-radius:50%; background:currentColor; vertical-align:2px;
+}
 :root .tasks-workspace .task-row > button.task-subtask-progress { --button-shadow-depth:0px; background:transparent; border-color:transparent; color:var(--muted); }
 .tasks-workspace .task-row > button.task-subtask-progress:hover { --button-fill:var(--soft-gold); color:var(--text); }
 .task-content-main .task-calendar-range { margin-top: 12px; flex-wrap: wrap; }

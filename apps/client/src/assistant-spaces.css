@@ -1,8 +1,8 @@
 :root .assistant-workspace .assistant-space-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 0 calc(104px * var(--interface-text-scale, 1)); min-width: calc(104px * var(--interface-text-scale, 1)); height: 44px; border: 0; border-radius: 13px; background: var(--surface); box-shadow: 0 3px 0 var(--line); }
-:root .assistant-workspace .assistant-space-switch > button { min-width: 0; width: 100%; min-height: 44px; height: 44px; padding: 0 5px; border: 2px solid var(--line); border-radius: 0; box-shadow: none; background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; }
-:root .assistant-workspace .assistant-space-switch > button:first-child { border-start-start-radius: 13px; border-end-start-radius: 13px; border-inline-end: 1px solid var(--line); }
-:root .assistant-workspace .assistant-space-switch > button:last-child { border-start-end-radius: 13px; border-end-end-radius: 13px; border-inline-start: 1px solid var(--line); }
-:root .assistant-workspace .assistant-space-switch > button[aria-pressed=true] { background: var(--soft-gold); color: var(--gold-ink); }
+:root .assistant-workspace .assistant-space-switch > button { --button-compact-depth:0px; --button-shadow-depth:0px; min-width: 0; width: 100%; min-height: 44px; height: 44px; padding: 0 5px; border: 2px solid var(--line); border-radius: 0; box-shadow: none; background: transparent; color: var(--muted); font-size: calc(12px * var(--interface-text-scale, 1)); font-weight: 700; }
+:root .assistant-workspace .assistant-space-switch > button[aria-pressed]:first-child { border-radius:0; border-start-start-radius: 13px; border-end-start-radius: 13px; border-inline-end: 1px solid var(--line); }
+:root .assistant-workspace .assistant-space-switch > button[aria-pressed]:last-child { border-radius:0; border-start-end-radius: 13px; border-end-end-radius: 13px; border-inline-start: 1px solid var(--line); }
+:root .assistant-workspace .assistant-space-switch > button[aria-pressed=true] { background: var(--selection); color: var(--selection-ink); }
 :root .assistant-workspace .assistant-space-switch > button:hover:not(:disabled):not([aria-pressed=true]) { background: var(--canvas); }
 :root .assistant-workspace .assistant-space-switch > button:focus-visible { position: relative; outline: 2px solid var(--focus); outline-offset: -3px; }
 

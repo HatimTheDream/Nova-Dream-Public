@@ -12,8 +12,8 @@
 .studio-focus h3 { margin-block: 8px; font-size: 23px; overflow-wrap: anywhere; }
 .studio-focus > p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .studio-progress { display: grid; grid-template-columns: minmax(80px,1fr) auto; align-items: center; gap: 16px; margin-top: 22px; }
-.studio-earned { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
-.studio-earned strong { color: var(--text); }
+.studio-earned { display: flex; flex-wrap: wrap; align-content: center; gap: 8px 16px; align-items: center; color: var(--muted); font-size: var(--text-secondary); font-variant-numeric:tabular-nums; }
+.studio-earned strong { color: rgb(var(--accent-rgb)); background:var(--soft-gold); border-radius:8px; padding:4px 8px; }
 .studio-curation { display: grid; gap: 16px; min-width: 0; }
 .studio-curation fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .studio-curation label { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
@@ -124,11 +124,17 @@
 .profile-workspace dialog > .dialog-inner > .section-heading { flex-direction: row; align-items: center; }
 .profile-workspace dialog > .dialog-inner > .section-heading h2 { font-size: 20px; }
 .profile-workspace dialog > .dialog-inner > .section-heading .icon-button { flex: none; }
-.profile-workspace > .record-tabs { flex-wrap: wrap; overflow: visible; }
 
 /* Identity and earned progress stay compact; quests use the remaining width. */
 .profile-workspace { container: profile-workspace / inline-size; max-width: 1440px; gap: 18px; }
 .profile-workspace .profile-hero { grid-template-columns: 120px minmax(0, 1fr) minmax(230px, .7fr); gap: 20px; padding: 20px; }
+.profile-workspace .profile-hero:where(.studio-hero) { grid-template-columns:120px minmax(0,1fr); }
+:root .profile-workspace .card.profile-hero {
+  background:linear-gradient(110deg,color-mix(in srgb,var(--soft-gold) 56%,var(--surface)),var(--surface) min(92%,480px));
+}
+.profile-hero .profile-portrait > .square-lynx { box-shadow:0 0 0 3px var(--surface),0 0 0 4px var(--selection-edge); }
+.profile-hero .profile-identity { min-width:0; overflow-wrap:anywhere; }
+.profile-hero .profile-identity > .eyebrow { color:rgb(var(--accent-rgb)); font-weight:650; }
 .profile-workspace .profile-portrait > * { max-width: 120px; max-height: 120px; }
 .profile-workspace .profile-identity { text-align: start; }
 .profile-workspace .profile-identity h2 { font-size: 28px; margin-block: 6px; }
@@ -145,7 +151,24 @@
 .profile-workspace .profile-stats strong { font-size: 22px; }
 .profile-workspace .profile-stats span { font-size: 12px; }
 .profile-workspace .profile-week { grid-column: auto; gap: 6px; }
-.profile-workspace > .record-tabs { gap: 6px; margin: 0; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.profile-workspace > nav.record-tabs {
+  display:grid; grid-template-columns:repeat(4,auto); justify-content:start; align-items:stretch;
+  gap:0 clamp(8px,2.5cqi,16px); margin:0; padding:0; overflow:visible; border-bottom:1px solid var(--line);
+}
+:root .profile-workspace > nav.record-tabs > button[aria-pressed] {
+  --button-depth:0px; min-width:44px; min-height:44px; padding:8px 4px;
+  border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; box-shadow:none;
+  font-size:var(--text-secondary); white-space:normal; color:var(--muted);
+}
+:root .profile-workspace > nav.record-tabs > button:hover { color:var(--text); }
+:root .profile-workspace > nav.record-tabs > button[aria-pressed=true] { color:var(--text); border-bottom-color:var(--gold); }
+@media (forced-colors:active) {
+  :root .profile-workspace > nav.record-tabs > button[aria-pressed=true] { border-bottom-color:Highlight; }
+}
+.profile-workspace > .profile-studio > .section-heading { margin:0; }
+:root .profile-studio > .section-heading > .button-row > button:first-child {
+  --button-fill:var(--action); --button-edge:var(--action-edge); --button-border:transparent; color:var(--action-ink);
+}
 .profile-quests-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .profile-workspace .profile-quest-list { border-radius: 12px; }
 .profile-workspace .period-quest { padding: 14px; gap: 10px; grid-template-columns: 32px minmax(0, 1fr); }
@@ -185,7 +208,9 @@
  .profile-workspace .profile-hero { grid-template-columns: 72px minmax(0, 1fr); padding: 14px; gap: 12px; }
  .profile-workspace .profile-portrait > * { max-width: 72px; max-height: 72px; }
  .profile-workspace .profile-identity h2 { font-size: 22px; }
- .profile-workspace .profile-identity > button { font-size: 12px; padding-inline: 9px; }
+ :root .profile-workspace .profile-identity-entry > button { min-width:0; max-width:100%; padding-inline:8px; }
+ .profile-workspace > nav.record-tabs { justify-content:space-between; }
+ .profile-workspace .studio-earned { gap:8px 12px; font-size:calc(13px * var(--interface-text-scale)); }
  .profile-workspace .profile-stats { gap: 12px 10px; }
  .profile-workspace .profile-stats strong { font-size: 20px; }
  .profile-workspace .profile-stats span { font-size: 11px; }
@@ -194,11 +219,22 @@
  .profile-workspace .period-quest-progress { grid-template-columns: minmax(0, 1fr); gap: 6px; }
  .profile-workspace .profile-milestones { grid-template-columns: minmax(0, 1fr); }
 }
+/* Allow for the interface text size as well as the width of the Profile view. */
+@container profile-workspace (width < 21em) {
+ .profile-workspace > nav.record-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 @media (pointer: coarse) { .profile-workspace .profile-experience summary, .profile-workspace .period-quest summary { min-height: 44px; } }
 
 /* Selected-week review keeps credit, actual transitions and full earned history distinct. */
 .profile-workspace .profile-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.profile-workspace .profile-week-entry { display: grid; justify-items: start; gap: 6px; width: fit-content; max-width: 100%; text-align: start; padding: 16px; white-space: normal; }
+/* Keep the two ways to review progress together, after the featured work. */
+.profile-workspace:has(> .studio-earned) { grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr)); }
+.profile-workspace:has(> .studio-earned) > :not(.studio-earned,.profile-week-entry) { grid-column:1/-1; }
+.profile-workspace .studio-earned { padding:14px; background:var(--surface); border:var(--surface-border); border-radius:var(--card-radius); }
+:root .profile-workspace button.profile-week-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; justify-items:start; gap:4px 12px; width:100%; min-width:0; text-align:start; padding:14px; white-space:normal; }
+.profile-week-entry > * { grid-column:1; overflow-wrap:anywhere; }
+.profile-week-entry::after { content:''; grid-area:1/2/4; align-self:center; width:8px; height:8px; margin-inline-end:4px; border-block-start:2px solid; border-inline-end:2px solid; transform:rotate(45deg); color:var(--violet); }
+.profile-week-entry > strong { font-size:var(--text-body); }
 .profile-week-entry > span { font-weight: 400; }
 .profile-week-workspace { min-width: 0; display: grid; gap: 18px; }
 .profile-week-workspace[hidden], .profile-week-workspace [hidden] { display: none !important; }

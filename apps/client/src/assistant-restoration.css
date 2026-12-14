@@ -14,12 +14,18 @@
 .assistant-workspace .message-author { font-size: 12px; margin-bottom: 8px; }
 .assistant-workspace .assistant-welcome { padding: 16px 0; }
 .assistant-workspace .assistant-welcome>img { width: 92px; height: 92px; margin-bottom: 14px; }
-.assistant-workspace .assistant-welcome h1 { font-size: clamp(23px, 2.2vw, 30px); }
-.assistant-workspace .assistant-welcome p { margin-top: 10px; font-size: 15px; }
+.assistant-workspace .assistant-welcome h1 { font-size: calc(clamp(23px, 2.2vw, 30px) * var(--interface-text-scale)); line-height:1.2; text-wrap:balance; }
+.assistant-workspace .assistant-welcome p { margin-top: 10px; font-size: calc(15px * var(--interface-text-scale)); line-height:1.5; text-wrap:balance; }
 .assistant-workspace .suggestions { margin-top: 20px; }
-.assistant-workspace .suggestions small { flex-basis:100%; text-wrap:balance; color:var(--muted); font-size:13px; line-height:1.5; }
+.assistant-workspace .suggestions:has(> #day-brief-scope) { max-width:32rem; margin-inline:auto; flex-direction:row; }
+.assistant-workspace .suggestions small { flex-basis:100%; text-wrap:balance; color:var(--muted); font-size:calc(13px * var(--interface-text-scale)); line-height:1.5; }
 .assistant-workspace .suggestions button { display:inline-flex; align-items:center; gap:7px; }
 .assistant-workspace .suggestions button .e3-icon { color:var(--violet); }
+:root .assistant-welcome .suggestions > button[aria-describedby="day-brief-scope"] {
+  --button-fill:color-mix(in srgb,var(--soft-gold) 65%,var(--surface));
+  --button-edge:var(--selection-edge); --button-border:var(--selection-edge);
+}
+.assistant-workspace .suggestions button[aria-describedby="day-brief-scope"] .e3-icon { color:rgb(var(--accent-rgb)); }
 /* The draft grows independently of viewport height. Keep the actions and
    scope note visible before spending the remaining room on the welcome art. */
 .conversation-reading:has(> .assistant-welcome) { container:welcome / size; }
@@ -27,6 +33,9 @@
   .assistant-workspace .assistant-welcome { padding:0; }
   .assistant-workspace .assistant-welcome>img { display:none; }
   .assistant-workspace .assistant-welcome .suggestions { margin-top:12px; }
+}
+@container welcome (width >= 480px) and (318px <= height < 375px) {
+  .assistant-workspace .assistant-welcome>img { display:block; width:60px; height:60px; margin-bottom:12px; }
 }
 @container welcome (height < 285px) {
   .assistant-workspace .assistant-welcome>p { display:none; }
@@ -36,7 +45,8 @@
   .assistant-workspace .assistant-welcome h1 { position:absolute; clip-path:inset(50%); height:1px; overflow:hidden; }
   .assistant-workspace .assistant-welcome .suggestions { margin-top:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
   :root .assistant-workspace .assistant-welcome .suggestions button { width:100%; padding-inline:3px; min-width:0; justify-content:center; align-self:stretch; }
-  :root .assistant-workspace .assistant-welcome .suggestions button > :first-child { display:none; }
+  /* Decorative Nova icons set display inline. Give their space to the labels. */
+  .assistant-welcome .suggestions button > .e3-icon[aria-hidden=true] { display:none !important; }
   .assistant-workspace .suggestions small { grid-column:1/-1; }
   .assistant-workspace .suggestions small { line-height:1.35; }
 }
@@ -51,6 +61,7 @@
 .assistant-workspace .composer-region > .compact-question-tray { flex: 0 1 auto; min-height: 0; }
 .assistant-workspace .composer { container-type: inline-size; position: relative; padding: 8px 10px; border-width: 1px; border-radius: 22px; box-shadow: 0 2px 12px #00000005; }
 .assistant-workspace .composer>textarea { min-height: 42px; max-height: 180px; padding: 9px 6px; resize: none; line-height: 1.5; overflow-y: auto; }
+.assistant-workspace .composer>textarea::placeholder { color:var(--muted); opacity:1; }
 .assistant-workspace .composer>textarea:focus { outline: none; box-shadow: none; }
 .assistant-workspace .composer:has(textarea:focus-visible) { outline: 2px solid var(--violet); outline-offset: 2px; }
 .assistant-workspace .composer-save-error { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 5px; }
@@ -81,7 +92,13 @@
 .assistant-workspace .history-status>div { flex: 1; }
 .assistant-workspace .history-status p { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 6px 0 0; }
 .assistant-workspace .history-status>button { flex: none; }
-.assistant-workspace .organization-heading { margin: 16px 0 3px; }
+.assistant-workspace .organization-heading { margin: 12px 0 3px; font-size:calc(13px * var(--interface-text-scale)); font-weight:650; }
+.assistant-workspace .organization-empty { font-size:calc(12px * var(--interface-text-scale)); line-height:1.5; }
+:root .assistant-workspace .original-organization-body :is(.organization-heading .text-button,.organization-heading + .text-button) {
+  --button-depth:0px; --button-shadow-depth:0px; background:transparent; border-color:transparent;
+  box-shadow:none; color:var(--violet); font-size:calc(13px * var(--interface-text-scale)); font-weight:550; padding-inline:7px;
+}
+:root .assistant-workspace .original-organization-body :is(.organization-heading .text-button,.organization-heading + .text-button):hover { background:var(--soft-violet); }
 .assistant-workspace .dc-assistant-rail .original-organization-body { padding-block: 10px; gap: 3px; }
 .assistant-workspace .organization>.section-heading { min-height: 30px; margin-top: 10px; padding: 0 7px; }
 .assistant-workspace .organization>.section-heading:first-child { margin-top: 0; padding: 0 7px; }

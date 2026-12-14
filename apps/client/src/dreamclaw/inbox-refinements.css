@@ -93,3 +93,33 @@
 @container mail-list (max-width:480px) {
  .dreamclaw-module [data-inbox-row][data-density=compact] .dc-mail-subject-line { padding-inline-end:0; }
 }
+
+/* Mail setup keeps both routes together, including a workspace retained on this device. */
+.dc-inbox-module .inbox-setup-screen .account-setup {
+  isolation:isolate; margin:clamp(12px,10vh,96px) auto 8px; gap:20px;
+  padding:16px 20px 4px; max-width:480px;
+}
+.dc-inbox-module .inbox-setup-screen .account-setup-mark {
+  position:relative; margin:8px 0 4px; border-radius:18px; color:var(--sky);
+  background:var(--raised); border:1px solid var(--line); box-shadow:0 2px 0 var(--line);
+}
+.dc-inbox-module .inbox-setup-screen .account-setup-mark::before,
+.dc-inbox-module .inbox-setup-screen .account-setup-mark::after {
+  content:""; position:absolute; z-index:-1; inset:7px 4px; border-radius:13px;
+  background:var(--soft-sky); transform:translateX(-26px) rotate(-13deg);
+}
+.dc-inbox-module .inbox-setup-screen .account-setup-mark::after {
+  background:var(--soft-peach); transform:translateX(26px) rotate(13deg);
+}
+.dc-inbox-module .inbox-setup-screen h2 { line-height:1.25; text-wrap:balance; text-transform:capitalize; }
+.dc-inbox-module .inbox-setup-screen p { max-width:40ch; line-height:1.5; text-wrap:balance; }
+:root .dc-inbox-module .inbox-setup-screen > button.text-button {
+  min-height:44px; color:var(--violet); font-size:var(--text-secondary); font-weight:600;
+  text-decoration-thickness:1px; text-decoration-color:color-mix(in srgb,currentColor 50%,transparent);
+}
+:root .dc-inbox-module .inbox-setup-screen > button.text-button:hover { text-decoration-color:currentColor; }
+@media (max-width:540px), (max-height:540px) {
+  .dc-inbox-module .inbox-setup-screen .account-setup { margin-top:clamp(8px,5vh,40px); gap:16px; padding-inline:16px; }
+  .dc-inbox-module .inbox-setup-screen .account-setup-mark { width:62px; height:62px; }
+  .dc-inbox-module .inbox-setup-screen h2 { font-size:22px; }
+}

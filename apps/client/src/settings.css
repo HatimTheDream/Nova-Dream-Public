@@ -1,30 +1,37 @@
 .settings-page { container: nova-settings / inline-size; scroll-padding-block: 16px; }
 .settings-layout, .settings-return, .settings-titlebar, .settings-draft-summary { max-width: 980px; margin-inline: auto; }
 .settings-page:has(.settings-index:not([hidden])) :is(.settings-layout,.settings-return,.settings-titlebar,.settings-draft-summary) { max-width:1120px; }
-.settings-return { margin-bottom: 12px; }
+.settings-return { display:flex; margin-bottom: 12px; }
 .settings-heading { margin: 0; font-size: clamp(24px,3cqw,32px); line-height: 1.25; overflow-wrap: anywhere; }
 .settings-heading:focus { outline:none; }
 :root .settings-page .settings-version {
-  display:inline-flex; justify-content:flex-start; padding:0 3px; background:none; box-shadow:none;
+  display:inline-flex; justify-content:flex-start; padding:0; background:none; box-shadow:none;
   border:0; color:var(--violet); font-size:var(--text-secondary); min-height:36px; text-align:start;
 }
 :root .settings-page .settings-version:hover { text-decoration:underline; text-underline-offset:3px; }
 .settings-titlebar { margin-bottom:24px; }
 .settings-scope { color:var(--muted); font-size:13px; line-height:1.55; margin:8px 0 0; }
+.settings-page:has(.settings-index:not([hidden])) { padding-block-start:clamp(16px,2vw,24px); }
+.settings-titlebar:has(> .settings-version) { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 24px; margin-bottom:18px; }
+.settings-titlebar > .settings-version + .settings-scope { flex-basis:100%; margin:0; font-size:var(--text-secondary); }
 .settings-section-navigation { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:18px; }
 .settings-content, .settings-panel { min-width:0; width:100%; }
 .settings-page [hidden] { display:none !important; }
 .settings-index { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
-:root .settings-page button.settings-destination { display:flex; align-items:flex-start; justify-content:flex-start; gap:13px; width:100%; min-width:0; min-height:110px; padding:18px; text-align:left; white-space:normal; --button-fill:var(--raised); }
-.settings-destination > .e3-icon { flex:none; margin-top:2px; }
-.settings-destination > .e3-icon:first-child { color:var(--violet); }
-:root .settings-page button.settings-destination { min-height:92px; padding:14px; --button-depth:0px; border-width:1px; }
+:root .settings-page button.settings-destination {
+ display:flex; align-items:center; justify-content:flex-start; gap:12px; width:100%; min-width:0; min-height:76px; padding:12px 14px;
+ text-align:start; white-space:normal; --button-fill:var(--raised); --button-depth:0px; border-width:1px;
+}
+.settings-destination > .e3-icon { flex:none; }
+.settings-destination > .e3-icon:first-child {
+ margin-inline:6px; color:var(--violet); border-radius:5px; background:var(--soft-violet); box-shadow:0 0 0 6px var(--soft-violet);
+}
 @media (pointer:coarse) { :root .settings-page .settings-version { min-height:44px; } }
-.settings-destination > .e3-icon:last-child { margin-inline-start:auto; align-self:center; }
-.settings-destination > span:not(.e3-icon) { display:flex; flex-direction:column; min-width:0; gap:6px; }
-.settings-destination strong { font-size:15px; line-height:1.4; }
-.settings-destination span > span { color:var(--muted); font-weight:400; font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
-.settings-destination small { color:var(--action); font-size:12px; line-height:1.4; }
+.settings-destination > .e3-icon:last-child { margin-inline-start:auto; color:var(--muted); }
+.settings-destination > span:not(.e3-icon) { display:flex; flex-direction:column; min-width:0; gap:3px; }
+.settings-destination strong { font-size:var(--text-body); line-height:1.4; }
+.settings-destination span > span { color:var(--muted); font-weight:400; font-size:calc(13px * var(--interface-text-scale)); line-height:1.5; overflow-wrap:anywhere; }
+.settings-destination small { color:rgb(var(--accent-rgb)); font-size:calc(13px * var(--interface-text-scale)); line-height:1.4; }
 .settings-draft-summary { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; padding:10px 12px; margin-bottom:20px; border:1px solid var(--line); border-radius:12px; background:var(--raised); font-size:13px; }
 :root .settings-page button, :root .settings-page .button-link { max-width:100%; text-transform:none; }
 :root .settings-page :is(.button-row,.setup-actions,.general-settings-leave) > button,
@@ -34,7 +41,15 @@
 :root .settings-section-menu > button.composer-control-button[aria-expanded=true] { --button-fill:var(--soft-gold); }
 :root .settings-page dialog.dialog-choice { max-width:min(440px,calc(100vw - 24px)); }
 .settings-connection-owner > div { min-width:0; }
-@container nova-settings (max-width:680px) { .settings-index { grid-template-columns:minmax(0,1fr); } }
+@container nova-settings (max-width:680px) {
+ .settings-index { grid-template-columns:minmax(0,1fr); }
+ .settings-titlebar:has(> .settings-version) { display:grid; grid-template-columns:minmax(0,1fr); justify-items:start; gap:0; }
+ :root .settings-page .settings-version { min-height:44px; }
+}
+@container nova-settings (max-width:440px) {
+ .settings-index { gap:8px; }
+ :root .settings-page button.settings-destination { padding:10px 12px; gap:10px; min-height:68px; }
+}
 @media(pointer:coarse),(max-width:800px) {
  :root .settings-page :is(.button-row,.setup-actions,.general-settings-leave) > button,
  :root .settings-page :is(.setting-row,.section-heading,.settings-details,form) > button,

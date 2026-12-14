@@ -160,3 +160,44 @@
 @media (pointer:coarse), (max-width:800px) {
  :root .contacts-compact .crm-organization-links > button.crm-text-button { min-height:44px!important; }
 }
+
+/* Keep the search and its results visually connected, including an empty directory. */
+.contacts-compact .contacts-search .search-input:focus-within {
+  border-color:var(--focus); outline:2px solid var(--focus); outline-offset:1px;
+}
+.contacts-compact .contacts-rows > .empty {
+  gap:6px; margin:6px 4px 0; padding:16px; border-radius:12px;
+  background:color-mix(in srgb,var(--soft-violet) 46%,var(--surface));
+}
+.contacts-compact .contacts-rows > .empty h3 { margin:0; font-size:var(--text-heading-sm); line-height:1.4; }
+.contacts-compact .contacts-rows > .empty p { margin:0; color:var(--muted); line-height:1.5; }
+.contacts-compact .contacts-rows .contact-row { gap:12px; padding-inline:10px; }
+.contacts-compact .contacts-rows .contact-row > span { min-width:0; }
+.contacts-compact .contacts-rows .contact-row[aria-pressed=true] {
+  background:var(--soft-gold); box-shadow:inset 0 0 0 1px var(--selection-edge);
+}
+.contacts-compact .contacts-rows .contact-row[aria-pressed=true] .contact-avatar { background:var(--surface); color:var(--text); }
+.contacts-compact .contacts-rows .contact-row > .e3-icon { color:rgb(var(--accent-rgb)); flex:none; }
+.contacts-compact .contacts-rows .contact-row:focus-visible { outline-offset:-3px; }
+
+.contacts-compact .contact-idle { gap:12px; padding:24px; }
+.contacts-compact .contact-idle > .e3-icon {
+  box-sizing:content-box; padding:14px; border-radius:18px; margin-bottom:6px;
+  color:var(--violet); background:var(--soft-violet);
+}
+.contacts-compact .contact-idle p { text-wrap:balance; line-height:1.5; }
+.contacts-compact .contact-idle button .e3-icon { color:var(--sky); }
+/* No active people, drafts or filters. Offer the same first-contact actions
+   at either width without an empty directory beside the invitation. */
+.contacts-compact .contacts-workspace.contacts-start { display:block; flex:0 1 auto; overflow:auto; }
+.contacts-compact .contacts-start .contacts-directory { display:none; }
+.contacts-compact .contacts-start .contacts-detail { display:block; padding:24px 16px; }
+.contacts-compact .contacts-start .contact-idle { min-height:0; padding:12px 0; }
+@container contacts-page (max-width:800px) {
+  .contacts-compact .contacts-workspace:not(.has-selection):has(.contacts-rows > .empty:only-child) {
+    flex:0 1 auto; overflow-y:auto;
+  }
+  .contacts-compact .contacts-workspace:not(.has-selection):has(.contacts-rows > .empty:only-child) .contacts-directory { height:auto; }
+  .contacts-compact .contacts-rows .contact-row-copy strong,
+  .contacts-compact .contacts-rows .contact-row-copy small { white-space:normal; overflow-wrap:anywhere; }
+}

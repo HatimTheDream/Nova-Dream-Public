@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 24" width="192" height="24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Each named collection has a 24-unit mark. CSS provides ink and paper. -->
+  <g id="folder">
+    <path fill="#000" fill-opacity=".14" d="M3 7V5.5A2 2 0 0 1 5 3.5h4l2.5 2.7H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>
+    <path d="M3 9.5h18m-6 7h2.5"/>
+  </g>
+  <g id="book" transform="translate(24)">
+    <path d="M12 6Q8 3 2.5 4.4v14Q8 17 12 20q4-3 9.5-1.6v-14Q16 3 12 6v14"/>
+    <path d="M12 6Q8 3 2.5 4.4v14Q8 17 12 20Z" fill="#000" fill-opacity=".16" stroke="none"/>
+    <path d="M16 4.4v6l1.6-1.5 1.6 1V4.1" fill="#000" stroke-width="1"/>
+  </g>
+  <g id="sparkles" transform="translate(48)">
+    <path d="M10 4Q11 12 18 13 11 14 10 21 9 14 2 13 9 12 10 4Z" fill="#000" fill-opacity=".17"/>
+    <path d="M18 2v6m-3-3h6m-2 12v4m-2-2h4"/>
+  </g>
+  <g id="briefcase" transform="translate(72)">
+    <rect x="2.5" y="6.5" width="19" height="14" rx="2.8" fill="#000" fill-opacity=".14"/>
+    <path d="M8.3 6.2V5a2 2 0 0 1 2-2h3.4a2 2 0 0 1 2 2v1.2M3 11q8 4 18 0M12 12v3"/>
+  </g>
+  <g id="heart" transform="translate(96)">
+    <path d="M12 20.5C10 19 2.5 14 2.5 9a5.5 5.5 0 0 1 9.5-3.7A5.5 5.5 0 0 1 21.5 9c0 5-7.5 10-9.5 11.5Z" fill="#000" fill-opacity=".18"/>
+    <path d="M6 9q.2-1.7 2-2"/>
+  </g>
+  <g id="globe" transform="translate(120)">
+    <circle cx="12" cy="12" r="9.4" fill="#000" fill-opacity=".12"/>
+    <ellipse cx="12" cy="12" rx="4.2" ry="9.3"/>
+    <path d="M3.6 8.3q8.4 2.6 16.8 0M3.6 15.7q8.4-2.6 16.8 0" stroke-width="1.4"/>
+  </g>
+  <g id="leaf" transform="translate(144)">
+    <path d="M6 18C2 11 8 5 20.5 3c.4 12-5.8 19-14.5 15Z" fill="#000" fill-opacity=".2"/>
+    <path d="M3 21 15.5 9M9.5 14.5V11m2 1.5h4"/>
+  </g>
+  <g id="coffee" transform="translate(168)">
+    <path d="M3 8h14v5a7 6 0 0 1-14 0Z" fill="#000" fill-opacity=".15"/>
+    <path d="M17 9h1.5a3 3 0 0 1 0 6h-2M3 21h16M7 5l1-2m3 2 1-2"/>
+  </g>
+</svg>

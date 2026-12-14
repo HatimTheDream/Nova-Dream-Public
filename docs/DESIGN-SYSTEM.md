@@ -1,8 +1,19 @@
 # Nova Dream Design System
 
-Living visual and interaction reference · baseline: application 1.8.4; approved navigation: 1.9.13 · updated 22 September 2026.
+Living visual and interaction reference · original baseline 1.8.4 · approved navigation 1.9.13 · updated 13 December 2026.
 
 This document separates **accepted principles**, **observed implementation** and **open proposals**. Accepted principles guide new work; observed values describe the inspected source, not a claim that every screen already conforms. Proposals are not delivered features. Keep this document and the shared styles synchronized in both independent repositories when decisions change. Functional specifications remain useful unless a newer decision explicitly replaces them.
+
+## Everyday Screens
+
+Start with the next useful action. A person looking at an empty workspace, a busy day or a half-written draft should know what is open, what they can do next and what will be kept.
+
+- Give each view one clear heading and one primary action where appropriate. Use flat tabs for peer views. Keep the selected view visible when using a menu. Group occasional tools by purpose and keep active filters, pending changes and recovery warnings visible.
+- Align titles and rows. Let names take the flexible column, give counts enough space to stay together and wrap related controls as a group. Leave space between groups. Avoid lone tabs and repeated empty messages.
+- Use the shared type scale with 16px body text, 14px secondary labels and 12px metadata at the standard size. Try the extra-large setting before changing layout. Wrap important names and preserve user capitalization.
+- Keep the rounded lynx identity, warm surfaces, dark equivalents and gold selection. Use small illustrations to explain results. Give built-in categories deliberate marks and preserve personal choices.
+- A small icon can own a 44px phone target without a large raised face. Pair icon navigation with named alternatives and visible focus. Preserve alternatives to dragging. Check the drop position as well as the saved order.
+- Review filled, empty and editing states on both sides of the 800px navigation change and at 320px. Check keyboard focus, Escape, scaling, draft return and selected state in light and dark. Test actual task completion alongside screenshots.
 
 ## Vision And Accepted Principles
 

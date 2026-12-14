@@ -1,13 +1,16 @@
 .records-page.records-hub{max-width:none;padding:20px 24px;display:flex;flex-direction:column;height:100%;overflow:hidden}
 .agent-hub{position:relative;display:flex;flex-direction:column;flex:1;min-height:0;gap:14px}
 .hub-toolbar,.hub-heading,.hub-header-actions,.hub-searchbar{display:flex;align-items:center;gap:12px}.hub-toolbar{justify-content:space-between;flex-wrap:wrap}.hub-heading h1{font-size:26px;margin:0}.hub-heading .metadata{font-size:14px}.hub-header-actions{flex-wrap:wrap}.hub-switch{display:flex;border:1px solid var(--line);border-radius:13px;padding:4px;background:var(--surface)}.hub-switch button{min-height:34px;border:0;box-shadow:none;padding:7px 15px;background:transparent;font-size:13px}.hub-switch button[aria-pressed=true]{background:var(--selection);color:var(--text)}.hub-searchbar .search-input{max-width:360px;min-width:160px;flex:1}.hub-searchbar input{width:100%}.hub-room-count{margin-left:auto}.hub-searchbar>button{font-size:12px}
-.hub-team-list { container-type:inline-size; overflow:auto; min-width:0; border-block:1px solid var(--line); background:transparent; }
+.hub-team-list { container-type:inline-size; overflow:auto; min-width:0; border:var(--surface-border); border-radius:var(--card-radius); background:var(--surface); }
 .hub-team-columns,:root .agent-hub .hub-team-list > button.hub-team-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(110px,.4fr); align-items:center; gap:24px; padding:16px; }
-.hub-team-columns { font-size:var(--text-secondary); line-height:var(--leading-secondary); background:transparent; }
+.hub-team-list .hub-team-columns {
+ padding-block:10px; font-size:var(--type-meta); line-height:var(--leading-secondary);
+ font-weight:600; background:color-mix(in srgb,var(--surface) 50%,var(--canvas));
+}
 /* A roster entry opens existing details; it stays a content row, while the
    toolbar and inspector keep the shared raised action-button treatment. */
 :root .agent-hub .hub-team-list > button.hub-team-row { --button-depth:0px; --button-shadow-depth:0px; width:100%; border:0; border-top:1px solid var(--line); border-radius:0; box-shadow:none; translate:none; text-align:start; background:transparent; font-weight:400; min-height:80px; }
-:root .agent-hub .hub-team-list > button.hub-team-row:hover:not(:disabled),:root .agent-hub .hub-team-list > button.hub-team-row:active:not(:disabled) { background:var(--surface); border-color:var(--line); box-shadow:none; translate:none; }
+:root .agent-hub .hub-team-list > button.hub-team-row:hover:not(:disabled),:root .agent-hub .hub-team-list > button.hub-team-row:active:not(:disabled) { background:var(--canvas); border-color:var(--line); box-shadow:none; translate:none; }
 :root .agent-hub .hub-team-list > button.hub-team-row[aria-pressed=true],:root .agent-hub .hub-team-list > button.hub-team-row[aria-pressed=true]:is(:hover,:active) { background:var(--selection); }
 :root .agent-hub .hub-team-list > button.hub-team-row:focus-visible { outline-offset:-3px; }
 .hub-person { display:flex; align-items:center; gap:16px; min-width:0; }
@@ -17,7 +20,9 @@
 .hub-person small { font-size:var(--text-secondary); line-height:var(--leading-secondary); color:var(--muted); margin-top:4px; }
 .hub-current-work { min-width:0; font-size:var(--text-secondary); line-height:var(--leading-secondary); color:var(--muted); }
 .hub-team-row > .hub-state { font-size:var(--text-secondary); line-height:var(--leading-secondary); white-space:normal; overflow-wrap:anywhere; }
-.hub-team-row > .hub-state { justify-self:start; padding:4px 8px; border-radius:9px; font-weight:600; font-size:13px; }
+.hub-team-row > .hub-state { min-width:0; max-width:100%; justify-self:end; padding:4px 8px; border-radius:9px; font-weight:600; font-size:13px; }
+.hub-team-columns > :last-child { text-align:end; }
+.hub-team-row > .hub-state::before { background:currentColor; }
 .hub-team-row > .hub-state:is([data-state=working],[data-state=idle]) { color:var(--green); background:var(--soft-green); }
 .hub-team-row > .hub-state:is([data-state=waiting-owner],[data-state=waiting-provider]) { color:var(--text); background:var(--soft-gold); }
 .hub-team-row > .hub-state:is([data-state=failed],[data-state=stale]) { color:var(--danger); }

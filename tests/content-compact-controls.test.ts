@@ -85,7 +85,7 @@ test('Content preferences merge rapid search/filter/view changes and survive clo
   const prior = app.tree;
   search(prior).props.onChange({ target: { value: 'Launch' } });
   select(menu(prior, 'Filter Content'), 'Stage').props.onChange({ target: { value: 'drafting' } });
-  button(prior, 'Calendar').props.onClick(); // All three handlers come from one render.
+  button(menu(prior, 'Content View'), 'Calendar').props.onClick(); // All three handlers come from one render.
   await app.flush();
   const saved = JSON.parse(app.storage.get(viewKey())!);
   assert.equal(saved.query, 'Launch'); assert.equal(saved.stage, 'drafting'); assert.equal(saved.view, 'calendar');
@@ -269,7 +269,7 @@ test('Use Template retains a separate complete draft and keeps the library open 
 
 test('Content recovery retains its exact ID and refuses navigation when its local index cannot be written', async () => {
  const f=fixture(),app=host(RecordsPage,f.props),id='content:recovered';
- try {await collection(app);button(app.tree,'Recover Writing').props.onClick();await app.flush();
+ try {await collection(app);button(menu(app.tree,'Writing Tools'),'Recover Writing').props.onClick();await app.flush();
   const dialog=nodes(app.tree).find(node=>node.type?.name==='RecordDraftRecovery');assert.equal(dialog.props.canOpen,true);
   const set=app.storage.set.bind(app.storage);app.storage.set=()=>{throw Error('Index refused');};assert.equal(dialog.props.open(id),false);await app.flush();assert.equal(JSON.parse(app.storage.get(indexKey())??'{}').selected??null,null);
   app.storage.set=set;assert.equal(nodes(app.tree).find(node=>node.type?.name==='RecordDraftRecovery').props.open(id),true);await app.flush();

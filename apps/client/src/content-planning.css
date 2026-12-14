@@ -14,7 +14,7 @@
 .content-planning:empty { display:none; }
 
 /* The column names carry the stage; cards carry the writing. */
-.content-column { border: 0; border-radius: 0; background: transparent; }
+.records-page-content .content-planning .content-column { border: 0; border-radius: 0; background: transparent; }
 .content-column > header { padding: 0 var(--space-4) var(--space-3); }
 .content-column-cards { padding: var(--space-3) var(--space-4); }
 .content-planning .content-card { border: 1px solid var(--line); border-radius: 16px; box-shadow: none; }
@@ -32,17 +32,31 @@
 /* Five real stages use the available width; only the board scrolls on small desktops. */
 .content-planning { container: content-planning / inline-size; }
 .content-planning .content-board { grid-template-columns: repeat(5, minmax(176px, 1fr)); gap: 12px; padding-bottom: 10px; }
-.content-planning .content-column > header { padding: 0 4px 8px; gap: 6px; }
-.content-planning .content-column h3 { font-size: 13px; }
-.content-planning .content-column h3 span { font-size: 11px; margin-inline-start: 5px; }
-.content-planning .content-column > header > button { min-width: 36px; width: 36px; }
+.content-planning .content-column > header { padding: 4px 2px 10px; gap: 6px; }
+.content-planning .content-column h3 {
+ display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
+ min-width: 0; overflow-wrap: anywhere; font-size: var(--text-secondary);
+}
+.content-planning .content-column h3 span {
+ margin: 0; min-width: 22px; padding: 2px 6px; border-radius: 8px;
+ font-size: var(--type-meta); font-weight: 600; font-variant-numeric: tabular-nums;
+ text-align: center; color: var(--violet); background: var(--soft-violet);
+}
+.content-planning .content-column[data-empty] h3 span { color: var(--muted); background: var(--surface); }
+:root .content-planning .content-column > header > button {
+ --button-compact-depth: 0px;
+ flex: none; padding: 0; width: 32px; min-width: 32px; min-height: 32px;
+}
+:root .content-planning .content-column > header > button:focus-visible { outline-offset: -4px; }
 .content-planning .content-column-cards { padding: 10px 0; min-height: 94px; gap: 10px; }
 .content-planning .content-card { padding: 11px; border-radius: 12px; }
 .content-planning .content-card-open { gap: 6px; padding-bottom: 5px; }
-.content-planning .content-card-open strong { font-size: 14px; line-height: 1.45; }
+.content-planning .content-card-open strong { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
 .content-planning .content-card-brief { -webkit-line-clamp: 2; font-size: 12px; }
-.content-planning .content-card-open small { font-size: 11px; }
-.content-planning .content-card-stage > summary { min-height: 34px; font-size: 11px; }
+.content-planning .content-card-open small { font-size: var(--type-meta); }
+.content-planning .content-card-stage > summary { min-height: 34px; font-size: var(--type-meta); color: var(--violet); font-weight: 600; }
+.content-planning .content-card-stage > summary:is(:hover,:focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+.content-planning .content-card:has(.content-card-open:is(:hover,:focus-visible)) { border-color: var(--violet); }
 .content-planning .content-empty { margin: 0; padding: 12px 6px; text-align: start; font-size: 12px; }
 .content-planning .content-moves { padding: 14px; margin: 12px 0; }
 .content-planning .content-calendar-toolbar { margin: 12px 0; gap: 12px; }
@@ -53,9 +67,11 @@
 .content-planning .content-day > header > button { min-width: 32px; width: 32px; }
 .content-planning .content-unscheduled { padding: 14px; margin-top: 18px; border-radius: 12px; }
 @container content-planning (max-width: 620px) {
- .content-planning .content-board { grid-template-columns: minmax(0, 1fr); gap: 14px; }
- .content-planning .content-column-cards { min-height: 0; padding-block: 8px 0; }
- .content-planning .content-column[data-empty] .content-empty { padding-block: 4px; }
+ .content-planning .content-board { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+ .content-planning .content-column + .content-column { border-top: 1px solid var(--line); padding-top: 6px; }
+ .content-planning .content-column > header { border: 0; padding: 2px 0; }
+ .content-planning .content-column-cards { min-height: 0; padding-block: 6px 0; }
+ .content-planning .content-column[data-empty] .content-column-cards { padding: 0; }
  .content-planning .content-weekdays { display: none; }
  .content-planning .content-calendar-days { grid-template-columns: minmax(0, 1fr); }
  .content-planning .content-day.is-empty:not(.is-selected) { display: none; }
@@ -64,7 +80,29 @@
  .content-planning .content-calendar-toolbar { display: grid; }
  .content-planning .content-calendar-toolbar > .button-row + .button-row { margin-top: 0; }
 }
-@media (pointer: coarse) {
- .content-planning .content-column > header > button, .content-planning .content-day > header > button { min-width: 44px; width: 44px; }
+@media (pointer: coarse), (max-width: 800px) {
+ :root .content-planning .content-column > header > button, .content-planning .content-day > header > button { min-width: 44px; width: 44px; min-height: 44px; }
  .content-planning .content-card-stage > summary { min-height: 44px; }
+ .content-planning .content-card-stage select { font-size: 16px; }
+}
+
+/* One toolbar. The two text menus open choices. Filter, search and add
+   retain their own targets even when the current scope takes a new line. */
+.records-page-content :is(.content-view-menu,.content-writing-menu) > button::after {
+ content: ""; width: 6px; height: 6px; border-right: 2px solid; border-bottom: 2px solid;
+ rotate: 45deg; margin: 0 2px 3px; flex: none;
+}
+.records-page-content .content-workspace-controls:has(.content-active-filters) .content-scope-menu > button { background: var(--selection); }
+@media (max-width: 800px) {
+ .records-page-content .content-workspace-controls { gap: 8px; margin-bottom: 12px; grid-template-columns: minmax(0, 1fr); }
+ .records-page-content .content-workspace-actions { gap: 4px; }
+ :root .records-page-content .content-workspace-actions .composer-control-button { padding-inline: 6px; min-width: 44px; justify-content: center; }
+}
+@media (max-width: 560px) {
+ .records-page-content .content-workspace-actions { flex: 1 0 100%; }
+ .records-page-content .content-writing-menu { margin-inline-end: auto; }
+ .records-page-content .content-scope-menu .composer-control-label { display: none; }
+}
+@media (max-width: 369px) {
+ .records-page-content .content-view-menu .composer-control-label { display: none; }
 }

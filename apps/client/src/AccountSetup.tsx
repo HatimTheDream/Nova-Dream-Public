@@ -7,7 +7,7 @@ export function AccountSetup({ calendar = false, openSettings }: { calendar?: bo
   const Icon = calendar ? CalendarDays : Inbox;
   return <section className={`account-setup${calendar ? ' account-setup-inline' : ''}`} aria-label={calendar ? 'Connect calendars' : 'Connect your inbox'}>
     <div className="account-setup-mark"><Icon size={calendar ? 24 : 36}/></div>
-    <div><h2>{calendar ? 'Bring your calendars together' : 'Your mail, in one place'}</h2><p>{calendar ? 'Connect Google or Microsoft. Your local schedule is ready to use.' : 'Connect Google or Microsoft to read and organize your mail here.'}</p></div>
+    <div><h2>{calendar ? 'Local calendar ready' : 'Your mail, in one place'}</h2><p>{calendar ? 'Add your Google or Microsoft calendars.' : 'Connect Google or Microsoft to read and organize your mail here.'}</p></div>
     <button className={calendar ? '' : 'primary'} onClick={openSettings}>Connect accounts<ArrowRight size={18}/></button>
   </section>;
 }
