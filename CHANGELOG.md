@@ -1,3 +1,9 @@
+## [2.35.3] - 2026-12-14 · Nova Dream 4.0 — Voice Flow
+
+- Dictate at the cursor or replace selected text. Review interrupted words and choose where to insert them. New typing takes priority.
+- Stop pending microphone starts and active listening when focus leaves. Keep unfinished captions separate from your synced draft and preserve the last final phrase when ending voice.
+- Read a completed reply only when its saved conversation and run agree. Optional follow-up listening stays off after an interruption. Larger captions, clearer controls and a compact recovery view make voice easier to use on small screens.
+
 ## [2.35.2] - 2026-12-14 · Nova Dream 4.0 — Review First
 
 - Review current and proposed settings together. See which device is affected, who receives an email and what an action will do, including on small screens with larger text.

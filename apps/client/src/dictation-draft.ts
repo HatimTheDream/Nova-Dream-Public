@@ -1,3 +1,21 @@
+export type SpeechSelection = { text: string; start: number; end: number };
+
+/** Keep existing whitespace and punctuation. The typing caret belongs after
+ * the spoken words and before any separator we add for the next word. */
+export function insertSpeech({ text, start, end }: SpeechSelection, speech: string) {
+  const words = speech.trim();
+  if (!words) return { text, caret: start, end };
+  const before = text.slice(0, start), after = text.slice(end);
+  const closes = /^[,.;:!?)}\]…。，、！？：；]/u;
+  const opens = /[({\[“‘]$/u;
+  const prefix = /\S$/u.test(before) && !opens.test(before) && !closes.test(words) ? ' ' : '';
+  const suffix = /^\S/u.test(after) && !closes.test(after) && !opens.test(words) ? ' ' : '';
+  const caret = start + prefix.length + words.length;
+  const next = before + prefix + words + suffix + after;
+  if (next.length > 100_000) throw Error('This draft is full. Shorten it before adding more dictated words.');
+  return { text: next, caret, end: caret + suffix.length };
+}
+
 /** Own only the dictated span; surrounding writing always belongs to the user. */
 export class DictationDraft {
   private id?: string;
@@ -34,11 +52,9 @@ export class DictationDraft {
     this.id = id;
     if (!this.edit(current)) throw Error('Dictation stopped because the draft changed. Your edits are kept.');
     if (!speech.trim()) return current;
-    const before = current.slice(0, this.start), after = current.slice(this.end), words = speech.trim();
-    const inserted = `${/\S$/.test(before) && !/^[,.;:!?)}\]]/.test(words) ? ' ' : ''}${words}${/^\S/.test(after) && !/^[,.;:!?)}\]]/.test(after) ? ' ' : ''}`;
-    const next = before + inserted + after;
-    if (next.length > 100000) throw Error('This draft is full. Shorten it before adding more dictated words.');
-    this.value = next; this.end = this.start + inserted.length;
-    return next;
+    const next = insertSpeech({ text: current, start: this.start, end: this.end }, speech);
+    this.value = next.text;
+    this.end = next.end;
+    return next.text;
   }
 }

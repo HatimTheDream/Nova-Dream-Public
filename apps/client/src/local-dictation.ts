@@ -30,10 +30,10 @@ type Recognition = {
 };
 
 /** Probe an already installed language. Only an explicit start opens the mic. */
-export async function localDictation(language = navigator.language): Promise<LocalDictation | undefined> {
+export async function localDictation(language = navigator.language, signal?: AbortSignal): Promise<LocalDictation | undefined> {
   const browser = globalThis as { SpeechRecognition?: Recognition; webkitSpeechRecognition?: Recognition };
   const Engine = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-  if (!Engine?.available) return;
+  if (!Engine?.available || signal?.aborted) return;
   try {
     const mic = new Engine();
     if (!('processLocally' in mic)) return;
@@ -44,11 +44,17 @@ export async function localDictation(language = navigator.language): Promise<Loc
     // A stalled availability probe must never open the mic much later.
     const ready = Engine.available({ langs: [language], processLocally: true });
     let timer: ReturnType<typeof setTimeout>;
-    const timeout = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), 5000);
+    let cancel!: () => void;
+    const timeout = new Promise<undefined>(resolve => {
+      cancel = () => resolve(undefined);
+      timer = setTimeout(cancel, 5000);
+      signal?.addEventListener('abort', cancel, { once: true });
     });
-    const state = await Promise.race([ready, timeout]).finally(() => clearTimeout(timer));
-    if (state === 'available') return oneTurn(mic);
+    const state = await Promise.race([ready, timeout]).finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+    });
+    if (state === 'available' && !signal?.aborted) return oneTurn(mic);
   } catch {
     // Missing support or a blocked permissions policy keeps voice input off.
     return;

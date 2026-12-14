@@ -27,6 +27,7 @@ import { ApprovalTray } from './ApprovalTray';
 import { HistoryTool, StepsPill } from './ToolActivity';
 import { WorkTranscript } from './WorkTranscript';
 import { groupWorkMessages, hasVisibleOperationText, unrepresentedWorkTools } from './work-transcript';
+import { useVoiceDraft } from './useVoiceDraft';
 import { useDeviceVoice, type VoiceHandoff, type SpokenTurn } from './DeviceVoice';
 import { DeviceReader } from './read-aloud';
 import { ReadAloudControls } from './ReadAloudControls';
@@ -412,7 +413,12 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   }, [draft.text, reading, conversation?.archived, showPlanDecision]);
   const updatingResearch = !!active && active.id === researchUpdateId && active.context.researchWorkflow === 'chat-research-v1' && !!active.nativeRunId && !active.cancelRequested && active.state !== 'unknown' && workMode === 'chat' && !draft.attachments.length && !filesPending;
   const voiceDisabled = !ready || busy || !!active || voiceState.phase !== 'idle' || !!draft.attachments.length || filesPending || dictation.phase !== 'idle' || !!dictation.preview || !!journal.conflict || journal.saving || conversationWritePending(conversation) || (!!conversation && conversation.state !== 'ready');
+  const voiceDraft = useVoiceDraft(textarea, journal);
   const deviceVoice = useDeviceVoice({
+    draft: voiceDraft,
+    scope: JSON.stringify([snapshot.epoch, snapshot.deviceId, draftId, conversation?.nativeId,
+      conversation?.nativeKey, conversation?.connectionGeneration, controller.connection.generation]),
+    historyError: !!controller.historyError,
     handoff: voiceHandoff,
     conversationId: conversation?.id,
     history: controller.history,
@@ -424,15 +430,6 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
       !!conversation?.archived || showPlanDecision,
     allowFollowUp: !voiceDisabled && !retainedDispatch && !draft.text && !journal.dirty &&
       !journal.pending && !journal.storageError && !journal.networkError && workMode === 'chat',
-    append: words => {
-      let fits = true;
-      const kept = journal.change(value => {
-        const text = [value.text, words].filter(Boolean).join(' ');
-        fits = text.length <= 100_000;
-        return fits ? { ...value, text } : value;
-      });
-      return fits && kept;
-    }
   });
   const dictationLabel = dictation.phase === 'idle' ? 'Dictate a message' : dictation.phase === 'connecting' ? 'Cancel dictation' : 'Stop dictation';
   const keepError = (e: unknown) => setNotice(e instanceof Error ? e.message : 'This action could not be confirmed. Your work is kept.');
@@ -453,7 +450,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   // unsaved draft to become durable, including before the first autosave.
   const draftBlocked = journal.submitBlocked || !!(journal.dirty && journal.storageError);
   const dispatchDraft = async (action: 'submit' | 'queue' | 'steer') => {
-    if (deviceVoice.listening) return;
+    if (deviceVoice.listening || deviceVoice.reviewing) return;
     if (dictation.phase !== 'idle' || dictation.preview) return;
     if (direct && (action !== 'submit' || workMode !== 'chat' || draft.attachments.length || filesPending || !directAvailable)) { setNotice('This direct chat currently supports a read-only text reply. Your original writing and sources are kept.'); return; }
     if (sourceCount > 10) { setSidePanel({ kind: 'sources' }); return; }
@@ -680,6 +677,10 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         pin={() => controller.pinMessage(conversation!, message, !source.pinned).then(() => undefined)}
         reading={playing} readAloud={() => {
           if (playing) return aloud.stop();
+          if (deviceVoice.reviewing) {
+            setNotice('Insert or discard the interrupted words before reading another answer.');
+            return;
+          }
           if (deviceVoice.open) deviceVoice.close();
           aloud.start(messageId, message.authoredText ?? message.text);
         }}
@@ -702,13 +703,13 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     if (dictation.phase !== 'idle') return dictation.stop();
     return deviceVoice.talk(false);
   };
-  const sendBlocked = !ready || busy || recording || !!dictation.preview || callingHere ||
+  const sendBlocked = !ready || busy || recording || deviceVoice.reviewing || !!dictation.preview || callingHere ||
     (!!conversation && conversation.state !== 'ready') || conversationWritePending(conversation) ||
     ((draftBlocked || !!attachmentIssue) && !retainedDispatch) || filesPending || sourceCount > 10 ||
     (!draft.text.trim() && (!!conversation?.refineSource || !draft.attachments.length));
-  const steerBlocked = journal.submitBlocked || (draftBlocked && !retainedDispatch &&
+  const steerBlocked = deviceVoice.reviewing || recording || journal.submitBlocked || (draftBlocked && !retainedDispatch &&
     !readLocal(`e3:steer:${draftId}:${active?.id}`));
-  const primaryDisabled = primaryAction === 'voice' ? voiceDisabled || deviceVoice.listening
+  const primaryDisabled = primaryAction === 'voice' ? voiceDisabled || deviceVoice.listening || deviceVoice.reviewing
     : primaryAction === 'stop' ? !active?.nativeRunId || !!active.cancelRequested : sendBlocked;
   const runPrimary = () => {
     if (primaryAction === 'voice') return deviceVoice.talk();
@@ -780,7 +781,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         </div> : source && openSourceTask && clearTaskSource ? <TaskPrompt
           key={JSON.stringify(source)} source={source} insertion={taskInsertion} snapshot={snapshot} draft={draft}
           unavailable={busy || workMode !== 'chat' || !!retainedDispatch || filesPending || journal.submitBlocked || journal.epoch !== snapshot.epoch ||
-            deviceVoice.listening || voiceState.phase !== 'idle' || dictation.phase !== 'idle' || !!dictation.preview}
+            deviceVoice.listening || deviceVoice.reviewing || voiceState.phase !== 'idle' || dictation.phase !== 'idle' || !!dictation.preview}
           change={insertTaskPrompt} open={openSourceTask} close={() => { clearTaskSource(source); textarea.current?.focus(); }}/>
           : <div className="assistant-welcome"><NovaAssistantMark choice={appIcon} width="92" height="92" alt="Nova at rest"/><h1>{controller.space === 'work' ? 'What would you like to get done?' : 'What’s On Your Mind?'}</h1><p>{controller.space === 'work' ? 'Bring a task. We’ll work through it together.' : 'Planning your day? Tell me how much time you have.'}</p><div className="suggestions">{controller.space==='work'?<><button onClick={newProject}>Open repository</button><button onClick={openTeam}>Team work</button><button onClick={()=>setSidePanel({kind:'browser'})}>Host browser</button></>:<>
           <button aria-describedby="day-brief-scope" onClick={() => suggest(planDayBrief(snapshot, Date.now(), draft.projectId))}><List size={17}/>Plan My Day</button>
@@ -799,7 +800,10 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         {showPlanDecision && <PlanReviewDecision review={planReviewController}/>}
         <div className={`composer${showPlanDecision ? ' plan-decision-composer' : ''}`} onDragOver={event => { if (!showPlanDecision && event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (!showPlanDecision && event.dataTransfer.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat. Your existing sources are kept.'); else void attachments.add(event.dataTransfer.files); } }}>
           {((workMode !== 'chat') || active && hasFollowUp) && <div className="composer-mode-row">{workMode !== 'chat' && <button className="work-mode-chip" aria-label={`Turn off ${workMode} mode`} title="Return to Chat" onClick={() => { composerMode.select('chat'); textarea.current?.focus(); }}>{workModes.find(mode => mode.id === workMode)?.label}<X size={13}/></button>}{active && hasFollowUp && <button className="text-button stop-reply" disabled={!active.nativeRunId || !!active.cancelRequested} onClick={() => void cancel()}><Square size={15}/>{active.cancelRequested ? 'Stopping…' : 'Stop reply'}</button>}{updatingResearch && <button className="text-button" onClick={() => setResearchUpdateId(undefined)}>Cancel update</button>}{!direct && active && !updatingResearch && draft.text.trim() && <button className="text-button steer-reply" disabled={dictation.phase !== 'idle' || !!dictation.preview || workMode === 'goal' || busy || conversationWritePending(conversation) || steerBlocked || !!draft.attachments.length || filesPending || active.cancelRequested || !active.nativeRunId} onClick={() => void dispatchDraft('steer')}>Steer current reply</button>}</div>}
-          <label className="sr-only" htmlFor="assistant-draft">Message draft</label><textarea rows={1} id="assistant-draft" ref={textarea} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat.'); else void attachments.add(event.clipboardData.files); } }} value={draft.text} maxLength={100000} placeholder={draft.refineSource ? 'What would you like to change in this output?' : deviceVoice.listening ? 'Finish speaking to review your draft…' : controller.space === 'work' ? 'Describe what you want to get done…' : 'Write what’s on your mind…'} onChange={e => editDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); const button = textarea.current?.closest('.composer')?.querySelector<HTMLButtonElement>('.send-button'); if (button && !button.disabled && (primaryAction === 'send' || primaryAction === 'queue')) button.click(); } }}/>
+          <label className="sr-only" htmlFor="assistant-draft">Message draft</label><textarea rows={1} id="assistant-draft" ref={textarea} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat.'); else void attachments.add(event.clipboardData.files); } }} value={draft.text} maxLength={100000} placeholder={draft.refineSource ? 'What would you like to change in this output?' : deviceVoice.listening ? 'Finish speaking to review your draft…' : controller.space === 'work' ? 'Describe what you want to get done…' : 'Write what’s on your mind…'} onCompositionStart={deviceVoice.typing} onChange={e => {
+            deviceVoice.typing();
+            editDraft(e.target.value);
+          }} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); const button = textarea.current?.closest('.composer')?.querySelector<HTMLButtonElement>('.send-button'); if (button && !button.disabled && (primaryAction === 'send' || primaryAction === 'queue')) button.click(); } }}/>
           {attachmentIssue && <p id="assistant-source-issue" className="field-error" role="alert">{attachmentIssue.replace(/ (?:Use TXT, Markdown, JSON, CSV, PDF, PNG, JPEG or WebP\. )?Your draft and saved files are kept\.$/, '')} <button type="button" className="text-button" onClick={() => setSidePanel({ kind: 'sources' })}>Review sources</button></p>}
           {sourceCount > 10 && <p className="field-error" role="alert">{sourceCount} files selected; up to 10 can accompany a message. <button type="button" className="text-button" onClick={() => setSidePanel({ kind: 'sources' })}>Review sources</button></p>}
           <div className="attachment-list">{draft.attachments.map(file => <div className="attachment" key={file.id}><File size={17}/><button type="button" className="text-button attachment-open" title={file.name} onClick={() => openFile(file)}><span>{file.name}</span></button><span className="metadata">{Math.max(1, Math.ceil(file.size / 1024))} KB</span><Check size={15} className="success-text"/><button className="icon-button" aria-label={`Remove ${file.name}`} onClick={() => journal.change(v => { const next = { ...v, attachments: v.attachments.filter(a => a.id !== file.id) }; if (next.refineSource?.sha256 === file.sha256) delete next.refineSource; return next; })}><X size={15}/></button></div>)}{attachments.pending.map(file => <div className="pending-file" key={file.id}><strong>{file.name}</strong><span>{direct ? 'Kept on this device · uploads paused' : attachments.errors[file.id] || 'Kept on this device · uploading…'}</span>{(direct || attachments.errors[file.id]) && <div className="button-row">{!direct && <button onClick={() => void attachments.retry(file)}>Retry upload</button>}<button onClick={() => void attachments.remove(file.id)}>Remove</button></div>}</div>)}</div>

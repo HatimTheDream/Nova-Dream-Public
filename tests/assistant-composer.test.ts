@@ -87,7 +87,8 @@ test('the active reply links to the single player, except in an archive without 
     const turn = { operationId: 'op', conversationId: 'chat', expires: Date.now() + 60000, listenAfter: true };
     const voice = useDeviceVoice({
       conversationId: 'chat', handoff: { current: turn }, operations: [], reader,
-      blocked: false, allowFollowUp: false, append: assert.fail,
+      blocked: false, allowFollowUp: false, historyError: false, scope: 'sample',
+      draft: { text: '', editor: { current: null }, selection: assert.fail, insert: assert.fail },
       playback: createElement(ReadAloudControls, {
         reader, state: { messageId: 'reply', phase: paused ? 'paused' : 'speaking', route: 'device' },
       }),

@@ -1,12 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import type { AssistantOperation, ConversationHistory } from '../../../packages/domain/assistant';
+import type { VoiceDraft } from './useVoiceDraft';
+import type { SpeechSelection } from './dictation-draft';
 import { localDictation, type LocalDictation } from './local-dictation';
 import type { DeviceReader } from './read-aloud';
-import './device-voice.css';
+import { DeviceVoiceBar } from './DeviceVoiceBar';
 
-import { canFollowReply, spokenReply, type FinishedReply, type SpokenTurn } from './spoken-reply';
+import { canFollowReply, spokenReply, unchangedReply, type FinishedReply, type SpokenTurn } from './spoken-reply';
 export type { SpokenTurn } from './spoken-reply';
 export type VoiceHandoff = MutableRefObject<SpokenTurn | undefined>;
+
+type Capture = {
+  scope: string;
+  anchor: SpeechSelection;
+  probe: AbortController;
+  mic?: LocalDictation;
+  followUp?: FinishedReply;
+  caption: string;
+  final: string;
+};
 
 type Options = {
   handoff?: VoiceHandoff;
@@ -17,7 +29,9 @@ type Options = {
   playback?: ReactNode;
   blocked: boolean;
   allowFollowUp: boolean;
-  append: (text: string) => boolean;
+  scope: string;
+  draft: VoiceDraft;
+  historyError: boolean;
 };
 
 /** Speech never sends a message. Use the normal editor and submission receipt,
@@ -31,7 +45,9 @@ export function useDeviceVoice({
   playback,
   blocked,
   allowFollowUp,
-  append,
+  scope,
+  draft,
+  historyError,
 }: Options) {
   const [turn, setTurn] = useState(() => {
     const pending = handoff?.current;
@@ -43,23 +59,36 @@ export function useDeviceVoice({
   const [spoken, setSpoken] = useState(!!turn);
   const [message, setMessage] = useState('');
   const [caption, setCaption] = useState('');
-  const [listening, setListening] = useState(false);
+  const [phase, setPhase] = useState<'idle' | 'starting' | 'recording'>('idle');
+  const listening = phase !== 'idle';
   const [supported, setSupported] = useState(turn?.listenAfter !== undefined);
   const [listenAfter, setListenAfter] = useState(!!turn?.listenAfter);
-  const automatic = useRef<FinishedReply | undefined>(undefined);
-  const mic = useRef<LocalDictation | undefined>(undefined);
+  const capture = useRef<Capture | undefined>(undefined);
+  const [recovery, showRecovery] = useState('');
+  const recovered = useRef('');
+  const playing = useRef<FinishedReply | undefined>(undefined);
+  const editCount = useRef(0);
+  const setRecovery = (words: string) => {
+    recovered.current = words;
+    showRecovery(words);
+    if (words) setListenAfter(false);
+  };
   const panel = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
-  const visible = () =>
-    !document.hidden &&
-    !panel.current?.closest('[hidden],[inert]') &&
-    !document.querySelector('dialog[open]');
+  const latest = useRef({ scope, draft, listenAfter, allowFollowUp, operations, history, historyError, blocked });
+  const visible = () => {
+    const field = latest.current.draft.editor.current;
+    return field?.isConnected && !document.hidden && document.hasFocus() &&
+      !field.closest('[hidden],[inert]') && !document.querySelector('dialog[open]');
+  };
 
   const release = () => {
     generation.current++;
-    automatic.current = undefined;
-    mic.current?.abort();
-    mic.current = undefined;
+    playing.current = undefined;
+    const old = capture.current;
+    capture.current = undefined;
+    old?.probe.abort();
+    old?.mic?.abort();
     reader.stop();
   };
   const close = () => {
@@ -67,53 +96,104 @@ export function useDeviceVoice({
     setOpen(false);
     setSpoken(false);
     setTurn(undefined);
-    setListening(false);
+    setPhase('idle');
     setListenAfter(false);
     setSupported(false);
     setCaption('');
+    setRecovery('');
     setMessage('');
   };
 
-  const stopFollowUp = () => {
-    if (!automatic.current) return;
+  function interrupt() {
+    const active = capture.current;
+    if (!active) return;
     release();
-    setListening(false);
+    setListenAfter(false);
+    setPhase('idle');
     setCaption('');
-    setMessage('Microphone off.');
-  };
+    // An interrupted caption is only a suggestion in this editor. Never sync
+    // unfinished speech, or turn the user's newer typing into a replacement.
+    const words = active.final || active.caption;
+    setRecovery(words);
+    setMessage(words ? 'Microphone off. Insert or discard these words.' : 'Microphone off.');
+  }
 
-  // Playback, submit and device availability all finish asynchronously. Use
-  // the latest committed editor state before starting or continuing a mic.
-  const latest = useRef({ listenAfter, allowFollowUp, operations, history });
+  // A tab switch can deliver blur and visibilitychange in the same batch.
+  // Keep interrupted words only in the editor that owns them.
+  function suspend() {
+    if (capture.current) interrupt();
+    if (!recovered.current) return close();
+    release();
+    setTurn(undefined);
+    setListenAfter(false);
+  }
+
+  function typing() {
+    editCount.current++;
+    if (turn || playing.current) setListenAfter(false);
+    interrupt();
+  }
+
   const mayListen = (reply: FinishedReply) => {
     const current = latest.current;
-    return (
-      current.listenAfter &&
-      current.allowFollowUp &&
-      document.hasFocus() &&
-      panel.current?.isConnected &&
-      visible() &&
-      reader.getSnapshot().phase === 'idle' &&
-      canFollowReply(reply, current.operations, current.history)
-    );
+    return current.listenAfter && current.allowFollowUp && !current.historyError &&
+      reader.getSnapshot().phase === 'idle' && canFollowReply(reply, current.operations, current.history);
   };
+
+  function currentInput(active: Capture) {
+    if (capture.current !== active) return false;
+    const current = latest.current;
+    if (current.scope !== active.scope || current.blocked || !visible()) {
+      if (current.scope !== active.scope) close();
+      else suspend();
+      return false;
+    }
+    const here = current.draft.selection();
+    if (!here || active.anchor.text !== here.text ||
+        active.anchor.start !== here.start || active.anchor.end !== here.end ||
+        (active.followUp && !mayListen(active.followUp))) {
+      interrupt();
+      return false;
+    }
+    return true;
+  }
+
   useLayoutEffect(() => {
-    latest.current = { listenAfter, allowFollowUp, operations, history };
-    if (blocked && open) close();
-    else if (automatic.current && !mayListen(automatic.current)) stopFollowUp();
+    const changed = latest.current.scope !== scope;
+    latest.current = { scope, draft, listenAfter, allowFollowUp, operations, history, historyError, blocked };
+    if (open && changed) close();
+    else if (open && blocked) {
+      if (capture.current || !recovered.current) suspend();
+    } else if (capture.current) currentInput(capture.current);
+
+    const reply = playing.current;
+    if (!reply) return;
+    const state = reader.getSnapshot();
+    if (state.messageId !== reply.id || state.phase === 'idle' || state.phase === 'error') {
+      playing.current = undefined;
+    } else if (historyError || !unchangedReply(reply, operations, history)) {
+      release();
+      setListenAfter(false);
+      setMessage('Reply changed. Check the chat before continuing.');
+    }
   });
   useLayoutEffect(() => {
     if (handoff) handoff.current = undefined;
     return release;
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const hidden = () => {
-      if (!visible()) close();
+      if (!visible()) suspend();
     };
     const blurred = () => {
       setListenAfter(false);
-      stopFollowUp();
+      if (capture.current) interrupt();
+      else {
+        release();
+        setTurn(undefined);
+        if (!recovery) setMessage('Microphone off.');
+      }
     };
     const observer = new MutationObserver(hidden);
     for (let node: HTMLElement | null = panel.current; node; node = node.parentElement)
@@ -121,83 +201,115 @@ export function useDeviceVoice({
     document.addEventListener('visibilitychange', hidden);
     document.addEventListener('focusin', hidden);
     window.addEventListener('blur', blurred);
-    window.addEventListener('pagehide', close);
+    window.addEventListener('pagehide', suspend);
     return () => {
       observer.disconnect();
       document.removeEventListener('visibilitychange', hidden);
       document.removeEventListener('focusin', hidden);
       window.removeEventListener('blur', blurred);
-      window.removeEventListener('pagehide', close);
+      window.removeEventListener('pagehide', suspend);
     };
-  }, [open]);
+  }, [open, recovery]);
+
+  function putWords(anchor: SpeechSelection, words: string) {
+    const result = latest.current.draft.insert(anchor, words);
+    if (result === 'full' || result === 'changed') {
+      setRecovery(words);
+      setMessage(result === 'full' ? 'Draft full. Make room or copy these words.' : 'Draft changed. Review these words.');
+      return;
+    }
+    setRecovery('');
+    setMessage(result === 'unsaved'
+      ? 'Words added. Copy your draft before leaving. Saving failed.'
+      : 'Review your words.');
+  }
+
   const talk = async (readReplies = true, followUp?: FinishedReply) => {
-    if (blocked || !visible() || (followUp && !mayListen(followUp))) return;
-    if (listening) {
-      if (mic.current) mic.current.stop();
+    if (recovered.current || latest.current.blocked || !visible() || (followUp && !mayListen(followUp))) return;
+    if (capture.current) {
+      if (followUp) return;
+      if (capture.current.mic) capture.current.mic.stop();
       else close();
       return;
     }
+    const anchor = latest.current.draft.selection();
+    if (!anchor) return;
     release();
-    automatic.current = followUp;
-    const run = generation.current;
+    const active: Capture = {
+      scope: latest.current.scope, anchor, probe: new AbortController(), followUp, caption: '', final: '',
+    };
+    capture.current = active;
     setOpen(true);
     setSpoken(spoken || readReplies);
     setTurn(undefined);
-    setListening(true);
+    setPhase('starting');
     setCaption('');
+    setRecovery('');
     setMessage('Checking this device…');
-    const input = await localDictation();
-    if (run !== generation.current || !visible() || (followUp && !mayListen(followUp))) {
+    const input = await localDictation(undefined, active.probe.signal);
+    if (!currentInput(active)) {
       input?.abort();
-      if (run === generation.current) close();
       return;
     }
     if (!input) {
-      automatic.current = undefined;
+      capture.current = undefined;
       setSupported(false);
       setListenAfter(false);
-      setListening(false);
+      setPhase('idle');
       setMessage('Offline dictation is unavailable. Type instead.');
       return;
     }
-    let captured = '';
-    mic.current = input;
+    active.mic = input;
     setMessage('Starting microphone…');
     input.start(
-      (text) => {
-        captured = text;
+      text => {
+        if (currentInput(active)) active.final = text;
       },
-      (error) => {
-        if (run !== generation.current) return;
-        if (!visible() || (followUp && !mayListen(followUp))) {
-          close();
-          return;
-        }
-        automatic.current = undefined;
-        mic.current = undefined;
-        setListening(false);
+      error => {
+        if (!currentInput(active)) return;
+        capture.current = undefined;
+        setPhase('idle');
         setCaption('');
         if (error) setListenAfter(false);
-        if (captured && !append(captured)) {
-          setMessage('Could not keep the full draft. Copy your words before leaving. ' + captured);
-          return;
-        }
-        setMessage(
-          error ||
-            (captured
-              ? 'Review your words. Drafts sync with Nova.'
-              : 'No speech heard. Try again.')
-        );
+        if (active.final) putWords(active.anchor, active.final);
+        else if (active.caption) {
+          setRecovery(active.caption);
+          setMessage('Microphone off. Insert or discard these words.');
+        } else setMessage(error || 'No speech heard. Try again.');
       },
       {
         onAudio: () => {
+          if (!currentInput(active)) return;
+          setPhase('recording');
           setSupported(true);
           setMessage('Listening…');
         },
-        onWords: setCaption,
+        onWords: words => {
+          if (!currentInput(active)) return;
+          active.caption = words;
+          setCaption(words);
+        },
       }
     );
   };
+
+  function end() {
+    if (recovered.current) return;
+    const active = capture.current;
+    if (active && !currentInput(active)) return;
+    if (active?.final) {
+      release();
+      setPhase('idle');
+      setCaption('');
+      const result = latest.current.draft.insert(active.anchor, active.final);
+      if (result === 'changed' || result === 'full') {
+        setRecovery(active.final);
+        setMessage('Microphone off. Copy these words before leaving.');
+        return;
+      }
+    }
+    close();
+  }
 
   useEffect(() => {
     if (!turn) return;
@@ -211,7 +323,7 @@ export function useDeviceVoice({
     return () => clearTimeout(timer);
   }, [turn]);
   useEffect(() => {
-    if (blocked || !open || !turn || !visible() || Date.now() >= turn.expires) return;
+    if (blocked || historyError || !open || !turn || !visible() || Date.now() >= turn.expires) return;
     const operation = operations.find((op) => op.id === turn.operationId);
     if (operation?.state === 'failed' || operation?.state === 'cancelled' || operation?.cancelRequested) {
       setTurn(undefined);
@@ -223,16 +335,21 @@ export function useDeviceVoice({
     setTurn(undefined);
     const id = reply.novaId ?? reply.id;
     const run = generation.current;
-    reader.start(id, reply.authoredText ?? reply.text, () => {
-      if (run === generation.current) void talk(true, { turn, id, textHash: reply.textHash });
+    const content = reply.authoredText ?? reply.text;
+    const finished = { turn, id, textHash: reply.textHash, content };
+    playing.current = finished;
+    const edits = editCount.current;
+    reader.start(id, content, () => {
+      playing.current = undefined;
+      if (run === generation.current && edits === editCount.current) void talk(true, finished);
     });
-  }, [turn, open, history, operations, reader, blocked]);
+  }, [turn, open, history, operations, reader, blocked, historyError]);
 
   // New chats replace their editor after the owner sends the first message.
   // Keep the mic choice only with that receipt, never in persistent storage.
   const submitGeneration = generation.current;
   const submitted = (result: AssistantOperation) => {
-    if (!open || !result?.id || generation.current !== submitGeneration || blocked || !visible()) return;
+    if (!open || recovered.current || !result?.id || generation.current !== submitGeneration || blocked || !visible()) return;
     if (!spoken) {
       close();
       return;
@@ -240,9 +357,12 @@ export function useDeviceVoice({
     // A second typed send can interrupt an earlier spoken answer.
     generation.current++;
     reader.stop();
+    setRecovery('');
+    const { nativeId, nativeKey, connectionGeneration, nativeRunId } = result;
     const next = {
       conversationId: result.conversationId,
       operationId: result.id,
+      origin: { nativeId, nativeKey, connectionGeneration, nativeRunId },
       expires: Date.now() + 180000,
       listenAfter: supported ? latest.current.listenAfter : undefined,
     };
@@ -254,39 +374,25 @@ export function useDeviceVoice({
     open,
     spoken,
     listening,
-    close,
+    close: end,
+    typing,
+    reviewing: !!recovery,
     talk,
     submitted,
-    panel: !open ? playback : (
-      <div ref={panel} className="device-voice" role="group" aria-label="Device voice">
-        {playback || <div>
-          <strong>{spoken ? 'Replies aloud' : 'Device dictation'}</strong>
-          <span role="status">
-            {message || (turn ? 'Waiting for this reply…' : 'Talk or type to continue.')}
-          </span>
-          {caption && (
-            <span className="device-voice-caption" aria-live="off" dir="auto">
-              {caption}
-            </span>
-          )}
-        </div>}
-        <button type="button" autoFocus={listening} className="compact-action" onClick={() => void talk(spoken)}>
-          {listening ? 'Done' : 'Talk'}
-        </button>
-        <button type="button" className="text-button" title="End voice and keep the draft" onClick={close}>
-          End
-        </button>
-        {spoken && supported && (
-          <label className="device-voice-follow">
-            <input
-              type="checkbox"
-              checked={listenAfter}
-              onChange={(event) => setListenAfter(event.target.checked)}
-            />
-            Listen after each reply
-          </label>
-        )}
-      </div>
+    panel: !open || blocked ? playback : (
+      <DeviceVoiceBar panel={panel} spoken={spoken} playback={playback} listening={listening}
+        recording={phase === 'recording'} message={message || (turn ? 'Waiting for this reply…' : 'Talk or type to continue.')}
+        caption={caption} recovery={recovery} listenAfter={listenAfter}
+        showFollowUp={spoken && supported} onFollowUp={setListenAfter}
+        onTalk={() => void talk(spoken)} onEnd={end}
+        onInsert={() => {
+          const anchor = draft.selection();
+          if (anchor && visible()) putWords(anchor, recovery);
+        }}
+        onDiscard={() => {
+          setRecovery('');
+          setMessage('Microphone off.');
+        }} />
     ),
   };
 }

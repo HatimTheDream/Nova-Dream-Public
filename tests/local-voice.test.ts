@@ -203,6 +203,23 @@ test('an uninstalled language is unavailable without download or a microphone re
   assert.equal(f.mic().starts, 0);
 });
 
+test('leaving during a language check retires that probe before the browser answers', async t => {
+  let resolve!: (value: string) => void;
+  const f = recognition(t, new Promise<string>(done => { resolve = done; }));
+  const controller = new AbortController();
+  const request = localDictation('en-US', controller.signal);
+  controller.abort();
+  assert.equal(await request, undefined);
+  resolve('available');
+  await tick();
+  assert.equal(f.mic().starts, 0);
+  assert.equal(await localDictation('en-US', controller.signal), undefined);
+  assert.equal(f.checks.length, 1);
+  assert.ok(await localDictation('en-US'));
+  assert.equal(f.checks.length, 2);
+  assert.equal(f.mic().starts, 0);
+});
+
 test('late local availability is retired before it can start dictation', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let ready!: (value: string) => void;

@@ -1,58 +1,188 @@
-.device-voice {
+/* The panel shares the composer edges and remains a single control group. */
+:root .assistant-workspace .device-voice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
-  padding: 6px 10px;
-  background: color-mix(in srgb, var(--soft-gold) 42%, var(--surface));
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: color-mix(in srgb, var(--soft-gold) 40%, var(--surface));
   border-radius: 18px 18px 0 0;
   border: var(--surface-border);
   border-bottom: 0;
+  font-size: var(--text-secondary);
+  line-height: var(--leading-secondary);
+  color: var(--text);
 }
 .assistant-workspace .device-voice + .composer {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
 .device-voice > div {
-  flex: 1 1 166px;
+  flex: 1 1 132px;
   min-width: 0;
 }
 .device-voice strong,
 .device-voice-caption,
 .device-voice [role='status'] {
   display: block;
-  font-size: 14px;
-}
-.device-voice [role='status'],
-.device-voice-caption {
-  max-height: 5em;
-  overflow: auto;
+  font-size: inherit;
   overflow-wrap: anywhere;
 }
 .device-voice [role='status'] {
   color: var(--muted);
 }
-:root .device-voice > button {
-  flex: none;
+.device-voice-caption, .voice-recovery > span {
+  display: block;
+  max-height: 5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+:root .device-voice > button,
+:root .device-voice .voice-recovery button {
   align-self: center;
-  min-height: 44px;
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: var(--button-min-height);
   min-width: 44px;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--type-control);
+  line-height: var(--leading-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: var(--control-radius);
+  box-shadow: none;
+  border: 1px solid transparent;
+  --button-depth: 0px;
+  --button-shadow-depth: 0px;
+}
+:root .device-voice .compact-action {
+  background: var(--action);
+  color: var(--action-ink);
+  font-weight: 650;
+}
+:root .device-voice .text-button { background: transparent; color: var(--text); }
+:root .device-voice .text-button:hover { background: var(--surface); }
+:root .device-voice .compact-action:hover { background: color-mix(in srgb, var(--action) 80%, var(--soft-gold)); }
+.device-voice .voice-indicator {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.voice-indicator > div { min-width: 0; }
+.device-voice .voice-symbol {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+}
+.device-voice[data-recording] .voice-symbol { color: var(--action-ink); background: var(--action); }
+:root .device-voice .voice-end {
+  height: 44px;
+  width: 44px;
+  padding: 0;
+  color: var(--muted);
+}
+:root .device-voice .read-aloud-controls {
+  font-size: var(--text-secondary);
+  flex: 1 1 186px;
+  flex-wrap: wrap;
+}
+:root .device-voice .read-aloud-controls .text-button,
+:root .device-voice .read-aloud-controls .icon-button {
+  min-height: 44px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  box-shadow: none;
+  font-size: var(--type-control);
+}
+:root .device-voice .read-aloud-controls > span[role=status] { flex-basis: 62px; }
+.device-voice-caption {
+  flex: 1 0 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border-radius: var(--control-radius);
+  font-size: var(--text-body);
 }
 .device-voice > .device-voice-follow {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  font-size: 14px;
+  gap: var(--space-2);
+  min-height: var(--button-min-height);
+  font-size: inherit;
   cursor: pointer;
 }
-.device-voice-follow input {
-  flex: none;
-  width: 20px;
-  min-height: 20px;
-  height: 20px;
+:root .device-voice-follow input[type=checkbox] {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--muted);
+  padding: 3px;
+  border-radius: 16px;
+  box-shadow: none;
+  background: var(--surface);
+  cursor: pointer;
+  width: 38px;
+  height: 23px;
+  min-height: 23px;
   margin: 0;
-  padding: 0;
-  accent-color: rgb(var(--accent-rgb));
+  flex: none;
+}
+:root .device-voice-follow input::before {
+  content: "";
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+:root .device-voice-follow input:checked {
+  justify-content: flex-end;
+  background: var(--action);
+  border-color: transparent;
+}
+:root .device-voice-follow input:checked::before { background: var(--action-ink); }
+:root .device-voice :is(button,input,span):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  :root .device-voice-follow input[type=checkbox] { appearance: auto; }
+  :root .device-voice-follow input::before { display: none; }
+}
+.device-voice > .voice-recovery { flex-basis: 100%; }
+.voice-recovery > span {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  white-space: pre-wrap;
+}
+.voice-recovery > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+:root .assistant-workspace .conversation:has(.device-voice) {
+  min-height: 0;
+  overflow-y: auto;
+}
+:root .assistant-workspace .conversation:has(.device-voice) .conversation-scroll-region {
+  min-height: 72px;
+}
+/* Make room for both recovery and the draft toolbar on short phones. */
+@media (max-height: 780px) {
+  :root .assistant-workspace .device-voice + .composer > textarea {
+    max-height: clamp(60px, calc(100dvh - 600px), 145px);
+  }
 }

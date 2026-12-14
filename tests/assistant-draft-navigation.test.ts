@@ -39,6 +39,7 @@ const hooks = registerHooks({
 const { useRetained, retainedWindowId } = await import('../apps/client/src/useWorkspace');
 const { useAssistant } = await import('../apps/client/src/useAssistant');
 const { Assistant } = await import('../apps/client/src/Assistant');
+const { DeviceVoiceBar } = await import('../apps/client/src/DeviceVoiceBar');
 hooks.deregister();
 
 function fixture(t: any) {
@@ -283,9 +284,18 @@ test('a spoken reply handoff keeps one Send action and End preserves the typed d
   branch.props.voiceHandoff.current = { conversationId: 'original', operationId: 'op', expires: Date.now() + 60000, listenAfter: true };
   const renderEditor = f.renderer(() => (branch.type as any)(branch.props));
   const nodes = (node: any): any[] => Array.isArray(node) ? node.flatMap(nodes) : node?.props ? [node, ...nodes(node.props.children)] : [];
-  const render = () => { branch = renderBranch(); return nodes(renderEditor()); };
+  const render = () => {
+    branch = renderBranch();
+    const editor = nodes(renderEditor());
+    const bar = editor.find(node => node.type === DeviceVoiceBar);
+    return bar ? [...editor, ...nodes(f.renderer(() => DeviceVoiceBar(bar.props))())] : editor;
+  };
   let view = render();
-  const buttons = (label: string) => view.filter(n => n.type === 'button' && (n.props['aria-label'] ?? n.props.children) === label);
+  const buttons = (label: string) => view.filter(node => {
+    if (node.type !== 'button') return false;
+    const children = [node.props.children].flat().filter(child => typeof child === 'string').join('');
+    return (node.props['aria-label'] ?? children) === label;
+  });
   const field = () => view.find(n => n.props.id === 'assistant-draft');
   assert.equal(buttons('Talk').length, 1);
   assert.equal(buttons('Dictate a message').length, 0);
