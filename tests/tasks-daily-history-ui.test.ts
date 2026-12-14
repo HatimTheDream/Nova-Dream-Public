@@ -97,7 +97,7 @@ test('a completed-today row remains in its group and row position with a reversi
   tree = f.hooks.render(f.props); assert.deepEqual(titles(), before);
   const checkbox = elements(tree).find(n => n.type === 'button' && n.props['aria-label'] === 'Reopen ordinary')!;
   assert.equal(checkbox.props['aria-pressed'], true); checkbox.props.onClick(); assert.equal(f.changed.at(-1)!.status, 'open');
-  assert.match(renderToStaticMarkup(tree), /1 open · 1 done/);
+  assert.match(renderToStaticMarkup(tree), /1 left · 1 done/);
 });
 
 test('skipping a routine remains distinct from completion and reopens the original occurrence', () => {
@@ -108,7 +108,9 @@ test('skipping a routine remains distinct from completion and reopens the origin
   const skip = elements(tree).find(n => n.type === 'button' && n.props['aria-label'] === 'Reopen skipped current-daily');
   assert.ok(skip);
   assert.equal(skip.props['aria-pressed'], undefined);
-  assert.match(renderToStaticMarkup(tree), /0 done · 1 skipped/);
+  const markup = renderToStaticMarkup(tree);
+  assert.match(markup, />1 skipped</);
+  assert.doesNotMatch(markup, /\d+ done/);
   skip.props.onClick();
   assert.deepEqual(f.changed, [{ task, status: 'open' }]);
 });
@@ -264,11 +266,14 @@ test('a page move preserves hidden and routine slots and never replays a previou
   f.snapshot.taskState!.orders = [{ date: '2026-10-19', timezone: 'UTC', revision: 2, taskIds }];
   f.hooks.render(f.props);
   const todos = f.hooks.groups.get('daily-tasks')!;
-  assert.equal(todos.ids.length, 49);
+  // Routines have their own page and never consume a To-Do slot.
+  assert.equal(todos.ids.length, 50);
+  assert.deepEqual(f.hooks.groups.get('daily-routines')!.ids, ['current-daily']);
   const next = [...todos.ids].reverse();
   await todos.save(next);
   const kept = [...f.hooks.storage.values()][0] as { command: { taskIds: string[] } };
-  assert.deepEqual(kept.command.taskIds, [next[0], 'current-daily', ...next.slice(1), ...taskIds.slice(50)]);
+  assert.deepEqual(kept.command.taskIds, [next[0], 'current-daily', ...next.slice(1), ...taskIds.slice(51)]);
+  assert.equal(new Set(kept.command.taskIds).size, taskIds.length);
   f.snapshot.epoch = 'replacement';
   const result = renderToStaticMarkup(f.hooks.render(f.props));
   assert.match(result, /previous workspace/);

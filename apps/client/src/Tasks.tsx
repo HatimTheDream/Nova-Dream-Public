@@ -12,7 +12,7 @@ import { syncTaskSubtasks } from '../../../packages/domain/task-subtasks';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Entity, Snapshot, Task } from '../../../packages/domain/contracts';
 import { dayInZone, nextDay, nextScheduled, statusNames, type Routine } from '../../../packages/domain/tasks';
-import { orderTaskView, taskDateLabel, taskSearch, cadenceGroup, cadenceGroups, isDailyOccurrence, taskPresentationContext, taskDestinations, type TaskDestination, type TaskSort } from '../../../packages/domain/task-presentation';
+import { orderTaskView, taskDateLabel, taskSearch, cadenceGroup, cadenceGroups, isDailyOccurrence, isHistoricalDailyOccurrence, taskPresentationContext, taskDestinations, type TaskDestination, type TaskSort } from '../../../packages/domain/task-presentation';
 import { ArrowDown, ArrowUp, Sparkles, CalendarDays, Check, ChevronDown, Clock3, ContentIcon, Copy, List,
   MoreHorizontal, Plus, RefreshCw, RotateCcw, Search, Target, Trash2, X } from './icons';
 import { Empty } from './ui';
@@ -21,7 +21,10 @@ import type { useTaskActions } from './useTaskActions';
 import { useDailyOrder } from './useDailyOrder';
 import { usePlanningClock } from './usePlanningClock';
 import { TaskOccurrenceDetails } from './TaskOccurrenceDetails';
-import { orderDailyHistory, selectTaskList, taskProgressLabel, type TaskListScope } from './task-list-view';
+import { orderDailyHistory, selectTaskList, type TaskListScope } from './task-list-view';
+import { TodayList } from './TodayList';
+import { allVisible, selectedRows, todayLists } from './today-list';
+import { NovaAppMark } from './AppIcon';
 import { useReorder } from './useReorder';
 import { useTaskCalendar } from './useTaskCalendar';
 import type { CalendarTaskRow } from './task-calendar-rows';
@@ -36,7 +39,7 @@ const headingDate = new Intl.DateTimeFormat('en', { weekday: 'long', month: 'sho
 type NewRoutineDraft = Entity<Routine> & { quickSource?: { id: string; title: string } };
 type Props = { askNova?: (source: TaskChatSource) => void; openCalendar: () => void; routineTarget: { id: string; nonce: string } | null; clearRoutineTarget: () => void; snapshot: Snapshot; newTask: (defaults?: Partial<Task>) => void; editTask: (task: Entity<Task>) => void; changeStatus: (task: Entity<Task>, status: Task['status']) => void; refresh: () => Promise<void>; actions: ReturnType<typeof useTaskActions> };
 export function TaskEmptyState({ destination, searching, filtered, calendarStatus, clearFilters }: { destination: string; searching: boolean; filtered: boolean; calendarStatus: 'loading' | 'unavailable' | 'ready'; clearFilters: () => void }) {
-  const title = searching ? 'No Saved Tasks Match Your Search.' : filtered ? 'No Tasks Match These Filters.' : destination === 'Trash' ? 'Trash Is Empty.' : destination === 'Completed Tasks' ? 'No Completed Tasks Yet.' : destination === 'Daily History' ? 'No Past Daily Occurrences Yet.' : destination === 'Daily Routines' ? 'No Daily Tasks For Today.' : destination === 'To-Do' ? 'No To-Dos For Today.' : "Make Room For What's Ahead.";
+  const title = searching ? 'No Saved Tasks Match Your Search.' : filtered ? 'No Tasks Match These Filters.' : destination === 'Today' ? calendarStatus === 'ready' ? 'Nothing planned for today.' : 'No saved tasks for today.' : destination === 'Trash' ? 'Trash Is Empty.' : destination === 'Completed Tasks' ? 'No Completed Tasks Yet.' : destination === 'Daily History' ? 'No Past Daily Occurrences Yet.' : destination === 'Daily Routines' ? 'No Daily Tasks For Today.' : destination === 'To-Do' ? 'No To-Dos For Today.' : "Make Room For What's Ahead.";
   const description = calendarStatus === 'loading' ? 'Calendar items are still loading.' : calendarStatus === 'unavailable' ? 'Calendar items could not be checked. Your saved tasks are available.' : searching || filtered ? 'Try another search or clear the filters.' : destination === 'Trash' ? 'Tasks you move to Trash will appear here.' : destination === 'Completed Tasks' ? 'Tasks and calendar events you complete will appear here.' : destination === 'Daily History' ? 'Past daily occurrences keep their original dates and saved status here.' : destination === 'Daily Routines' ? 'Daily repeating tasks appear here when scheduled. Past occurrences remain in Daily History.' : 'Add a task to plan what comes next.';
   return <div role="status"><Empty title={title} action={(searching || filtered) ? <button type="button" onClick={clearFilters}>Clear Search And Filters</button> : undefined}>{description}</Empty></div>;
 }
@@ -57,7 +60,11 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
   const [trash, setTrash] = useState(false), [dailyHistory, setDailyHistory] = useState(() => readLocal<string>('e3:task-view') === 'Daily History'), [calendarError, setCalendarError] = useState('');
   const [project, setProject] = useState('all'), [query, setQuery] = useState(''), [priority, setPriority] = useState('all'), [status, setStatus] = useState('all');
   const searchInput = useRef<HTMLInputElement>(null);
-  const [sort, setSort] = useState<TaskSort>('planned'), [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]), [limit, setLimit] = useState(50);
+  const [sort, setSort] = useState<TaskSort>('planned');
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState(new Map<string, number>());
+  const [hidden, setHidden] = useState(allVisible);
+  const [limit, setLimit] = useState(50);
   const [expandedTasks, setExpandedTasks] = useState<string[]>([]);
   const toggleSubtasks = (id: string) => setExpandedTasks(current => current.includes(id) ? current.filter(key => key !== id) : [...current, id]);
   const disclosure = (id: string, title: string, checklist: Task['checklist'], inMenu = false) => (
@@ -84,18 +91,43 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
   const eligible = selectTaskList(snapshot, scope, today, presentation);
   const daily = useDailyOrder(snapshot, today, refresh, presentation);
   const available = new Set(daily.ids);
-  const canOrder = view === 'Today' && sort === 'planned' && !daily.kept && !daily.busy && !busy
+  const canOrder = view === 'Today' && !selecting && sort === 'planned' && !daily.kept && !daily.busy && !busy
     && !query.trim() && !trash && !dailyHistory && eligible.every(t => available.has(t.id));
   const rows = dailyHistory && !trash && sort === 'planned' ? orderDailyHistory(eligible, presentation) : orderTaskView(eligible, view === 'Completed' && sort === 'planned' ? 'newest' : sort, view === 'Today' && !dailyHistory && !trash ? daily.ids : []);
-  const shown = rows.slice(0, limit);
+  const todayBoard = !query.trim() && !trash && !dailyHistory && view === 'Today';
+  const calendarEnabled = !trash && !dailyHistory && (todayBoard || view === 'Scheduled' || !!query.trim());
+  const [calendarOffset, setCalendarOffset] = useState(0);
+  const calendarFrom = view === 'Scheduled' ? addDays(today, calendarOffset * 60) : today;
+  const calendar = useTaskCalendar(snapshot, calendarFrom, calendarEnabled);
+  const completion = useCalendarCompletion(snapshot, refresh);
+  const matchesEvent = (row: CalendarTaskRow) => (project === 'all' || (row.projectId ?? '') === project) && priority === 'all' && (status === 'all' || (completion.value(calendarCompletionTarget(row.event)).done ? status === 'done' : status === 'open')) && (!query.trim() || taskSearch({ title: row.event.title, notes: row.event.notes ?? '', planned: '', due: '', status: 'open' }, query));
+  const page = todayBoard ? rows : rows.slice(0, limit);
+  // A linked calendar event must not reappear when the task is temporarily hidden.
+  const taskIds = new Set(page.map(task => task.id));
+  const calendarRows = calendar.rows.filter(row => matchesEvent(row) && !(row.event.taskId && taskIds.has(row.event.taskId)) && (view !== 'Today' || query.trim() || row.date <= today && row.last >= today));
   const dailyIds = new Set(rows.filter(task => isDailyOccurrence(task, presentation)).map(task => task.id));
-  const todos = useTaskGroupOrder('daily-tasks', shown.filter(t => !dailyIds.has(t.id)), daily, canOrder);
-  const recurring = useTaskGroupOrder('daily-routines', shown.filter(t => dailyIds.has(t.id)), daily, canOrder);
-  const selectedTasks = rows.filter(t => selected.includes(t.id));
+  const day = todayBoard ? todayLists(rows, dailyIds, calendarRows,
+    row => completion.value(calendarCompletionTarget(row.event)).done,
+    status === 'all' ? hidden : allVisible, limit) : undefined;
+  const todos = useTaskGroupOrder('daily-tasks', day?.todos.tasks ?? [], daily, canOrder);
+  const recurring = useTaskGroupOrder('daily-routines', day?.routines.tasks ?? [], daily, canOrder);
+  const shown = day ? [...todos.tasks, ...recurring.tasks] : page;
+
+  // Restrict dispatch synchronously. Prune the stored choice too, so a later
+  // page, refresh or filter cannot silently restore a hidden selection.
+  const selectedTasks = selectedRows(shown, selected);
+  useEffect(() => {
+    if (selectedTasks.length !== selected.size)
+      setSelected(new Map(selectedTasks.map(task => [task.id, task.revision])));
+  }, [selectedTasks, selected]);
+  const cancelSelection = () => {
+    setSelecting(false);
+    setSelected(new Map());
+  };
   const routines = (snapshot.routines ?? []).filter(r => status === 'all' && (project === 'all' || (r.value.projectId ?? '') === project) && (priority === 'all' || r.value.priority === priority) && (!query.trim() || taskSearch({ ...r.value, status: 'open', planned: '', due: '' }, query, snapshot.projects.find(p => p.id === r.value.projectId)?.value.name)));
-  const resetSelection = () => { setSelected([]); setLimit(50); };
-  const chooseView = (next: TaskDestination) => { setView(next); setTrash(false); setDailyHistory(false); saveLocal('e3:task-view', next); setSelected([]); setSelecting(false); setLimit(50); };
-  const openDailyHistory = () => { setDailyHistory(true); saveLocal('e3:task-view', 'Daily History'); setTrash(false); setSelected([]); setSelecting(false); setLimit(50); };
+  const resetSelection = () => { setSelected(new Map()); setLimit(50); };
+  const chooseView = (next: TaskDestination) => { setView(next); setTrash(false); setDailyHistory(false); saveLocal('e3:task-view', next); cancelSelection(); setHidden(allVisible); setLimit(50); };
+  const openDailyHistory = () => { setDailyHistory(true); saveLocal('e3:task-view', 'Daily History'); setTrash(false); cancelSelection(); setHidden(allVisible); setLimit(50); };
   const planDefaults = (): Partial<Task> => ({ projectId: project === 'all' || !project || projectIsDeleted(snapshot, project) ? null : project, planned: view === 'Today' ? today : view === 'Scheduled' ? tomorrow : '', bucket: 'capture', timezone: snapshot.layout.value.timezone });
   const update = (task: Entity<Task>, patch: Partial<Task>, label: string) => actions.run([{ task, value: { ...task.value, ...patch } }], label);
   const plan = (task: Entity<Task>, date: string) => update(task, { planned: date, ...(!date ? { plannedTime: '', bucket: 'anytime' as const } : {}) }, date ? `Planned for ${taskDateLabel(date, today).toLowerCase()}` : 'Moved to Anytime');
@@ -112,11 +144,13 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
     if (keptRepeat?.quickSource?.id === quick.id && keptRepeat.quickSource.title === quick.title) { setRoutine(keptRepeat); return; }
     await actions.run([{ task, value: task.value }], 'Task added');
   };
+  const canUnplan = (task: Entity<Task>) => task.value.status === 'open' && !isHistoricalDailyOccurrence(task, presentation);
+  const canMoveAnytime = selectedTasks.every(canUnplan);
   const batch = async (action: string) => {
+    if (!selectedTasks.length || selectedTasks.length > 500 || (action === 'anytime' && !canMoveAnytime)) return;
     const patch: Partial<Task> = action === 'complete' ? { status: 'done' } : action === 'reopen' ? { status: 'open' } : action === 'today' ? { planned: today } : action === 'tomorrow' ? { planned: tomorrow } : action === 'anytime' ? { planned: '', plannedTime: '', bucket: 'anytime' } : action === 'high' ? { priority: 'high' } : action === 'trash' ? { trashed: true } : { trashed: false };
-    await actions.run(selectedTasks.map(task => ({ task, value: { ...task.value, ...patch } })), `${selectedTasks.length} tasks updated`); setSelected([]);
+    await actions.run(selectedTasks.map(task => ({ task, value: { ...task.value, ...patch } })), `${selectedTasks.length} ${selectedTasks.length === 1 ? 'task' : 'tasks'} updated`); setSelected(new Map());
   };
-  const todayBoard = !query.trim() && !trash && !dailyHistory && view === 'Today';
   const renderTask = (item: Entity<Task>) => {
         const reorder = dailyIds.has(item.id) ? recurring : todos;
         const index = reorder.order.indexOf(item.id);
@@ -126,10 +160,25 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
         const source = askNova && captureTask(snapshot, item);
         const inline = !!t.checklist?.length || expandedTasks.includes(item.id);
         const subtasks = disclosure(item.id, t.title, t.checklist, !inline);
-        return <article className={`daily-task ${skipped ? 'skipped' : finished ? 'completed' : ''} ${selected.includes(item.id) ? 'task-selected' : ''}`} key={item.id} data-reorder-group={reorder.group} data-reorder-item={item.id}>
-          <div className="task-row">{selecting ? <label className="task-select"><input type="checkbox" aria-label={`Select ${t.title}`} checked={selected.includes(item.id)} onChange={e => setSelected(e.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id))}/></label> : t.trashed ? <Trash2 size={19}/> : <button className={`check-button ${t.status === 'done' ? 'checked' : ''}`} disabled={busy} aria-pressed={skipped ? undefined : finished} aria-label={`${skipped ? 'Reopen skipped' : finished ? 'Reopen' : 'Complete'} ${t.title}`} onClick={() => changeStatus(item, finished ? 'open' : 'done')}>{skipped ? '−' : finished && <Check size={16}/>}</button>}
+        const checked = selected.get(item.id) === item.revision;
+        return <article className={`daily-task ${skipped ? 'skipped' : finished ? 'completed' : ''} ${checked ? 'task-selected' : ''}`} key={item.id} data-reorder-group={reorder.group} data-reorder-item={item.id}>
+          {selecting ? (
+            <label className="choose-task">
+              <input type="checkbox" aria-label={`Select ${t.title}`} checked={checked} disabled={busy}
+                aria-describedby={occurrence ? 'occurrence-' + item.id : undefined}
+                onChange={() => {
+                  const next = new Map(selected);
+                  if (checked) next.delete(item.id);
+                  else next.set(item.id, item.revision);
+                  setSelected(next);
+                }}/>
+              <span>{t.title}{occurrence && <span id={'occurrence-' + item.id}>
+                <TaskOccurrenceDetails occurrence={occurrence} status={t.status}/>
+              </span>}</span>
+            </label>
+          ) : <div className="task-row">{t.trashed ? <Trash2 size={19}/> : <button className={`check-button ${t.status === 'done' ? 'checked' : ''}`} disabled={busy} aria-pressed={skipped ? undefined : finished} aria-label={`${skipped ? 'Reopen skipped' : finished ? 'Reopen' : 'Complete'} ${t.title}`} onClick={() => changeStatus(item, finished ? 'open' : 'done')}>{skipped ? '−' : finished && <Check size={16}/>}</button>}
           <button className="task-open" title={t.title} aria-keyshortcuts={movable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} {...(movable ? reorder.bind(item.id) : {})} onKeyDown={e => { if (movable && e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); reorder.move(item.id, index + (e.key === 'ArrowUp' ? -1 : 1)); } }} onClick={() => { if (!reorder.suppressClick.current) editTask(item); }}><strong>{t.title}</strong>
-            {todayBoard && !finished && !dailyIds.has(item.id) && <small className="task-plan-label" data-planned={t.planned === today || undefined}>{[t.planned === today ? 'Planned' : t.planned && 'Planned ' + taskDateLabel(t.planned, today), t.due && 'Due ' + taskDateLabel(t.due, today), t.estimateMinutes ? t.estimateMinutes + ' min' : ''].filter(Boolean).join(' · ') || 'Not Planned'}</small>}
+            {todayBoard && !finished && !dailyIds.has(item.id) && <small className="task-plan-label" data-planned={t.planned === today || undefined}>{[t.status !== 'open' && statusNames[t.status], t.planned === today ? 'Planned' : t.planned && 'Planned ' + taskDateLabel(t.planned, today), t.due && 'Due ' + taskDateLabel(t.due, today), t.estimateMinutes ? t.estimateMinutes + ' min' : ''].filter(Boolean).join(' · ') || 'Not Planned'}</small>}
             {occurrence && (todayBoard && dailyIds.has(item.id) && occurrence.date === today && occurrence.timezone === snapshot.layout.value.timezone
               ? <small className="task-plan-label">{statusNames[t.status]} · <time dateTime={occurrence.date}>Today</time></small>
               : <TaskOccurrenceDetails occurrence={occurrence} status={t.status}/>)}
@@ -153,7 +202,7 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
                 <hr/>
                 {t.planned !== today && <button role="menuitem" disabled={busy} onClick={() => void plan(item, today)}><CalendarDays size={17}/>Plan Today</button>}
                 {t.planned !== tomorrow && <button role="menuitem" disabled={busy} onClick={() => void plan(item, tomorrow)}><CalendarDays size={17}/>Plan Tomorrow</button>}
-                {(t.planned || t.plannedTime || t.bucket !== 'anytime') && <button role="menuitem" disabled={busy} onClick={() => void plan(item, '')}><Clock3 size={17}/>Move To Anytime</button>}
+                {canUnplan(item) && (t.planned || t.plannedTime || t.bucket !== 'anytime') && <button role="menuitem" disabled={busy} onClick={() => void plan(item, '')}><Clock3 size={17}/>Move To Anytime</button>}
                 <button role="menuitem" disabled={busy} onClick={() => void update(item, { priority: t.priority === 'high' ? 'normal' : 'high' }, 'Priority updated')}><Target size={17}/>{t.priority === 'high' ? 'Normal Priority' : 'High Priority'}</button>
                 {occurrence && !finished && <button role="menuitem" disabled={busy} onClick={() => changeStatus(item, 'skipped')}><X size={17}/>Skip This Occurrence</button>}
                 <hr/>
@@ -161,17 +210,10 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
                 <button role="menuitem" className="danger-text" disabled={busy} onClick={() => void update(item, { trashed: true }, 'Moved to Trash')}><Trash2 size={17}/>Move To Trash</button>
               </>}
             </div>}
-          </ComposerMenu></div>
-          {expandedTasks.includes(item.id) && <div id={`subtasks-${item.id}`}><SubtaskFields key={item.id} inline owner={item.id} value={t} snapshot={snapshot} disabled={busy || !!t.trashed} change={patch => actions.run([{ task: item, value: syncTaskSubtasks({ ...t, ...patch }, t) }], 'Subtasks updated')}/></div>}
+          </ComposerMenu></div>}
+          {expandedTasks.includes(item.id) && <div hidden={selecting} id={`subtasks-${item.id}`}><SubtaskFields key={item.id} inline owner={item.id} value={t} snapshot={snapshot} disabled={busy || !!t.trashed} change={patch => actions.run([{ task: item, value: syncTaskSubtasks({ ...t, ...patch }, t) }], 'Subtasks updated')}/></div>}
         </article>;
   };
-  const [calendarOffset, setCalendarOffset] = useState(0);
-  const calendarFrom = view === 'Scheduled' ? addDays(today, calendarOffset * 60) : today;
-  const calendar = useTaskCalendar(snapshot, calendarFrom, !trash && !dailyHistory && (view !== 'Completed' || !!query.trim()));
-  const completion = useCalendarCompletion(snapshot, refresh);
-  const matchesEvent = (row: CalendarTaskRow) => (project === 'all' || (row.projectId ?? '') === project) && priority === 'all' && (status === 'all' || (completion.value(calendarCompletionTarget(row.event)).done ? status === 'done' : status === 'open')) && (!query.trim() || taskSearch({ title: row.event.title, notes: row.event.notes ?? '', planned: '', due: '', status: 'open' }, query));
-  const shownIds = new Set(shown.map(t => t.id));
-  const calendarRows = calendar.rows.filter(row => matchesEvent(row) && !(row.event.taskId && shownIds.has(row.event.taskId)) && (view !== 'Today' || query.trim() || row.date <= today && row.last >= today));
   const showCalendar = async (row: CalendarTaskRow, saved?: CalendarCompletion) => {
     try {
       const { id } = await calendarWindowIdentity();
@@ -187,25 +229,52 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
   const renderEvent = (row: CalendarTaskRow, kept?: CalendarCompletion) => {
     const target = calendarCompletionTarget(row.event), { done, saved } = completion.value(target), source = calendar.state?.sources.find(s => s.id === row.event.sourceId);
     const value: Task = { title: row.event.title, notes: row.event.notes ?? '', planned: row.date, due: '', status: done ? 'done' : 'open', checklist: saved?.checklist ?? [] };
-    return <article className={`daily-task task-calendar-row ${done ? 'completed' : ''}`} key={row.key}><div className="task-row"><button className={`check-button ${done ? 'checked' : ''}`} aria-label={`${done ? 'Reopen' : 'Complete'} ${row.event.title}`} aria-pressed={done} disabled={completion.busy} onClick={() => void completion.run({ requestId: crypto.randomUUID(), epoch: snapshot.epoch, target, generation: source?.generation ?? kept?.generation, range: kept?.range ?? calendar.state!.range, expectedRevision: saved?.revision ?? 0, done: !done })}>{done && <Check size={16}/>}</button><button className="task-open" title={row.event.title} onClick={() => void showCalendar(row, kept ?? saved)}><strong>{row.event.title}</strong><small className="task-parent-label">Calendar Event</small></button>{disclosure(row.key, row.event.title, saved?.checklist)}<span className="task-inline-note">{row.date === today ? row.event.interval.kind === 'instant' ? new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit', timeZone: snapshot.layout.value.timezone }).format(new Date(row.event.interval.start)) : 'All day' : taskDateLabel(row.date, today)}</span></div>
-      {expandedTasks.includes(row.key) && <div id={`subtasks-${row.key}`}><SubtaskFields key={row.key} inline owner={`calendar:${row.key}`} value={value} snapshot={snapshot} disabled={completion.busy} change={patch => { const next = syncTaskSubtasks({ ...value, ...patch }, value); return completion.run({ requestId: crypto.randomUUID(), epoch: snapshot.epoch, target, generation: source?.generation ?? kept?.generation, range: kept?.range ?? calendar.state!.range, expectedRevision: saved?.revision ?? 0, done: next.status === 'done', checklist: next.checklist }); }}/></div>}
+    return <article className={`daily-task task-calendar-row ${done ? 'completed' : ''}`} key={row.key}>
+      {selecting ? <div className="selection-event">
+        <CalendarDays size={18}/><span>{row.event.title}</span><small>Calendar event</small>
+      </div> : <div className="task-row"><button className={`check-button ${done ? 'checked' : ''}`} aria-label={`${done ? 'Reopen' : 'Complete'} ${row.event.title}`} aria-pressed={done} disabled={completion.busy} onClick={() => void completion.run({ requestId: crypto.randomUUID(), epoch: snapshot.epoch, target, generation: source?.generation ?? kept?.generation, range: kept?.range ?? calendar.state!.range, expectedRevision: saved?.revision ?? 0, done: !done })}>{done && <Check size={16}/>}</button><button className="task-open" title={row.event.title} onClick={() => void showCalendar(row, kept ?? saved)}><strong>{row.event.title}</strong><small className="task-parent-label">Calendar Event</small></button>{disclosure(row.key, row.event.title, saved?.checklist)}<span className="task-inline-note">{row.date === today ? row.event.interval.kind === 'instant' ? new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit', timeZone: snapshot.layout.value.timezone }).format(new Date(row.event.interval.start)) : 'All day' : taskDateLabel(row.date, today)}</span></div>}
+      {expandedTasks.includes(row.key) && <div hidden={selecting} id={`subtasks-${row.key}`}><SubtaskFields key={row.key} inline owner={`calendar:${row.key}`} value={value} snapshot={snapshot} disabled={completion.busy} change={patch => { const next = syncTaskSubtasks({ ...value, ...patch }, value); return completion.run({ requestId: crypto.randomUUID(), epoch: snapshot.epoch, target, generation: source?.generation ?? kept?.generation, range: kept?.range ?? calendar.state!.range, expectedRevision: saved?.revision ?? 0, done: next.status === 'done', checklist: next.checklist }); }}/></div>}
     </article>;
   };
-  const completedEvents = completion.records.filter(r => completion.value(r.target).done).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(record => {
-    const dates = eventDates(record.event.interval, snapshot.layout.value.timezone);
-    const row: CalendarTaskRow = { key: `${record.event.sourceId}:${record.event.id}`, event: { ...record.event, notes: '', location: '', status: 'confirmed' }, date: dates.first, last: dates.last, group: 'One-offs', localId: record.localId, originalDate: record.originalDate, projectId: record.projectId };
-    return { record, row };
-  }).filter(({ row }) => matchesEvent(row));
-  const hiddenCount = Math.max(0, rows.length - limit) + (!dailyHistory && !trash && view === 'Completed' ? Math.max(0, completedEvents.length - limit) : 0);
   const renderRoutine = (r: Entity<Routine>) => { const next = nextScheduled(r.value, dayInZone(r.value.timezone, clock)); return <article className="daily-task" key={r.id}><div className="task-row"><span className="task-kind-icon"><RefreshCw size={18}/></span><button className="task-open" title={r.value.title} aria-label={`Edit repeating task: ${r.value.title}`} onClick={() => setRoutine(r)}><strong>{r.value.title}</strong></button><span className="task-inline-note">{r.value.state === 'paused' ? 'Paused' : next ? taskDateLabel(next, today) : 'Finished'}</span></div></article>; };
-  const emptyState = (destination: string) => <TaskEmptyState destination={destination} searching={!!query.trim()} filtered={project !== 'all' || priority !== 'all' || status !== 'all'} calendarStatus={trash || dailyHistory || (view === 'Completed' && !query.trim()) ? 'ready' : calendar.error ? 'unavailable' : calendar.state ? 'ready' : 'loading'} clearFilters={() => { setQuery(''); setProject('all'); setPriority('all'); setStatus('all'); resetSelection(); }}/>;
-  const group = (title: string, children: ReactNode[], collapsible = false, progress?: string) => children.length || !collapsible ? <section className="task-group" key={title} aria-label={title}>{collapsible ? <details open><summary><ChevronDown size={15}/><h2>{title}</h2><span className="count">{children.length}</span></summary>{children}</details> : <><div className="task-group-heading"><h2 className={dailyHistory && title === 'Daily History' ? 'sr-only' : undefined}>{title}</h2><span className="count">{progress ?? children.length}</span></div>{children.length ? children : emptyState(title)}</>}</section> : null;
+  const emptyState = (destination: string) => <TaskEmptyState destination={destination} searching={!!query.trim()} filtered={project !== 'all' || priority !== 'all' || status !== 'all'} calendarStatus={!calendarEnabled ? 'ready' : calendar.error ? 'unavailable' : calendar.state ? 'ready' : 'loading'} clearFilters={() => { setQuery(''); setProject('all'); setPriority('all'); setStatus('all'); setHidden(allVisible); resetSelection(); }}/>;
+  const group = (title: string, children: ReactNode[], collapsible = false, progress?: string) => {
+    if (collapsible && !children.length) return null;
+    return <section className="task-group" key={title} aria-label={title}>
+      {collapsible && !selecting ? (
+        <details open>
+          <summary><ChevronDown size={15}/><h2>{title}</h2><span className="count">{children.length}</span></summary>
+          {children}
+        </details>
+      ) : <>
+        <div className="task-group-heading">
+          <h2 className={dailyHistory && title === 'Daily History' ? 'sr-only' : undefined}>{title}</h2>
+          <span className="count">{progress ?? children.length}</span>
+        </div>
+        {children.length ? children : emptyState(title)}
+      </>}
+    </section>;
+  };
   const scheduledEvents = calendarRows.filter(row => row.last >= today && (row.event.interval.kind !== 'instant' || Date.parse(row.event.interval.end) >= clock));
   const seriesSeen = new Set<string>();
   const nextEvents = scheduledEvents.filter(row => { const id = row.repeatKey ?? (row.localId && row.group !== 'One-offs' ? row.localId : row.key); if (seriesSeen.has(id)) return false; seriesSeen.add(id); return true; });
   const global = !dailyHistory && query.trim().length > 0;
-  const plannedCount = rows.filter(({ id, value }) => !dailyIds.has(id) && value.planned === today && !['done', 'skipped'].includes(value.status)).length;
-  const progress = (isDaily: boolean) => taskProgressLabel([...rows.filter(task => dailyIds.has(task.id) === isDaily).map(task => task.value.status), ...calendarRows.filter(row => (row.group === 'Daily') === isDaily).map(row => completion.value(calendarCompletionTarget(row.event)).done ? 'done' as const : 'open' as const)]);
+  const includeCompleted = !dailyHistory && !trash && (global || view === 'Completed');
+  const liveKeys = new Set(global ? nextEvents.map(row => JSON.stringify([row.event.sourceId, row.event.id])) : []);
+  const completedEvents = !includeCompleted ? [] : completion.records
+    .filter(r => completion.value(r.target).done && !liveKeys.has(JSON.stringify([r.target.sourceId, r.target.eventId])))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(record => {
+      const dates = eventDates(record.event.interval, snapshot.layout.value.timezone);
+      const row: CalendarTaskRow = { key: `${record.event.sourceId}:${record.event.id}`, event: { ...record.event, notes: '', location: '', status: 'confirmed' }, date: dates.first, last: dates.last, group: 'One-offs', localId: record.localId, originalDate: record.originalDate, projectId: record.projectId };
+      return { record, row };
+    }).filter(({ row }) => matchesEvent(row));
+  const remaining = day ? [day.todos.more, day.routines.more] :
+    [Math.max(0, rows.length - limit), Math.max(0, completedEvents.length - limit)];
+  const hiddenCount = remaining[0] + remaining[1];
+  const nextCount = Math.min(50, remaining[0]) + Math.min(50, remaining[1]);
+  const toggleFinished = (list: keyof typeof hidden) => status !== 'all' ? undefined : () => {
+    setHidden(previous => ({ ...previous, [list]: !previous[list] }));
+  };
   return <main className="page-scroll tasks-page tasks-workspace" data-reorder-scroll>
     <header className="task-page-heading">
       <div className="task-heading">
@@ -214,7 +283,7 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
           <CalendarDays size={16}/><time id="task-date" dateTime={today}>{headingDate.format(new Date(today + 'T12:00:00Z'))}</time>
         </button>
       </div>
-      <TaskTools searchInput={searchInput} query={query} filters={<TaskFilters view={dailyHistory ? 'Daily History' : view} chooseView={value => { if (value === 'Daily History') openDailyHistory(); else if (value === 'Trash') { setTrash(true); setDailyHistory(false); resetSelection(); } else chooseView(value as TaskDestination); }} snapshot={snapshot} project={project} status={status} priority={priority} sort={sort} trash={trash} selecting={selecting} setProject={value => { setProject(value); resetSelection(); }} setStatus={value => { setStatus(value); resetSelection(); }} setPriority={value => { setPriority(value); resetSelection(); }} setSort={setSort} setTrash={value => { setTrash(value); if (value) { setDailyHistory(false); saveLocal('e3:task-view', view); } resetSelection(); }} setSelecting={value => { setSelecting(value); setSelected([]); }}/>} search={<label className="task-search"><Search size={18}/><input ref={searchInput} aria-label={dailyHistory && !trash ? 'Search daily history' : 'Search tasks'} aria-keyshortcuts="/ Escape" placeholder={dailyHistory && !trash ? 'Search daily history… (/)' : 'Search all tasks… (/)'} value={query} onChange={e => { setQuery(e.target.value); resetSelection(); }} onKeyDown={e => handleTaskSearchEscape(e, query, () => { setQuery(''); resetSelection(); })}/>{query && <button className="icon-button" aria-label="Clear task search" title="Clear search (Esc)" onClick={() => { setQuery(''); resetSelection(); searchInput.current?.focus(); }}><X size={15}/></button>}</label>} add={<form className="task-quick-add" onSubmit={e => { e.preventDefault(); void addQuick(); }}><Plus size={18}/><input aria-label="Quick task title" placeholder={view === 'Today' ? 'Add a task for today…' : 'Add a task…'} maxLength={300} value={quick.title} disabled={busy} onChange={e => { const next = { ...quick, title: e.target.value }; setQuick(next); if (!saveLocal(quickKey, next)) setQuickError('This writing could not be saved on this device.'); }}/><button type="submit" disabled={busy || !quick.title.trim()}>Add</button><ComposerMenu label="Task creation options" icon={<ChevronDown size={14}/>} className="task-inline-create-options" align="right" placement="below" kind="menu">{close => <div className="task-filter-picker"><button type="button" role="menuitem" disabled={busy} onClick={() => { close(); editTask(quickTask()); }}>Task Details</button><button type="button" role="menuitem" disabled={busy} onClick={() => { close(); newRoutine(); }}><RefreshCw size={16}/>Repeating Task</button></div>}</ComposerMenu></form>}/>
+      <TaskTools searchInput={searchInput} query={query} filters={<TaskFilters view={dailyHistory ? 'Daily History' : view} chooseView={value => { if (value === 'Daily History') openDailyHistory(); else if (value === 'Trash') { setTrash(true); setDailyHistory(false); resetSelection(); } else chooseView(value as TaskDestination); }} snapshot={snapshot} project={project} status={status} priority={priority} sort={sort} trash={trash} selecting={selecting} setProject={value => { setProject(value); resetSelection(); }} setStatus={value => { setStatus(value); setHidden(allVisible); resetSelection(); }} setPriority={value => { setPriority(value); resetSelection(); }} setSort={setSort} setTrash={value => { setTrash(value); if (value) { setDailyHistory(false); saveLocal('e3:task-view', view); } resetSelection(); }} setSelecting={value => { setSelecting(value); setSelected(new Map()); }}/>} search={<label className="task-search"><Search size={18}/><input ref={searchInput} aria-label={dailyHistory && !trash ? 'Search daily history' : 'Search tasks'} aria-keyshortcuts="/ Escape" placeholder={dailyHistory && !trash ? 'Search daily history… (/)' : 'Search all tasks… (/)'} value={query} onChange={e => { setQuery(e.target.value); resetSelection(); }} onKeyDown={e => handleTaskSearchEscape(e, query, () => { setQuery(''); resetSelection(); })}/>{query && <button className="icon-button" aria-label="Clear task search" title="Clear search (Esc)" onClick={() => { setQuery(''); resetSelection(); searchInput.current?.focus(); }}><X size={15}/></button>}</label>} add={<form className="task-quick-add" onSubmit={e => { e.preventDefault(); void addQuick(); }}><Plus size={18}/><input aria-label="Quick task title" placeholder={view === 'Today' ? 'Add a task for today…' : 'Add a task…'} maxLength={300} value={quick.title} disabled={busy} onChange={e => { const next = { ...quick, title: e.target.value }; setQuick(next); if (!saveLocal(quickKey, next)) setQuickError('This writing could not be saved on this device.'); }}/><button type="submit" disabled={busy || !quick.title.trim()}>Add</button><ComposerMenu label="Task creation options" icon={<ChevronDown size={14}/>} className="task-inline-create-options" align="right" placement="below" kind="menu">{close => <div className="task-filter-picker"><button type="button" role="menuitem" disabled={busy} onClick={() => { close(); editTask(quickTask()); }}>Task Details</button><button type="button" role="menuitem" disabled={busy} onClick={() => { close(); newRoutine(); }}><RefreshCw size={16}/>Repeating Task</button></div>}</ComposerMenu></form>}/>
     </header>
     {(daily.error || daily.kept) && <div className="notice warning" role="status">
       <span>{daily.error || 'Your order is awaiting confirmation.'}</span>
@@ -228,18 +297,58 @@ export function Tasks({ askNova, snapshot, newTask, editTask, changeStatus, refr
     <div className="task-content-layout"><div className="task-content-main">
     <section className="card task-board task-list" aria-label={trash ? 'Trash' : dailyHistory ? 'Daily History' : global ? 'Search results' : view}>
       {quickError && <p role="alert">{quickError}</p>}
-      {selecting && <div className="task-bulk"><label><input type="checkbox" aria-label="Select visible tasks" checked={shown.length > 0 && shown.every(t => selected.includes(t.id))} onChange={e => setSelected(e.target.checked ? shown.map(t => t.id) : [])}/>{selectedTasks.length} selected</label><select aria-label="Action for selected tasks" value="" disabled={busy || !selectedTasks.length} onChange={e => { if (e.target.value) void batch(e.target.value); }}><option value="">Choose action…</option>{trash ? <option value="restore">Restore Tasks</option> : <><option value="complete">Complete</option><option value="reopen">Mark ready</option><option value="today">Plan Today</option><option value="tomorrow">Plan Tomorrow</option><option value="anytime">Move To Anytime</option><option value="high">High Priority</option><option value="trash">Move To Trash</option></>}</select></div>}
+      {selecting && <div className="task-bulk">
+        <label>
+          <input type="checkbox" aria-label="Select visible tasks" disabled={!shown.length || busy}
+            ref={node => { if (node) node.indeterminate = selectedTasks.length > 0 && selectedTasks.length < shown.length; }}
+            checked={shown.length > 0 && shown.length === selectedTasks.length}
+            onChange={e => setSelected(new Map(e.target.checked ? shown.map(t => [t.id, t.revision]) : []))}/>
+          {selectedTasks.length} selected
+        </label>
+        <select aria-label="Action for selected tasks" value="" disabled={busy || !selectedTasks.length || selectedTasks.length > 500}
+          onChange={e => { if (e.target.value) void batch(e.target.value); }}>
+          <option value="">Choose action…</option>{trash ? <option value="restore">Restore Tasks</option> : <><option value="complete">Complete</option>
+            <option value="reopen">Mark ready</option>
+            <option value="today">Plan Today</option>
+            <option value="tomorrow">Plan Tomorrow</option>
+            <option value="anytime" disabled={!canMoveAnytime}>Move to Anytime</option>
+            <option value="high">High Priority</option>
+            <option value="trash">Move To Trash</option></>}
+        </select>
+        <button type="button" className="text-button" aria-label="Cancel selection" onClick={cancelSelection}>Cancel</button>
+        {selectedTasks.length > 500 && <span role="status">Select up to 500 tasks at a time.</span>}
+      </div>}
       <span className="sr-only" role="status">{todos.announcement}</span>
       <span className="sr-only" role="status">{recurring.announcement}</span>
-      {dailyHistory && !trash ? <><p className="task-history-description">Past daily occurrences keep their original date and status. Incomplete occurrences stay here without carrying forward.</p>{group('Daily History', shown.map(renderTask), false, `${rows.length} occurrences`)}</> : global || trash || view === 'Completed' ? group(trash ? 'Trash' : global ? 'Search Results · All Tasks' : 'Completed Tasks', [...shown.map(renderTask), ...(!trash && global ? routines.map(renderRoutine) : []), ...(!trash && global ? nextEvents.map(row => renderEvent(row)) : []), ...(!trash && (view === 'Completed' || global) ? completedEvents.filter(({ record }) => !global || !nextEvents.some(row => row.event.sourceId === record.target.sourceId && row.event.id === record.target.eventId)).slice(0, limit).map(({ row, record }) => renderEvent(row, record)) : [])]) : view === 'Today' ? <div className="task-today-groups">
-        {group('To-Do', [...todos.tasks.map(renderTask), ...calendarRows.filter(e => e.group !== 'Daily').map(row => renderEvent(row))], false, plannedCount + ' planned · ' + progress(false))}
-        {group('Daily Routines', [...recurring.tasks.map(renderTask), ...calendarRows.filter(e => e.group === 'Daily').map(row => renderEvent(row))], false, progress(true))}
+      {dailyHistory && !trash ? <>
+        <p className="task-history-description">Past daily occurrences keep their original date and status. Incomplete occurrences stay here without carrying forward.</p>
+        {group('Daily History', shown.map(renderTask), false, `${rows.length} occurrences`)}
+      </> : global || trash || view === 'Completed' ? group(
+        trash ? 'Trash' : global ? 'Search Results · All Tasks' : 'Completed Tasks', [
+          ...shown.map(renderTask),
+          ...(!trash && global ? routines.map(renderRoutine) : []),
+          ...(!trash && global ? nextEvents.map(row => renderEvent(row)) : []),
+          ...completedEvents.slice(0, limit).map(({ row, record }) => renderEvent(row, record))
+        ]
+      ) : day ? <div className="task-today-groups">
+        {!rows.length && !calendarRows.length && <div className="today-empty">
+          <NovaAppMark choice={snapshot.layout.value.appIcon ?? 'red'} width={62} height={62}/>
+          {emptyState('Today')}
+        </div>}
+        <TodayList title="To-Do" group={day.todos} toggle={toggleFinished('todos')}>
+          {todos.tasks.map(renderTask)}
+          {day.todos.events.map(row => renderEvent(row))}
+        </TodayList>
+        <TodayList title="Daily Routines" group={day.routines} toggle={toggleFinished('routines')}>
+          {recurring.tasks.map(renderTask)}
+          {day.routines.events.map(row => renderEvent(row))}
+        </TodayList>
       </div> : view === 'Scheduled' ? <>
         {group('One-Offs', [...shown.map(renderTask), ...nextEvents.filter(e => e.group === 'One-offs').map(row => renderEvent(row))], true)}
         {cadenceGroups.map(name => group(name === 'Every two weeks' ? 'Every Two Weeks' : name, [...routines.filter(r => cadenceGroup(r.value) === name).map(renderRoutine), ...nextEvents.filter(e => e.group === name).map(row => renderEvent(row))], true))}
         {!rows.length && !routines.length && !nextEvents.length && emptyState('Scheduled')}
       </> : group(view, shown.map(renderTask))}
-      {hiddenCount > 0 && <button className="task-show-more" onClick={() => setLimit(limit + 50)}>Show {Math.min(50, hiddenCount)} more · {hiddenCount} remaining</button>}
+      {hiddenCount > 0 && <button className="task-show-more" onClick={() => setLimit(limit + 50)}>Show {nextCount} more · {hiddenCount} remaining</button>}
     </section>
     {!trash && !dailyHistory && view === 'Scheduled' && <div className="task-calendar-range"><span>Calendar dates · {taskDateLabel(calendarFrom, today)}–{taskDateLabel(addDays(calendarFrom, 59), today)}</span><button aria-label="Previous calendar dates" disabled={!calendarOffset} onClick={() => setCalendarOffset(calendarOffset - 1)}>Previous</button><button aria-label="Next calendar dates" onClick={() => setCalendarOffset(calendarOffset + 1)}>Next</button></div>}
     {!dailyHistory && calendar.state && (calendar.state.eventsLimited || calendar.state.sources.some(s => s.selected && ['stale', 'unavailable'].includes(s.state))) && <p className="metadata">Some calendar dates are still syncing. <button className="text-button" onClick={openCalendar}>Open Calendar</button></p>}

@@ -10,7 +10,7 @@ import type { Entity, Task } from '../packages/domain/contracts';
 import type { Routine } from '../packages/domain/tasks';
 import type { CalendarState, LocalEventInput } from '../packages/domain/calendar';
 import { cadenceGroup, inTaskDestination, taskPresentationContext } from '../packages/domain/task-presentation';
-import { calendarTaskRows, calendarSeriesKey } from '../apps/client/src/task-calendar-rows';
+import { calendarTaskRows, calendarSeriesKey, loadTaskSeries } from '../apps/client/src/task-calendar-rows';
 import { projectCalendarEvent } from '../apps/client/src/dreamclaw/calendar-projection';
 const now = Date.parse('2026-09-12T19:00:00Z'), range = { from: '2026-09-01', to: '2026-11-01', timezone: 'America/Los_Angeles' };
 const routine: Routine = { title: 'Monthly planning', notes: '', kind: 'task', state: 'active', startsOn: '2026-09-12', timezone: range.timezone, cadence: 'monthly', interval: 1, weekdays: [], projectId: null, plannedTime: '09:00', priority: 'normal', estimateMinutes: 30 };
@@ -68,6 +68,83 @@ test('provider recurrence classification is source-generation scoped and never c
  const state:CalendarState={epoch:randomUUID(),deviceId:'a',eventsLimited:false,selection:{revision:1,sourceIds:['source'],showLocal:true,showTasks:true},jobs:[],accountMessages:[],range,sources:[source],localEvents:[],events:[{id:'instance',sourceId:'source',seriesId:'master',title:'Planning',notes:'',location:'',status:'confirmed',interval:{kind:'date',start:'2026-10-12',end:'2026-10-13'}}]};
  const repeats=new Map([[calendarSeriesKey(source.id,source.generation,'master'),{cadence:'monthly' as const,interval:1}]]);
  assert.equal(calendarTaskRows(state,repeats)[0].group,'Monthly');source.generation=randomUUID();assert.equal(calendarTaskRows(state,repeats)[0].group,'Custom');source.selected=false;assert.equal(calendarTaskRows(state,repeats).length,0);
+});
+
+function seriesFixture(count: number): Pick<CalendarState, 'sources' | 'events'> {
+  return {
+    sources: [{
+      id: 'work', generation: randomUUID(), provider: 'google', accountId: 'account', calendarId: 'calendar',
+      name: 'Work', accountLabel: 'Work', primary: true, providerCanWrite: false, selected: true, state: 'ready',
+    }],
+    events: Array.from({length: count}, (_, i) => ({
+      id: 'instance-' + i, sourceId: 'work', seriesId: 'series-' + i, title: 'Planning',
+      notes: '', location: '', status: 'confirmed', interval: {kind: 'date', start: '2026-10-12', end: '2026-10-13'},
+    })),
+  };
+}
+
+test('200+ series get a first turn before expired retries, then the oldest retry wins', async () => {
+  const state = seriesFixture(201);
+  const attempted = new Map<string, number>();
+  const signal = new AbortController().signal;
+  const calls: string[] = [];
+  for (let tick = 0; tick < 7; tick++) {
+    const count = await loadTaskSeries(state, attempted, signal, async target => {
+      calls.push(target.eventId);
+    }, () => tick * 15_000);
+    assert.equal(count, 40);
+    assert.equal(attempted.size, Math.min(201, 40 * (tick + 1)));
+  }
+  assert.deepEqual(calls.slice(0, 201), state.events.map(event => event.seriesId));
+  assert.deepEqual(calls.slice(201), calls.slice(0, 79));
+});
+
+test('duplicate occurrences share cooldown even on failure, generation changes are distinct', async () => {
+  const state = seriesFixture(1);
+  const event = state.events[0], source = state.sources[0];
+  state.sources.push(
+    {...source, id: 'hidden', selected: false},
+    {...source, id: 'offline', state: 'unavailable'},
+  );
+  state.events.push(
+    {...event, id: 'duplicate'}, {...event, sourceId: 'hidden'}, {...event, sourceId: 'offline'},
+    {...event, sourceId: 'missing'}, {...event, seriesId: undefined},
+    {...event, seriesId: 'cancelled', status: 'cancelled'},
+  );
+  const attempted = new Map<string, number>(), calls: string[] = [];
+  const run = (time: number) => loadTaskSeries(state, attempted, new AbortController().signal, async (target, key) => {
+    calls.push(key);
+    throw Error('Temporarily unavailable');
+  }, () => time);
+  const original = calendarSeriesKey('work', source.generation, 'series-0');
+  await run(0);
+  await run(59_999);
+  assert.deepEqual(calls, [original]);
+  await run(60_000);
+  source.generation = randomUUID();
+  await run(60_001);
+  assert.deepEqual(calls, [original, original, calendarSeriesKey('work', source.generation, 'series-0')]);
+});
+
+test('two workers stop on abort without charging queued series for a lookup', async () => {
+  const state = seriesFixture(45), attempted = new Map<string, number>();
+  const controller = new AbortController();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const calls: string[] = [];
+  const load = (signal: AbortSignal) => loadTaskSeries(state, attempted, signal, async target => {
+    calls.push(target.eventId);
+    await held;
+  }, () => now);
+  const first = load(controller.signal);
+  assert.deepEqual(calls, ['series-0', 'series-1']);
+  controller.abort();
+  release();
+  assert.equal(await first, 2);
+  assert.equal(await load(controller.signal), 0);
+  assert.equal(attempted.size, 2);
+  assert.equal(await load(new AbortController().signal), 40);
+  assert.deepEqual(calls, state.events.slice(0, 42).map(event => event.seriesId));
 });
 
 test('several monthly dates share Calendar identities with materialized Tasks, including the last day',async()=>{

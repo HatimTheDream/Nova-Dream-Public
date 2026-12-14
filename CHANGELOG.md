@@ -1,3 +1,9 @@
+## [2.35.5] - 2026-12-14 · Nova Dream 4.0 — Clear Day
+
+- Today shows one centered list when only tasks or routines are planned, two lists when both are needed, and a single quiet prompt on a clear day. Hide finished work in each list without losing your order.
+- Select tasks by title and date, with calendar items clearly separate. Changing a task or moving it out of view drops the selection before a bulk action can affect it. Only eligible tasks offer Move to Anytime.
+- Find older completed events past the first page of search results. Calendar lookups now reach later repeating series and pause in task views that do not use them.
+
 ## [2.35.4] - 2026-12-14 · Nova Dream 4.0 — Earned Credit
 
 - See the full Studio XP change when a task unlocks a badge. The confirmation breaks down the task credit and bonus, names the milestone and shows level changes.
