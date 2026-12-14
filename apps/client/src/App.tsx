@@ -152,7 +152,9 @@ export function App() {
     }
     return screen;
   }
-  return <Workspace key={`${workspace.snapshot.epoch}:${workspace.snapshot.deviceId}`} {...workspace} snapshot={workspace.snapshot}/>;
+  // Keep the same parent and key as the fade above. A second mount can lose
+  // an early click or detach a pending revision from its original result.
+  return <div><Workspace key={`${workspace.snapshot.epoch}:${workspace.snapshot.deviceId}`} {...workspace} snapshot={workspace.snapshot}/></div>;
 }
 export function Workspace({ snapshot, online, error, refresh, reconnect, access, updateRequired, frontendUpdate, dismissFrontendUpdate }: ReturnType<typeof useWorkspace> & { snapshot: Snapshot }) {
   const taskWorkspace = useTaskWorkspace(snapshot);

@@ -4,6 +4,7 @@ import { request } from './api';
 import { RefreshReader } from './refresh-reader';
 import { pollReader } from './polling';
 import { clientIdentity } from './client-identity';
+import { buildLabel, loadedUpdateDate, loadedUpdateTitle, releaseTitle } from './release-title';
 
 export function AboutSettings({ identity, active, online }: { identity: string; active: boolean; online: boolean }) {
   const [open, setOpen] = useState(false);
@@ -31,11 +32,15 @@ export function AboutSettings({ identity, active, online }: { identity: string; 
     : service.state === 'connecting' ? 'Connecting…'
     : service.state === 'unconfigured' || service.state === 'disconnected' ? 'Not connected' : 'Unavailable';
   return <details className="settings-about" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>About Nova Dream <span>{clientIdentity.version}</span></summary>
-    <dl className="settings-versions">
-      <div><dt>Nova Dream interface</dt><dd>{clientIdentity.version}</dd></div>
-      {online && !failed && hostVersion && hostVersion !== clientIdentity.version && <div><dt>Nova Dream service</dt><dd>{hostVersion}</dd></div>}
-      <div><dt>{service?.name ?? 'Agent service'}</dt><dd aria-live="polite">{version}</dd></div>
-    </dl>
+    <summary>About Nova Dream <span>{releaseTitle(clientIdentity.version)}</span></summary>
+    <p className="settings-update-title">{loadedUpdateTitle(clientIdentity.version)} <small>{loadedUpdateDate(clientIdentity.version)}</small></p>
+    <details><summary>Technical Details</summary>
+      <dl className="settings-versions">
+        <div><dt>App version</dt><dd>{clientIdentity.version}</dd></div>
+        <div><dt>{buildLabel(clientIdentity.build)}</dt><dd>{clientIdentity.build}</dd></div>
+        {online && !failed && hostVersion && hostVersion !== clientIdentity.version && <div><dt>Service version</dt><dd>{releaseTitle(hostVersion, true)}</dd></div>}
+        <div><dt>{service?.name ?? 'Agent service'}</dt><dd aria-live="polite">{version}</dd></div>
+      </dl>
+    </details>
   </details>;
 }

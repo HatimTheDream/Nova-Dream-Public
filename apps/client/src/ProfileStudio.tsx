@@ -6,7 +6,7 @@ import { StudioEditor } from './profile-studio-client';
 import { request } from './api';
 import { retainedWindowId } from './useWorkspace';
 import { registerRecordDraftNavigation, mayLeaveRecordDrafts } from './record-draft-navigation';
-import { Dialog, Empty } from './ui';
+import { Dialog } from './ui';
 
 export function ProfileStudio({ snapshot, progress, focusedId, focus, openTask, reviewQuest, newQuest }: {
   snapshot: Snapshot; progress: ProfileProgress; focusedId: string | null; focus: (id: string) => boolean;
@@ -23,10 +23,9 @@ export function ProfileStudio({ snapshot, progress, focusedId, focus, openTask, 
   const selected = state ? studioFocus(progress.personalQuests, state, focusedId) : { featured: [], focused: null };
   const next = selected.focused ? studioNextWork(selected.focused, snapshot.tasks) : undefined;
   return <section className="profile-studio" aria-label="My Studio">
-    <div className="section-heading"><div><h2>Make room for what matters.</h2><p className="metadata">Keep up to two quests here. Each step opens its original Task.</p></div><div className="button-row"><button onClick={() => { if (mayLeaveRecordDrafts()) newQuest(); }}>New Quest</button><button disabled={!state} onClick={() => { if (mayLeaveRecordDrafts()) { setEditing(true); void load(); } }}>Curate Studio</button></div></div>
+    <div className="section-heading"><div><h2>Featured Quests</h2><p className="metadata">{state && !selected.featured.length ? 'Start a quest or choose up to two to keep here.' : 'Each step opens its original task.'}</p></div><div className="button-row"><button onClick={() => { if (mayLeaveRecordDrafts()) newQuest(); }}>New Quest</button><button disabled={!state} onClick={() => { if (mayLeaveRecordDrafts()) { setEditing(true); void load(); } }}>Curate Studio</button></div></div>
     {error && <div className="notice warning" role="alert"><p>{error}</p><button onClick={() => void load()}>Retry Studio</button></div>}
     {!state && !error && <p role="status">Loading your Studio…</p>}
-    {state && selected.featured.length === 0 && <Empty title="Choose a quest to make space for.">Curate Studio to feature your own quests, or create one with a few clear steps.</Empty>}
     {selected.featured.length > 0 && <div className="studio-quest-choices" aria-label="Featured quests">{selected.featured.map(quest => <button key={quest.id} aria-pressed={selected.focused?.id === quest.id} onClick={() => focus(quest.id)}><strong>{quest.title}</strong><span>{quest.progress} of {quest.steps.length} steps complete</span></button>)}</div>}
     {selected.focused && <article className="card studio-focus"><span className="eyebrow">{next?.kind === 'revisit' ? 'A finish worth keeping' : 'Your next step'}</span><h3>{next?.kind === 'task' ? next.task.value.title : selected.focused.title}</h3>{selected.focused.description && <p>{selected.focused.description}</p>}
       <div className="button-row">{next?.kind === 'task' ? <button className="primary" onClick={() => { if (mayLeaveRecordDrafts()) openTask(next.task); }}>Open Task</button> : <button className="primary" onClick={() => { if (mayLeaveRecordDrafts()) reviewQuest(selected.focused!.id); }}>{next?.kind === 'revisit' ? 'Revisit Quest' : 'Review Steps'}</button>}<button onClick={() => { if (mayLeaveRecordDrafts()) reviewQuest(selected.focused!.id); }}>View Quest</button></div>

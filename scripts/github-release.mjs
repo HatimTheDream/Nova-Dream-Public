@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { releaseCaption } from './release-caption.mjs';
 
 export function changelogEntries(source) {
   const sections = [...source.matchAll(/^## \[(\d+\.\d+\.\d+)\]([^\n]*)\n/gm)];
@@ -42,11 +43,12 @@ export function publishCurrentRelease(audience) {
   if (existing) { console.log(`Release already recorded: ${existing.html_url}`); return; }
   const ref = optionalApi(`repos/${repository}/git/ref/tags/${tag}`);
   if (ref && (ref.object.type !== 'commit' || ref.object.sha !== sha)) throw Error('Existing tag points elsewhere; it will not be moved');
-  const notes = releaseNotes({ version, entry: changelogEntries(readFileSync('CHANGELOG.md', 'utf8')).get(version), audience, repository, sha });
+  const entry = changelogEntries(readFileSync('CHANGELOG.md', 'utf8')).get(version);
+  const notes = releaseNotes({ version, entry, audience, repository, sha });
   const directory = mkdtempSync(join(tmpdir(), 'nova-release-'));
   try {
     const file = join(directory, 'notes.md'); writeFileSync(file, notes);
-    console.log(gh(['release', 'create', tag, '--repo', repository, '--target', sha, '--title', `Nova Dream ${version}`, '--notes-file', file, `--latest=${main === sha}`]));
+    console.log(gh(['release', 'create', tag, '--repo', repository, '--target', sha, '--title', releaseCaption(version, entry.suffix), '--notes-file', file, `--latest=${main === sha}`]));
   } finally { rmSync(directory, { recursive: true, force: true }); }
 }
 

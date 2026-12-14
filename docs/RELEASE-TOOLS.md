@@ -1,5 +1,11 @@
 # Release planning and coordination tools
 
+## Naming a Nova Dream release
+
+Follow the [update naming rules](RELEASING.md#update-names-and-dates) and [release history](RELEASE-HISTORY.md). The app and both GitHub editions share a compact generation, an individual title for each update and a recorded date. Keep the interface, service, and offered release identities independent. Preserve exact numeric IDs for comparisons and recovery.
+
+## Planning
+
 Stage 3 adds receipt-backed local preparation, described below. Stage 1 implements read-only evidence planning and a Linux host observer. Stage 2
 adds a durable local coordinator around one normal controller installation
 request. Only that installation dispatch and observation are integrated. CI,

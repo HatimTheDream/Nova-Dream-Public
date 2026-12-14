@@ -17,6 +17,33 @@
 .assistant-workspace .assistant-welcome h1 { font-size: clamp(23px, 2.2vw, 30px); }
 .assistant-workspace .assistant-welcome p { margin-top: 10px; font-size: 15px; }
 .assistant-workspace .suggestions { margin-top: 20px; }
+.assistant-workspace .suggestions small { flex-basis:100%; text-wrap:balance; color:var(--muted); font-size:13px; line-height:1.5; }
+.assistant-workspace .suggestions button { display:inline-flex; align-items:center; gap:7px; }
+.assistant-workspace .suggestions button .e3-icon { color:var(--violet); }
+/* The draft grows independently of viewport height. Keep the actions and
+   scope note visible before spending the remaining room on the welcome art. */
+.conversation-reading:has(> .assistant-welcome) { container:welcome / size; }
+@container welcome (height < 375px) {
+  .assistant-workspace .assistant-welcome { padding:0; }
+  .assistant-workspace .assistant-welcome>img { display:none; }
+  .assistant-workspace .assistant-welcome .suggestions { margin-top:12px; }
+}
+@container welcome (height < 285px) {
+  .assistant-workspace .assistant-welcome>p { display:none; }
+  .assistant-workspace .assistant-welcome h1 { margin:0; }
+}
+@container welcome (height < 215px) {
+  .assistant-workspace .assistant-welcome h1 { position:absolute; clip-path:inset(50%); height:1px; overflow:hidden; }
+  .assistant-workspace .assistant-welcome .suggestions { margin-top:0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+  :root .assistant-workspace .assistant-welcome .suggestions button { width:100%; padding-inline:3px; min-width:0; justify-content:center; align-self:stretch; }
+  :root .assistant-workspace .assistant-welcome .suggestions button > :first-child { display:none; }
+  .assistant-workspace .suggestions small { grid-column:1/-1; }
+  .assistant-workspace .suggestions small { line-height:1.35; }
+}
+.assistant-workspace .direct-agent-recipient { display:flex; padding:4px 14px 0; }
+:root .assistant-workspace .direct-agent-recipient .composer-control-button { display:inline-flex; gap:8px; width:auto; padding:0 10px; border-radius:12px; color:var(--violet); background:transparent; }
+:root .assistant-workspace .direct-agent-recipient .composer-control-label { display:inline-flex; font-weight:600; }
+:root .assistant-workspace .direct-agent-recipient .composer-control-button:is(:hover,[aria-expanded=true]) { background:var(--soft-gold); color:var(--text); }
 .assistant-workspace .composer-region { max-width: calc(var(--assistant-reading-width) + 48px); padding: 8px 24px 12px; overflow: visible; max-height: none; }
 /* Let pending questions use the remaining height without pushing writing controls below the window. */
 .assistant-workspace .composer-region:has(> .compact-question-tray) { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }

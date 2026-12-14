@@ -101,5 +101,8 @@
 @media (max-width:480px) {
  .content-workspace-heading { gap:10px; }
  .content-workspace-navigation { gap:8px; }
+ .content-local-navigation { gap:4px 8px; }
+ .content-local-navigation > span { flex-basis:100%; padding-inline:2px; border-bottom:0; font-size:var(--text-secondary); }
+ :root .content-local-navigation > button.compact-action { padding:6px 5px; min-height:44px; color:var(--violet); --button-fill:transparent; --button-border:transparent; }
  .content-start-options { flex-direction:column; align-items:flex-start; }
 }

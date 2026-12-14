@@ -38,7 +38,7 @@ test('failed refresh cannot claim current status or a connected agent version', 
   for (const props of [{ failed: true }, { online: false }]) {
     const html = render(status({ availability: 'current', release: undefined }), props);
     assert.doesNotMatch(html, /Up to date|2026\.9\.2/);
-    assert.match(html, /Last known: 1\.12\.11/);
+    assert.match(html, /Last known: Nova 1\.5 \(1\.12\.11\)/);
   }
   assert.doesNotMatch(render(status({ installed: { ...status().installed, agent: { id: 'openclaw', name: 'OpenClaw', state: 'disconnected', version: 'old-reported-version' } } })), /old-reported-version/);
 });
@@ -46,10 +46,19 @@ test('failed refresh cannot claim current status or a connected agent version', 
 test('the loaded interface and independently installed backend keep truthful versions', () => {
   const html = render(status({ availability: 'current', release: undefined }), { interfaceIdentity: { version: '2.3.0', build: '1.0.287', frontendId: 'a'.repeat(64) } });
   const versions = elements(html, 'div').filter(element => /Nova Dream (interface|service)/.test(element.text));
-  assert.ok(versions.some(element => element.text.includes('Nova Dream interface2.3.0')));
-  assert.ok(versions.some(element => element.text.includes('Nova Dream service1.12.11')));
+  assert.ok(versions.some(element => element.text.includes('Nova Dream interfaceNova 2.1 (2.3.0)')));
+  assert.ok(versions.some(element => element.text.includes('Nova Dream serviceNova 1.5 (1.12.11)')));
   assert.match(html, /Up to date/);
   assert.equal(elements(html, 'button').some(button => /Reload|Refresh|Update Nova Dream/.test(button.text)), false);
+});
+
+test('release names follow their own interface and offer, leaving the installed service identity intact', () => {
+  const destination = { ...status().release!, novaVersion: '2.31.0' };
+  const html = render(status({ release: destination }), { interfaceIdentity: { version: '2.30.2', build: '1.0.427' } });
+  assert.ok(html.includes('Nova 2.9 Connect (2.30.2)'));
+  assert.ok(html.includes('Nova 3 Focus (2.31.0)'));
+  assert.ok(html.includes('1.12.11'));
+  assert.ok(elements(html, 'button').some(button => button.text === 'Update Nova Dream'));
 });
 
 test('work blockers offer an idle update and active jobs prevent another installation', () => {

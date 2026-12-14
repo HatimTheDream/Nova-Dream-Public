@@ -30,6 +30,18 @@ export function clearResultCommand(storage: Storage, key: string, command: Resul
   if (storage.getItem(key) === JSON.stringify(command)) storage.removeItem(key);
 }
 
+export function reviewHeading(review: ConnectedResultDetail['review']) {
+  if (!review.available) return 'Review Unavailable';
+  if (review.state !== 'complete') return ({
+    needed: 'Independent Review Needed', running: 'Review In Progress', unknown: 'Review Status Unknown',
+    invalid: 'Unreadable Review', failed: 'Review Did Not Finish',
+  })[review.state];
+  const findings = review.report?.findings;
+  if (!findings) return 'Review Unavailable';
+  if (findings.some(item => item.severity === 'blocking')) return 'Changes Required';
+  return findings.length === 0 ? 'No Open Findings' : findings.length === 1 ? 'One Suggestion' : findings.length + ' Suggestions';
+}
+
 export function reviewCanBeAccepted(detail: ConnectedResultDetail, acknowledged: ReadonlySet<string>) {
   const review = detail.review;
   return detail.available && detail.document !== null && review.available && review.state === 'complete' && !!review.report && !!review.attempt?.result

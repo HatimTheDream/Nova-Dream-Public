@@ -1,4 +1,21 @@
-# Numbered Nova Dream releases
+# Nova Dream releases
+
+## Update names and dates
+
+One generation can cover several technical releases. **Nova 2.9 Connect** covers versions 2.30.0 through 2.30.2. **Nova 3 Focus** starts with 2.31.0. Use a new whole number for a major change in the product, a single decimal for a distinct milestone and an optional short word for a memorable theme. Fixes keep the same generation. Never add a second decimal or patch count to a display name.
+
+Give **every** update a unique title of a few plain words. For example, the GitHub title **Nova 3 Focus — Plan My Day · Dec 13, 2026** uses the same name, title and record date shown in Settings. The date describes the update record. GitHub retains its own publication date and time. For same-day investigation, use the original timestamps and time zones from release evidence. Never convert a build counter to a date.
+
+1. Bump the technical version with `npm run version:bump -- patch` or `npm run version:bump -- minor` as appropriate. For a new technical line, extend its milestone range or add a milestone in `apps/client/src/release-title.ts`. Keep earlier mappings stable.
+2. Record the exact version and new title in `docs/update-titles.json`. Add a heading such as `## [2.31.0] - 2026-12-13` and the actual changes to `CHANGELOG.md`. Keep preview and unreleased status intact.
+3. Run `npm run version:names -- --write` in each application root. Review the changelog, current update metadata, build mapping and [release history](RELEASE-HISTORY.md), then run `npm run version:names`. The same data drives the app and both GitHub titles. The publishing script leaves existing releases and tags intact.
+4. Compare the two titles for the exact version before publication. Preserve each edition’s own source, notes, visibility, tags and assets. The GitHub title alone never proves an install.
+
+The package build ID has an independent counter. In `1.0.428`, the fixed prefix is `1.0.` and the counter is `428`. Keep the exact ID for installers, signatures, recovery, and support. Show it under **Technical Details**. Do not shorten other numbering schemes without verifying their meaning.
+
+Only record historical versions and builds from matching package and release metadata or explicit evidence. Keep unknown values blank in the mapping. Show every verified pairing when several exist. `docs/source-dates.json` supplies verified UTC source dates for historical gaps, identified as such in the index. Past names and titles are retrospective. Never backdate publication.
+
+## Source publication
 
 Every user-visible update gets a new application version and a concise entry in this repository's `CHANGELOG.md`. Keep public notes limited to reusable features and setup information. Personal deployment records belong only in the private repository.
 

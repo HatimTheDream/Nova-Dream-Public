@@ -4,6 +4,7 @@ import { ApiError, readLocal, request, saveLocal } from './api';
 import { pollReader } from './polling';
 import { RefreshReader } from './refresh-reader';
 import { clientIdentity, type ClientIdentity } from './client-identity';
+import { releaseTitle } from './release-title';
 
 type JobState = NonNullable<UpdateStatus['job']>['state'];
 const stages: Record<JobState, string> = {
@@ -57,13 +58,13 @@ export function SoftwareUpdateView({ status, online, failed, restricted, busy, p
   const unpreparedAgent = agentUpdate?.state === 'available' && agentUpdate.version !== release?.agentVersion;
   return <div className="software-update-body">
     <dl className="settings-versions software-update-versions" aria-label="Installed versions">
-      <div><dt>Nova Dream interface</dt><dd>{interfaceIdentity.version}</dd></div>
-      <div><dt>Nova Dream service</dt><dd>{status ? `${stale ? 'Last known: ' : ''}${status.installed.novaVersion}` : online ? 'Checking…' : 'Unavailable'}{novaChanges && <> → {release.novaVersion}</>}</dd></div>
+      <div><dt>Nova Dream interface</dt><dd>{releaseTitle(interfaceIdentity.version, true)}</dd></div>
+      <div><dt>Nova Dream service</dt><dd>{status ? `${stale ? 'Last known: ' : ''}${releaseTitle(status.installed.novaVersion, true)}` : online ? 'Checking…' : 'Unavailable'}{novaChanges && <> → {releaseTitle(release.novaVersion, true)}</>}</dd></div>
       <div><dt>{agent?.name ?? 'Agent service'}</dt><dd>{agentVersion}{agentChanges ? <> → {release.agentVersion}</> : agentUpdate?.state === 'available' ? <> → {agentUpdate.version}</> : null}</dd></div>
     </dl>
     <section className="software-update-release" aria-label="Update availability">
       <div className="software-update-row"><div><h3 role="status">{heading(status, stale, pending)}</h3>
-        {release && <p>Nova Dream {release.novaVersion} · {agent?.name ?? 'Agent service'} {release.agentVersion}</p>}
+        {release && <p>{releaseTitle(release.novaVersion, true)} · {agent?.name ?? 'Agent service'} {release.agentVersion}</p>}
       </div>{release && !running && !pending && status?.availability === 'available' && <button type="button" className="primary" disabled={!canInstall} onClick={install}>{busy === 'install' ? 'Requesting…' : status.blocker ? `${installLabel} when idle` : installLabel}</button>}
         {showCancel && <button type="button" disabled={!canCancel} onClick={cancel}>{busy === 'cancel' ? 'Cancelling…' : 'Cancel update'}</button>}
       </div>

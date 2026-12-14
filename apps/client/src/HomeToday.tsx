@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { commandSchema, taskSchema, type Entity, type Snapshot, type Task } from '../../../packages/domain/contracts';
-import { routineSchema } from '../../../packages/domain/tasks';
-import { taskBlockers, taskSearch } from '../../../packages/domain/task-presentation';
+import { routineSchema, statusNames } from '../../../packages/domain/tasks';
+import { taskBlockers, taskDateLabel, taskSearch } from '../../../packages/domain/task-presentation';
 import { taskProgressLabel } from './task-list-view';
 import { taskWorkOrigin } from '../../../packages/domain/task-work';
-import { Home as HomeIcon, Plus, Search, X } from './icons';
+import { Bot, CalendarDays, CheckSquare2, Clock3, Folder, Plus, RefreshCw, Search, Sparkles, X } from './icons';
 import { Dialog } from './ui';
 import { TaskOccurrenceDetails } from './TaskOccurrenceDetails';
 import { usePlanningClock } from './usePlanningClock';
@@ -147,13 +147,16 @@ export function HomeToday({ snapshot, actions, editTask, openTasks, openLibrary,
   } catch (reason) { if (current()) setError(reason instanceof Error ? reason.message : 'Review the original task changes.'); }
   finally { flight.current = false; }
  };
- const isSelected = (task: Entity<Task>) => planValue?.changes.find(row => row.id === task.id)?.selected ?? task.value.planned === today.date;
- const selected = today.candidates.filter(isSelected);
+ const choices = planning && planValue ? new Map(planValue.changes.map(row => [row.id, row.selected])) : undefined;
+ const isSelected = (task: Entity<Task>) => choices?.get(task.id) ?? task.value.planned === today.date;
+ const selected = planning ? today.candidates.filter(isSelected) : [];
  const estimate = (rows: Entity<Task>[]) => {
   const { minutes, missing } = taskEstimate(rows);
   return [minutes || !missing ? `${minutes} estimated minutes` : '', missing ? `${missing} without an estimate` : ''].filter(Boolean).join(' · ');
  };
- const planRows = today.candidates.filter(task => taskSearch(task.value, planValue?.query ?? '', snapshot.projects.find(project => project.id === task.value.projectId)?.value.name));
+ const projects = new Map(snapshot.projects.map(project => [project.id, project.value.name]));
+ const query = planning && planValue?.query;
+ const planRows = query ? today.candidates.filter(task => taskSearch(task.value, query, projects.get(task.value.projectId ?? ''))) : today.candidates;
  const togglePlan = (task: Entity<Task>, checked: boolean) => {
   if (!planValue || busy) return;
   const changes = [...planValue.changes.filter(row => row.id !== task.id), { id: task.id, revision: task.revision, selected: checked }];
@@ -162,14 +165,22 @@ export function HomeToday({ snapshot, actions, editTask, openTasks, openLibrary,
  };
  const row = (task: Entity<Task>) => {
   const finished = ['done', 'skipped'].includes(task.value.status), occurrence = today.context.occurrences.get(task.id), blockers = taskBlockers(task.value, snapshot.tasks);
+  const { status, planned, plannedTime, timezone, projectId, estimateMinutes, due, dueTime } = task.value;
+  // Only omit occurrence details already conveyed by this day's heading.
+  const showOccurrence = occurrence && (occurrence.date !== today.date || occurrence.timezone !== today.timezone);
+  const zone = timezone && timezone !== today.timezone ? ' ' + timezone.replaceAll('_',' ') : '';
+  const context = [projectId && projects.get(projectId), !showOccurrence && (occurrence || finished || status === 'active') && statusNames[status],
+   !occurrence && planned !== today.date && (planned ? `Planned ${planned}` : task.value.bucket === 'anytime' ? 'Anytime' : 'Unplanned'),
+   planned && plannedTime && plannedTime + zone, estimateMinutes && `${estimateMinutes} min`].filter(Boolean).join(' · ');
+  const late = today.overdue.includes(task);
   return <article className={`home-today-task${finished ? ' completed' : ''}`} key={task.id}>
    <label className="home-today-task-toggle"><input type="checkbox" checked={finished} disabled={busy} aria-label={`${finished ? 'Reopen' : 'Complete'} ${task.value.title}`} onChange={() => { if (!busy && current()) void actions!.run([{ task, value: { ...task.value, status: finished ? 'open' : 'done' } }], finished ? 'Task reopened' : 'Task completed'); }}/></label>
    <button className="home-today-task-open" onClick={() => leave(() => editTask(task))}><strong className="preserve-case">{task.value.title}</strong>
-    {occurrence && <TaskOccurrenceDetails occurrence={occurrence} status={task.value.status}/>}
-    {!occurrence && <small>{task.value.status === 'active' ? 'In progress' : task.value.planned === today.date ? 'Today' : task.value.planned ? `Planned ${task.value.planned}` : task.value.bucket === 'anytime' ? 'Anytime' : 'Unplanned'}{task.value.estimateMinutes ? ` · ${task.value.estimateMinutes} min` : ''}</small>}
-    {taskWorkOrigin(task.value) && <small>{task.value.workResult ? 'Assistant Result Saved' : 'Assistant Work Linked'}</small>}
+    {showOccurrence && <TaskOccurrenceDetails occurrence={occurrence} status={status}/>}
+    {context && <small>{context}</small>}
+    {taskWorkOrigin(task.value) && <small className="home-today-linked"><Bot size={16}/>{task.value.workResult ? 'Assistant Result Saved' : 'Assistant Work Linked'}</small>}
     {(task.value.status === 'waiting' || task.value.status === 'blocked' || blockers.length > 0) && <small>{blockers.length ? `Waiting on ${blockers.join(', ')}` : task.value.waitReason || task.value.status}</small>}
-    {task.value.due && <small>{today.overdue.includes(task) ? 'Overdue' : 'Deadline'} {task.value.due}{task.value.dueTime ? ` at ${task.value.dueTime}` : ''}</small>}
+    {due && <small className={late ? 'overdue' : ''}>{late ? 'Overdue' : 'Deadline'} {due}{dueTime ? ` at ${dueTime}${zone}` : ''}</small>}
    </button>
   </article>;
  };
@@ -177,14 +188,15 @@ export function HomeToday({ snapshot, actions, editTask, openTasks, openLibrary,
   {rows.slice(0, limit).map(row)}
   {rows.length > limit && <button className="compact-action compact-utility" onClick={() => setLimit(value => value + 50)}>Show {Math.min(50, rows.length - limit)} More</button>}
  </>;
- const group = (title: string, rows: Entity<Task>[]) => <section className="home-today-group" aria-label={title}><header><h2>{title}</h2><span className="metadata">{taskProgressLabel(rows.map(task => task.value.status))}</span></header>
-  {list(rows)}{!rows.length && <p className="metadata">{title === 'Daily Routines' ? 'No routines today. See Tasks for history.' : 'Choose Plan Today or add a task.'}</p>}
+ const group = (title: string, rows: Entity<Task>[]) => <section className="home-today-group" aria-label={title}><header><h2>{title === 'Daily Routines' && <RefreshCw size={18}/>}{title}</h2><span className="metadata">{taskProgressLabel(rows.map(task => task.value.status))}</span></header>
+  {rows.length ? <div className="home-today-list">{list(rows)}</div> : <p>{title === 'Daily Routines' ? 'No routines today. See Tasks for history.' : 'Choose Plan Today or add a task.'}</p>}
  </section>;
  return <section className="home-today" aria-label="Today">
-  <header className="home-today-heading"><div><p className="metadata">{new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: today.timezone }).format(now)}</p><h1 className="page-title">Today</h1><p>{new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', year: 'numeric', timeZone: today.timezone }).format(now)}</p></div>
-   <div className="compact-actions"><button className="compact-action compact-utility" disabled={!actions} onClick={() => { setPlanning(true);setPlanLimit(50); }}>Plan Today</button><button ref={addTrigger} className="primary compact-action compact-utility" onClick={() => setAdding(value => !value)} aria-expanded={adding}><Plus size={16}/>Add</button></div>
+  <header className="home-today-heading"><h1 className="page-title">Today</h1>
+   <time dateTime={today.date}>{new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeZone: today.timezone }).format(now)}</time>
+   <div className="compact-actions"><button className="compact-action compact-utility" disabled={!actions} onClick={() => { setPlanning(true);setPlanLimit(50); }}><CalendarDays size={16}/>Plan Today</button><button ref={addTrigger} className="primary compact-action compact-utility" onClick={() => setAdding(value => !value)} aria-expanded={adding}><Plus size={16}/>Add</button></div>
   </header>
-  <p className="metadata">Planned to-dos · {estimate(today.planned)}{today.overdue.length > 0 && <strong> · {today.overdue.length} overdue</strong>}</p>
+  <p className="metadata"><Clock3 size={16}/> Planned to-dos · {estimate(today.planned)}{today.overdue.length > 0 && <strong> · {today.overdue.length} overdue</strong>}</p>
   {adding && <form className="home-today-capture" onSubmit={event => { event.preventDefault();void add(); }}>
    <label className="sr-only" htmlFor="home-quick-title">Add a task for today</label><input id="home-quick-title" ref={input} maxLength={300} value={quickValue?.title ?? ''} disabled={busy || !quickValue} placeholder="Add a task for today…" onChange={event => { if (quickValue) changeQuick({ ...quickValue, title: event.target.value }); }}/>
    <button className="compact-action compact-utility" disabled={busy || !quickValue?.title.trim()}>{savedQuick ? 'Open Task' : 'Add'}</button><button type="button" className="compact-action compact-utility compact-icon" aria-label="Keep capture and close" onClick={() => { setAdding(false);addTrigger.current?.focus(); }}><X size={16}/></button>
@@ -196,14 +208,17 @@ export function HomeToday({ snapshot, actions, editTask, openTasks, openLibrary,
   <div className="home-today-columns">{group('To-Do', today.planned)}{group('Daily Routines', today.routines)}</div>
   {today.attention.length > 0 && group('Due Or In Progress Outside Your Plan', today.attention)}
   {today.other.length > 0 && <details className="home-today-other"><summary>Other Open Tasks ({today.other.length}){today.other.some(task => taskWorkOrigin(task.value)) && ' · Assistant Work Linked'}</summary>{list(today.other)}</details>}
-  <div className="home-today-continue"><button onClick={() => leave(openLibrary)}><HomeIcon size={18}/><span><strong>Library</strong><small>Saved sources and writing</small></span></button><button onClick={() => leave(openIdeas)}><span><strong>Ideas</strong><small>Saved ideas and drafts</small></span></button><button onClick={() => leave(openTasks)}><span><strong>Tasks</strong><small>All tasks, schedules and daily history</small></span></button></div>
+  <div className="home-today-continue"><button onClick={() => leave(openLibrary)}><Folder size={20}/><span><strong>Library</strong><small>Saved sources and writing</small></span></button><button onClick={() => leave(openIdeas)}><Sparkles size={20}/><span><strong>Ideas</strong><small>Saved ideas and drafts</small></span></button><button onClick={() => leave(openTasks)}><CheckSquare2 size={20}/><span><strong>Tasks</strong><small>All tasks, schedules and daily history</small></span></button></div>
   {planning && <Dialog title="Plan Today" close={() => setPlanning(false)}>
    <p>Unchecked to-dos planned today move to Anytime. Deadlines and routines stay unchanged.</p>
-   <p className="metadata">{selected.length} selected · {estimate(selected)}</p>
+   <p className="metadata home-today-plan-total" role="status">{selected.length} selected · {estimate(selected)}</p>
    {!planValue ? <p role="alert">Unreadable plan kept in this browser.</p> : <>
     {(planValue.date !== today.date || planValue.timezone !== today.timezone) && <p role="alert">Plan for {planValue.date} ({planValue.timezone}). Start a fresh review to continue.</p>}
     <label className="search-input"><Search size={16}/><input type="search" maxLength={300} value={planValue.query} onChange={event => changePlan({ ...planValue, query: event.target.value })} placeholder="Find a task" aria-label="Find tasks to plan"/></label>
-    <div className="home-today-plan-list">{planRows.slice(0, planLimit).map(task => <label key={task.id}><input type="checkbox" disabled={busy} checked={isSelected(task)} onChange={event => togglePlan(task, event.target.checked)}/><span><strong className="preserve-case">{task.value.title}</strong><small>{task.value.planned ? `Planned ${task.value.planned}` : 'Unplanned'}{task.value.estimateMinutes ? ` · ${task.value.estimateMinutes} min` : ' · no estimate'}</small></span></label>)}</div>
+    <div className="home-today-plan-list">{planRows.slice(0, planLimit).map(task => <label key={task.id}>
+     <input type="checkbox" disabled={busy} checked={isSelected(task)} onChange={event => togglePlan(task, event.target.checked)}/>
+     <span><strong className="preserve-case">{task.value.title}</strong><small>{taskDateLabel(task.value.planned, today.date) || 'Unplanned'}{task.value.estimateMinutes ? ` · ${task.value.estimateMinutes} min` : ' · no estimate'}</small></span>
+    </label>)}</div>
     {!planRows.length && <p>No matching to-dos.</p>}
     {planRows.length > planLimit && <button onClick={() => setPlanLimit(value => value + 50)}>Show More ({planRows.length - planLimit} Remaining)</button>}
    </>}

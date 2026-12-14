@@ -2,6 +2,7 @@ import type { Assignment } from '../../../packages/domain/workspace-records';
 import type { Entity, Snapshot } from '../../../packages/domain/contracts';
 import { AssignmentRuns } from './AssignmentRuns';
 import { useLibraryWorkRoutes } from './LibraryWorkNavigation';
+import { ArrowLeft, ArrowRight, FileText } from './icons';
 import './connected-work.css';
 
 type Props = {
@@ -20,14 +21,16 @@ export function ConnectedAssignment({ entity, snapshot, back, ...actions }: Prop
   const project = snapshot.projects.find(item => item.id === plan.projectId);
   const lead = snapshot.records?.agent.find(item => item.id === plan.agentId);
   return <section className="connected-work">
+    <div className="compact-actions connected-links">
+      <button className="compact-action quiet" onClick={back}><ArrowLeft size={16}/>Back To Work</button>
+      {routes && plan.workOrigin && <button className="compact-action quiet" onClick={() => routes.openLibrary(plan.workOrigin!)}>Return To Library<ArrowRight size={16}/></button>}
+    </div>
     <header>
-      <div className="compact-actions"><button className="compact-action quiet" onClick={back}>Back To Work</button>
-        {routes && plan.workOrigin && <button className="compact-action quiet" onClick={() => routes.openLibrary(plan.workOrigin!)}>Return To Library</button>}
-      </div>
+      {project && <p className="metadata"><FileText size={16}/>{project.value.name}</p>}
       <h1>{plan.title}</h1>
-      <p className="metadata">{[project?.value.name, lead?.value.name].filter(Boolean).join(' · ')}</p>
+      {lead && <p className="metadata connected-lead">{lead.value.name}</p>}
     </header>
-    <details className="connected-brief"><summary>Assignment Brief</summary><p>{plan.brief}</p><p>{plan.expectedOutput}</p></details>
     <AssignmentRuns entity={entity} snapshot={snapshot} dirty={false} {...actions}/>
+    <details className="connected-brief"><summary>Assignment Brief</summary><p>{plan.brief}</p><p>{plan.expectedOutput}</p></details>
   </section>;
 }

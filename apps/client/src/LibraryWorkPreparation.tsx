@@ -169,7 +169,8 @@ function DraftEditor({snapshot, opened, onReturnToLibrary, onOpenWork, onOpenWor
       <div className="work-prepare-columns"><section className="work-prepare-paper">
         <label>Assignment Title<input value={draft.title} disabled={locked} maxLength={240} onChange={e => patch({title:e.target.value})}/></label>
         <label>What Should The Agent Deliver?<textarea value={draft.brief} disabled={locked} maxLength={20000} onChange={e => patch({brief:e.target.value})}/></label>
-        <p className="metadata">The lead agent prepares a draft using your brief and the selected inputs. You choose a reviewer after the result arrives. Sending, publishing and editing workspace records require separate actions.</p>
+        {agents.length < 2 && <p className="notice" role="status">Saving to Content requires a separate reviewer. Add {agents.length ? 'a second agent' : 'a writer and a reviewer'} in Agents → Team.</p>}
+        <p className="metadata">The lead agent drafts from your brief and sources. You choose an independent reviewer when the draft arrives. Sending, publishing and editing workspace records require separate actions.</p>
       </section><div tabIndex={-1} ref={sourcesHeading}><WorkSourceList sources={draft.sources} checks={checks.rows} locked={locked}
         inspect={(key,button) => choosePanel({kind:'inspect',key},button)} choose={button => choosePanel({kind:'choose'},button)}
         remove={key => patch({sources:draft.sources.filter(s => homeReferenceKey(s.reference) !== key)})}/></div></div>

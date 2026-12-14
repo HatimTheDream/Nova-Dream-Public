@@ -25,7 +25,7 @@ type Props = HomeSpaceProps & Omit<HomeSourceActions, 'onPrepareAssignment'> & {
 };
 export function Home(props: Props) {
  const key = `e3:home-view:${props.snapshot.deviceId}`, scope = `${props.snapshot.epoch}:${props.snapshot.deviceId}`;
- const restore = () => { const kept = readLocal<string>(key);return { scope, view: views.includes(kept as View) ? kept as View : 'library' as View }; };
+ const restore = () => { const kept = readLocal<string>(key);return { scope, view: views.includes(kept as View) ? kept as View : 'today' as View }; };
  const [kept, setKept] = useState(restore), [error, setError] = useState(''), [newsLibraryTarget,setNewsLibraryTarget]=useState<LibraryTarget>();
  const view = kept.scope === scope ? kept.view : restore().view;
  const owner = useRef({ scope, mounted: true });owner.current.scope = scope;

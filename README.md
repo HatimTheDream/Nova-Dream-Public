@@ -1,6 +1,19 @@
 # Nova Dream
 
-![Version](https://img.shields.io/badge/Version-2.30.2-blue)
+<!-- nova-update -->
+**Nova 3 Focus — Plan My Day · Dec 13, 2026**
+<!-- /nova-update -->
+
+Open Settings, select the release name and expand **About Nova Dream** for the update title and date. Search the [release history](docs/RELEASE-HISTORY.md) for an older title, date or build, or read [what changed](CHANGELOG.md).
+
+<details>
+<summary>Technical Details</summary>
+
+![Version](https://img.shields.io/badge/Version-2.31.0-blue)
+
+The app shows its original version and build in **About Nova Dream → Technical Details**.
+
+</details>
 
 The living [design system](docs/DESIGN-SYSTEM.md) records accepted UI principles, current visual tokens and open design decisions.
 

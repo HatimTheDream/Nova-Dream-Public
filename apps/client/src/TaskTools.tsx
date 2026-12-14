@@ -16,7 +16,7 @@ export function TaskTools({ openCalendar, filters, search, add, searchInput, que
   const closeAdd = () => { setAddOpen(false); addButton.current?.focus({ preventScroll: true }); };
   return <>
     <div className="task-compact-actions">
-      <button className="compact-action task-plan-today" onClick={openCalendar} title="Plan Today" aria-label="Plan Today"><CalendarDays size={17}/><span>Plan Today</span></button>
+      <button className="compact-action task-plan-today" onClick={openCalendar} title="Open Calendar" aria-label="Open Calendar"><CalendarDays size={17}/><span>Calendar</span></button>
       {filters}
       <button ref={searchButton} className="compact-action" aria-expanded={searchOpen} aria-controls="task-search-disclosure" aria-label={query ? 'Search Tasks, Active Query' : 'Search Tasks'} onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}><Search size={17}/><span>Search{query && <span aria-hidden="true"> ·</span>}</span></button>
       <button ref={addButton} className="primary compact-action task-add-trigger" title="Add Task" aria-label="Add Task" aria-expanded={addOpen} aria-controls="task-add-disclosure" onClick={() => addOpen ? closeAdd() : setAddOpen(true)}><Plus size={18}/></button>

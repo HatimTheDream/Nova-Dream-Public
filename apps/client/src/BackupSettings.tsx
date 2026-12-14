@@ -1,4 +1,5 @@
 import { apiFailure, clientHeaders } from './api';
+import { releaseTitle } from './release-title';
 import { useEffect, useRef, useState } from 'react';
 import type { BackupSummary, RecoveryReview } from '../../../packages/domain/workspace-backup';
 import { RecoveryConnections } from './RecoveryConnections';
@@ -120,5 +121,5 @@ export function BackupSettings({ epoch, deviceId, refreshRevision = 0, remoteHos
   </section>;
 }
 function Summary({ value }: { value: BackupSummary }) {
-  return <><p className="metadata">Nova Dream {value.version} · {new Date(value.createdAt).toLocaleString()}</p><dl className="backup-counts">{Object.entries(value.counts).filter(([kind]) => kind !== 'layout').map(([kind, count]) => <div key={kind}><dt>{kind === 'profile' ? 'Profiles' : kind.charAt(0).toUpperCase() + kind.slice(1) + 's'}</dt><dd>{count.toLocaleString()}</dd></div>)}<div><dt>Files</dt><dd>{value.files} · {size(value.fileBytes)}</dd></div><div><dt>History entries</dt><dd>{value.history.toLocaleString()}</dd></div></dl><p>Assistant archive: {value.native === 'included' ? 'Included' : value.native === 'separate-host' ? 'Separate host — not included' : 'Not configured'}</p><ul>{value.notes.map(note => <li key={note}>{note}</li>)}</ul></>;
+  return <><p className="metadata">{releaseTitle(value.version, true)} · {new Date(value.createdAt).toLocaleString()}</p><dl className="backup-counts">{Object.entries(value.counts).filter(([kind]) => kind !== 'layout').map(([kind, count]) => <div key={kind}><dt>{kind === 'profile' ? 'Profiles' : kind.charAt(0).toUpperCase() + kind.slice(1) + 's'}</dt><dd>{count.toLocaleString()}</dd></div>)}<div><dt>Files</dt><dd>{value.files} · {size(value.fileBytes)}</dd></div><div><dt>History entries</dt><dd>{value.history.toLocaleString()}</dd></div></dl><p>Assistant archive: {value.native === 'included' ? 'Included' : value.native === 'separate-host' ? 'Separate host — not included' : 'Not configured'}</p><ul>{value.notes.map(note => <li key={note}>{note}</li>)}</ul></>;
 }

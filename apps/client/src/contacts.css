@@ -88,6 +88,11 @@
 :root .contacts-compact .contact-controls-menu > button.composer-control-button[aria-expanded=true] { --button-fill:var(--soft-gold); }
 .contacts-compact .contact-controls-menu .composer-control-label { display:inline; white-space:normal; font-size:inherit; }
 .contacts-compact .contact-controls-menu svg { flex:none; }
+@media (max-width:450px) {
+ .contacts-compact .contacts-header-actions { gap:6px; }
+ .contacts-compact .contacts-header-actions .contact-controls-menu:first-child .composer-control-label { display:none; }
+ :root .contacts-compact .contacts-header-actions .contact-controls-menu > button.composer-control-button { min-width:44px; min-height:44px; }
+}
 :root .contacts-compact .contact-scope-menu > button.composer-control-button { background:transparent; border:0; box-shadow:none; padding:4px; }
 .composer-popover:has(>.contact-filter-panel) { position:fixed; z-index:65; width:270px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 16px); overflow:auto; overscroll-behavior:contain; padding:14px; border:1px solid var(--line); border-radius:14px; background:var(--raised); box-shadow:0 8px 24px #0002; }
 .contact-filter-panel { display:grid; gap:12px; min-width:0; }

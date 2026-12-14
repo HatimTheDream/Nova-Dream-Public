@@ -4,6 +4,7 @@ import { defaultLayout, type Entity, type Snapshot, type Task } from '../package
 import type { TaskState } from '../packages/domain/tasks';
 import { homePlanChanges, homeQuickTask, homeTodayState, newHomePlan, readHomePlan, readHomeQuick, taskEstimate } from '../apps/client/src/home-today-state';
 import { createTaskActions, type TaskJournal } from '../apps/client/src/task-actions';
+import { planDayBrief } from '../apps/client/src/assistant-day';
 
 const now = Date.parse('2026-10-19T23:00:00Z');
 const entity = <T>(id: string, value: T, revision = 1): Entity<T> => ({ id, value, revision, deviceId: 'fixture', updatedAt: new Date(now).toISOString() });
@@ -17,6 +18,37 @@ function occurrence(data: TaskState, id: string, date: string, cadence: 'daily' 
  data.occurrences.push({ taskId: id, routineId: `routine:${id}`, templateRevision: 1, date, timezone, kind: 'task' });
  data.presentation![id] = { recurrence: { cadence, interval } };
 }
+
+test('the day suggestion includes only planned unfinished titles and estimates from the chosen project', () => {
+ const data = state();
+ occurrence(data, 'daily', '2026-10-19');
+ const source = snapshot([
+  task('chosen', { projectId:'selected', title:'Finish "intro"\nthen read', notes:'private note', estimateMinutes:20 }),
+  task('other', { projectId:'elsewhere' }), task('daily', { projectId:'selected' }),
+  task('work-only', { projectId:'work' }), task('removed', { projectId:'deleted' }), task('lost', { projectId:'unknown' }),
+  task('unplanned', { planned:'', projectId:'selected' }), task('done', { status:'done', projectId:'selected' }),
+  task('tomorrow', { planned:'2026-10-20', projectId:'selected' }),
+ ], data);
+ source.projects = ['selected','elsewhere','work','deleted'].map(id => entity(id, {name:id, purpose:'', space:id === 'work' ? 'work' as const : 'chat' as const}));
+ source.projectOrganization = [{projectId:'deleted',deleted:true}] as Snapshot['projectOrganization'];
+ const original = structuredClone(source);
+ const text = planDayBrief(source, now, 'selected');
+ assert.ok(text.includes(JSON.stringify(source.tasks[0].value.title) + ' (20 min)'));
+ assert.doesNotMatch(text, /private note|other|daily|unplanned|done|tomorrow/);
+ assert.equal(text.split('\n').length, 2);
+ assert.match(planDayBrief(source, now), /"other"/);
+ for (const id of [undefined,'work','deleted','unknown']) assert.doesNotMatch(planDayBrief(source, now, id), /work-only|removed|lost/);
+ assert.doesNotMatch(planDayBrief(source, now, 'empty'), /Finish|other/);
+ assert.deepEqual(source,original);
+});
+
+test('the planning prompt states its limit and uses the home day, including near midnight', () => {
+ const source = snapshot(Array.from({length:15},(_,i) => task('item'+i)));
+ const before = planDayBrief(source, Date.parse('2026-10-20T06:59:00Z'));
+ assert.match(before, /first 12 of 15/);
+ assert.equal(before.split('\n').length,13);
+ assert.doesNotMatch(planDayBrief(source, Date.parse('2026-10-20T07:01:00Z')), /item/);
+});
 
 test('purpose-built Today preserves shared membership, original cadence, order and real completion identity without rewriting history', () => {
  const data = state();

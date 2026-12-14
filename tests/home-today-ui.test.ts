@@ -123,8 +123,29 @@ test('each Home owner keeps its own guard and stale cleanup cannot remove anothe
  try { assert.equal(mayLeaveHomeDraft(), false);first = true;a();a();assert.equal(mayLeaveHomeDraft(), false);second = true;assert.equal(mayLeaveHomeDraft(), true); } finally { a();b(); }
 });
 
+test('Home opens Today on first use and preserves every saved tab without rewriting the preference', () => {
+ for (const saved of [undefined, 'legacy', 'library', 'ideas', 'feed', 'today']) {
+  const { f, props } = setup(), key = `e3:home-view:${props.snapshot.deviceId}`;
+  if (saved) f.rows.set(key, JSON.stringify(saved));
+  const expected = !saved || saved === 'legacy' ? 'today' : saved;
+  try {
+   const tree = f.render(() => Home({
+    snapshot: props.snapshot, layout: props.snapshot.layout.value, saveLayout() {}, open() {}, openSettings() {},
+    newTask() {}, editTask() {}, complete() {}, draft: structuredClone(emptyDraft), dirty: false, draftStatus: '',
+   }));
+   const selected = nodes(tree).filter(n => n.props?.role === 'tab' && n.props['aria-selected']);
+   assert.deepEqual(selected.map(n => n.props.id), [`home-tab-${expected}`]);
+   assert.equal(selected[0].props.tabIndex, 0);
+   assert.deepEqual(nodes(tree).filter(n => n.props?.role === 'tabpanel' && !n.props.hidden).map(n => n.props.id), [selected[0].props['aria-controls']]);
+   assert.equal(f.rows.get(key), JSON.stringify(saved));
+   assert.deepEqual(f.writes, []);
+  } finally { f.close(); }
+ }
+});
+
 test('Home keeps Library mounted, writes tab selection before changing it and refuses unkept/stale tab or continuation callbacks', () => {
  const { f, props } = setup(), opened: string[] = [];
+ f.rows.set(`e3:home-view:${props.snapshot.deviceId}`, '"library"');
  const homeProps: Parameters<typeof Home>[0] = { snapshot: props.snapshot, layout: props.snapshot.layout.value, saveLayout() {}, open: route => { opened.push(route); }, openSettings() {}, newTask() {}, editTask() {}, complete() {}, draft: structuredClone(emptyDraft), dirty: false, draftStatus: '' };
  const render = () => f.render(() => Home(homeProps)), tab = (tree: any, name: string) => nodes(tree).find(row => row.props?.id === `home-tab-${name}`);
  let kept = false;const unregister = registerHomeDraftNavigation(() => kept);
@@ -215,6 +236,59 @@ test('a successful write with failed readback is acknowledged on retry without r
    assert.match(text(tree), concurrent ? /changed in another view/ : /Writing kept on this device/);
   } finally { f.close(); }
  }
+});
+
+test('a project search in planning keeps hidden deselections and shows the correct remaining estimate', async context => {
+ const { f, props, render, changed, resolve } = setup();context.mock.method(Date, 'now', () => f.now);
+ const shared = { revision: 2, deviceId: 'fixture', updatedAt: '' };
+ const first: Entity<Task> = { ...shared, id: 'task:first', value: { title: 'Original', notes: '', status: 'open', planned: '2026-10-19', due: '', estimateMinutes: 20 } };
+ const second: Entity<Task> = { ...shared, id: 'task:second', value: { ...first.value, title: 'Next', projectId: 'project:one', estimateMinutes: 15, planned: '' } };
+ props.snapshot.projects = [{ ...shared, id: 'project:one', value: { name: 'Workshop', purpose: '' } }];
+ props.snapshot.tasks = [first, second];
+ const options = () => nodes(nodes(render()).find(n => n.props?.className === 'home-today-plan-list')).filter(n => n.type === 'input');
+ try {
+  button(render(), 'Plan Today').props.onClick();
+  const chosen = options().find(n => n.props.checked);
+  chosen.props.onChange({target:{checked:false}});
+  nodes(render()).find(n => n.props?.type === 'search').props.onChange({target:{value:'workshop'}});
+  const visible = options();
+  assert.equal(visible.length, 1);
+  visible[0].props.onChange({target:{checked:true}});
+  const plan = render();
+  assert.match(text(plan), /1 selected · 15 estimated minutes/);
+  assert.equal(changed.length, 0);
+  button(plan, 'Apply Planning Dates').props.onClick();
+  assert.equal(changed.length, 1);
+  assert.deepEqual(changed[0].map((c: { task: Entity<Task>; value: Task }) => [c.task.id, c.value.planned]), [[first.id, ''], [second.id, '2026-10-19']]);
+  resolve(true);await tick();
+ } finally { f.close(); }
+});
+
+test('Today preserves exact dates and zones when the original routine day differs from the planning day', () => {
+ const { f, props, render, opened, changed } = setup();
+ const foreign: Entity<Task> = { id: 'task:foreign', revision: 2, deviceId: 'fixture', updatedAt: '', value: {
+  title: 'Client sync', notes: '', status: 'open', planned: '2026-10-20', plannedTime: '08:30',
+  due: '2026-10-20', dueTime: '10:00', timezone: 'Asia/Tokyo',
+ } };
+ const local: Entity<Task> = { ...foreign, id: 'task:local', value: { ...foreign.value, title: 'Morning', planned: '2026-10-19', timezone: 'America/Los_Angeles', due: '', dueTime: '' } };
+ props.snapshot.tasks = [foreign, local];
+ const occurrences = props.snapshot.tasks.map(task => ({
+  taskId: task.id, routineId: 'routine:' + task.id, templateRevision: 1, date: task.value.planned, timezone: task.value.timezone!, kind: 'task' as const,
+ }));
+ props.snapshot.taskState = { occurrences, events: [], routineEvents: [], focus: [], earnedXp: 0,
+  presentation: Object.fromEntries(occurrences.map(o => [o.taskId, { recurrence: { cadence: 'daily', interval: 1 } }])) };
+ try {
+  const tree = render();
+  assert.equal(nodes(tree).find(n => n.type === 'time').props.dateTime, local.value.planned);
+  const details = nodes(tree).filter(n => n.props?.occurrence);
+  assert.deepEqual(details.map(n => n.props.occurrence), [occurrences[0]]);
+  const row = nodes(tree).find(n => n.type === 'button' && text(n).startsWith('Client sync'));
+  assert.match(text(row), /08:30 Asia\/Tokyo/);
+  assert.match(text(row), /10:00 Asia\/Tokyo/);
+  row.props.onClick();
+  assert.deepEqual(opened, [foreign]);
+  assert.deepEqual(changed, []);
+ } finally { f.close(); }
 });
 
 test('Today retains linked work and deadline signals beyond the first page without inflating the plan', () => {

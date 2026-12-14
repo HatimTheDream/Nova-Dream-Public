@@ -8,6 +8,7 @@ import { retainedWindowId } from './useWorkspace';
 import { ArrowLeft, Filter, Search, X } from './icons';
 import { Dialog } from './ui';
 import { useMediaQuery } from './assistant-rail-state';
+import { routineGroups, routinePage } from './routine-results';
 import { defaultSearchFilters, searchExcerpt, searchKinds, searchLabels, searchMatches, searchProjection, searchResultKey,
   sameSearchTarget, SearchNavigation, type LocalSearchDraft, type SearchFilters, type SearchOrigin, type SearchResult, type SearchTarget, type SearchView } from './search-workspace';
 import './global-search.css';
@@ -67,6 +68,7 @@ export function SearchWorkspace({ search, snapshot, open, close, queryIn }: {
   const previous = useRef<{ token: string; shown: boolean; detail: boolean; narrow: boolean } | undefined>(undefined);
   const originResult = useRef<string | undefined>(undefined);
   const matches = useMemo(() => searchMatches(search.rows, view.query, view.filters), [search.rows, view.query, view.filters]);
+  const groups = useMemo(() => routineGroups(matches, snapshot), [matches, snapshot]);
   const selected = view.selected && search.rows.find(row => searchResultKey(row.target) === searchResultKey(view.selected!));
   const changedSource = !!selected && !!view.selected && !sameSearchTarget(selected.target, view.selected);
   const librarySelection = !!view.selected && ['collection', 'note', 'link'].includes(view.selected.kind);
@@ -81,7 +83,12 @@ export function SearchWorkspace({ search, snapshot, open, close, queryIn }: {
     const opened = !before || before.token !== view.token || !before.shown;
     const focusResult = () => {
       const key = originResult.current ?? (view.selected && searchResultKey(view.selected));
-      (key && resultButtons.current.get(key) || input.current)?.focus({ preventScroll: true });
+      const button = key ? resultButtons.current.get(key) : undefined;
+      const group = button?.closest?.('details');
+      if (group) group.open = true;
+      (button ?? input.current)?.focus({ preventScroll: true });
+      // A remount can collapse other series, making a saved pixel offset stale.
+      button?.scrollIntoView?.({ block: 'nearest' });
     };
     if (opened) {
       originResult.current = view.selected && searchResultKey(view.selected);
@@ -105,6 +112,11 @@ export function SearchWorkspace({ search, snapshot, open, close, queryIn }: {
     list.current?.scrollTo({ top: 0 });
   };
   const activeFilters = Number(view.filters.type !== 'all') + Number(view.filters.project !== 'all') + Number(view.filters.status !== 'all') + Number(view.filters.sort !== 'match');
+  const page = routinePage(groups, view.batch, (row, date) => <button key={searchResultKey(row.target)} ref={button => {
+    const key = searchResultKey(row.target); if (button) resultButtons.current.set(key, button); else resultButtons.current.delete(key);
+  }} className="global-search-result" aria-pressed={!!view.selected && searchResultKey(row.target) === searchResultKey(view.selected)} onClick={() => select(row)}>
+    <span className="global-search-type">{searchLabels[row.target.kind]}{row.archived ? ' · Archived' : row.completed ? ' · Completed' : ''}</span><strong>{row.title}</strong><small>{date && `${date} · `}{row.location}</small><span>{searchExcerpt(row.text, view.query)}</span>
+  </button>, selected);
   return <main className={`global-search${view.detail ? ' global-search-detail-open' : ''}`} aria-label="Search" onKeyDown={event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.key !== 'Escape' || filters || coverage) return;
     event.preventDefault(); if (view.detail) backToResults(); else close();
@@ -120,17 +132,13 @@ export function SearchWorkspace({ search, snapshot, open, close, queryIn }: {
         if (!view.detail || !matchMedia('(max-width: 1150px)').matches) search.update({ scroll: event.currentTarget.scrollTop });
       }}>
         {!matches.length && <div className="global-search-empty"><h2>{view.query.trim() || activeFilters ? 'No Matches In The Available Saved Work.' : 'No Saved Work Is Available Yet.'}</h2><p>{search.libraryStatus === 'ready' ? 'Try another phrase or adjust the filters.' : 'Library is a separate read and is not included in this count yet.'}</p></div>}
-        {matches.slice(0, view.batch).map(row => <button key={searchResultKey(row.target)} ref={button => {
-          const key = searchResultKey(row.target); if (button) resultButtons.current.set(key, button); else resultButtons.current.delete(key);
-        }} className="global-search-result" aria-pressed={!!view.selected && searchResultKey(row.target) === searchResultKey(view.selected)} onClick={() => select(row)}>
-          <span className="global-search-type">{searchLabels[row.target.kind]}{row.archived ? ' · Archived' : row.completed ? ' · Completed' : ''}</span><strong>{row.title}</strong><small>{row.location}</small><span>{searchExcerpt(row.text, view.query)}</span>
-        </button>)}
-        {matches.length > view.batch && <button className="global-search-more" onClick={() => search.update({ batch: view.batch + 20 })}>Show More · {matches.length - view.batch} Remaining</button>}
+        {page.rows}
+        {page.remaining > 0 && <button className="global-search-more" onClick={() => search.update({ batch: view.batch + 20 })}>Show More · {page.remaining} Remaining</button>}
       </div>
       <section className="global-search-preview" aria-label="Selected result">
         <button ref={previewBack} className="global-search-back compact-action" onClick={backToResults}><ArrowLeft size={18}/>Back To Results</button>
         {!view.selected ? <div className="global-search-empty"><h2>Choose A Result</h2><p>Inspect the saved version, then open its original.</p></div> : !selected ? <div className="global-search-empty"><h2>This Original Is Unavailable.</h2><p>The exact saved reference is kept. It may have been removed or the current editor may have changed.</p></div> : <>
-          <div className="global-search-type">{searchLabels[selected.target.kind]} · {selected.provenance === 'device' ? 'On This Device' : 'Host Saved'}</div><h2>{selected.title}</h2><p className="metadata">{selected.location}{selected.archived ? ' · Archived' : ''}</p>
+          <div className="global-search-type">{searchLabels[selected.target.kind]} · {selected.provenance === 'device' ? 'On This Device' : 'Host Saved'}</div><h2>{selected.title}</h2><p className="metadata">{page.date && `${page.date} · `}{selected.location}{selected.archived ? ' · Archived' : ''}</p>
           {changedSource && <p role="status">The source changed since you selected it. Review the current version below before opening it.</p>}
           {!ready && <p role="status">Refresh Library before opening this original.</p>}
           <div className="global-search-text">{selected.text || 'No additional text.'}</div>

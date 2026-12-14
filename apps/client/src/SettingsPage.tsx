@@ -6,6 +6,8 @@ import type { AccessContext } from '../../../packages/domain/phone';
 import { Connections } from './Connections';
 import { ProviderAccounts } from './ProviderAccounts';
 import { AboutSettings } from './AboutSettings';
+import { clientIdentity } from './client-identity';
+import { loadedUpdateTitle, releaseTitle } from './release-title';
 import { ComposerMenu } from './ComposerMenu';
 import { Archive, ArrowLeft, ArrowRight, ChevronDown, Device, Download, Link2, MessageSquare, Settings2, Zap } from './icons';
 import './settings.css';
@@ -76,6 +78,7 @@ export function SettingsPage({ appIcon, selected, select, snapshot, online, acce
     <header className="settings-titlebar">
       {current && <nav className="settings-section-navigation" aria-label="Settings sections"><button className="compact-action compact-utility" onClick={() => choose('index')}><ArrowLeft size={15}/>All Settings</button><ComposerMenu label="Change Settings Section" text="Change Section" icon={<ChevronDown size={15}/>} placement="below" align="right" kind="menu" className="settings-section-menu">{close => <div className="compact-choice-menu">{sections.map(section => <button className="compact-action" role="menuitemradio" aria-checked={currentId === section.id} key={section.id} onClick={() => { close(); choose(section.id); }}>{section.label}</button>)}</div>}</ComposerMenu></nav>}
       <h1 ref={heading} tabIndex={-1} className="settings-heading">{current?.label ?? 'Settings'}</h1>
+      {!current && <button className="settings-version" onClick={() => choose(phone ? 'phone' : 'updates')}>{[releaseTitle(clientIdentity.version), loadedUpdateTitle(clientIdentity.version)].filter(Boolean).join(' · ')}</button>}
       <p className="settings-scope">{current?.scope ?? (phone ? 'Appearance and access for this paired phone.' : 'Shared workspace choices, host connections and preferences for this device.')}</p>
     </header>
     {hasChanges && currentId !== 'general' && <div className="settings-draft-summary" role="status"><span>{keptDraft.saving ? 'Saving appearance changes…' : `${keptDraft.changes} unsaved appearance ${keptDraft.changes === 1 ? 'change' : 'changes'}`}{keptDraft.retentionFailed ? ' · Kept only in this window' : ''}</span><button className="compact-action compact-utility" onClick={() => choose('general')}>Review Changes</button></div>}

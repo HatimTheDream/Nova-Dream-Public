@@ -4,14 +4,22 @@
 .settings-return { margin-bottom: 12px; }
 .settings-heading { margin: 0; font-size: clamp(24px,3cqw,32px); line-height: 1.25; overflow-wrap: anywhere; }
 .settings-heading:focus { outline:none; }
+:root .settings-page .settings-version {
+  display:inline-flex; justify-content:flex-start; padding:0 3px; background:none; box-shadow:none;
+  border:0; color:var(--violet); font-size:var(--text-secondary); min-height:36px; text-align:start;
+}
+:root .settings-page .settings-version:hover { text-decoration:underline; text-underline-offset:3px; }
 .settings-titlebar { margin-bottom:24px; }
 .settings-scope { color:var(--muted); font-size:13px; line-height:1.55; margin:8px 0 0; }
 .settings-section-navigation { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:18px; }
 .settings-content, .settings-panel { min-width:0; width:100%; }
 .settings-page [hidden] { display:none !important; }
-.settings-index { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.settings-index { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 :root .settings-page button.settings-destination { display:flex; align-items:flex-start; justify-content:flex-start; gap:13px; width:100%; min-width:0; min-height:110px; padding:18px; text-align:left; white-space:normal; --button-fill:var(--raised); }
 .settings-destination > .e3-icon { flex:none; margin-top:2px; }
+.settings-destination > .e3-icon:first-child { color:var(--violet); }
+:root .settings-page button.settings-destination { min-height:92px; padding:14px; --button-depth:0px; border-width:1px; }
+@media (pointer:coarse) { :root .settings-page .settings-version { min-height:44px; } }
 .settings-destination > .e3-icon:last-child { margin-inline-start:auto; align-self:center; }
 .settings-destination > span:not(.e3-icon) { display:flex; flex-direction:column; min-width:0; gap:6px; }
 .settings-destination strong { font-size:15px; line-height:1.4; }
@@ -70,7 +78,10 @@
 .settings-disclosure-body > .settings-card { padding: 0; border: 0; margin-top: 8px; }
 .settings-page .settings-footnote { font-size: 12px; line-height: 1.55; color: var(--muted); margin: 16px 0 0; }
 .settings-page .settings-about { font-size: 13px; color: var(--muted); }
-.settings-about summary > span { float: right; font-weight: 400; }
+.settings-update-title { margin:10px 0; color:var(--text); font-size:16px; font-weight:650; }
+.settings-update-title small { display:block; font-weight:400; margin-top:4px; color:var(--muted); }
+.settings-about details > summary { display:list-item; padding:12px 0; cursor:pointer; }
+.settings-about summary > span { display:inline-block; margin-inline-start:6px; color:var(--text); font-weight:650; overflow-wrap:anywhere; max-width:100%; }
 .settings-page .settings-empty { padding-block: 12px; }
 .settings-accounts .provider-connections { border-top: 0; padding-top: 0; margin-top: 0; }
 .settings-accounts .provider-connections > p:not([class]), .settings-accounts .provider-connections .eyebrow { display: none; }

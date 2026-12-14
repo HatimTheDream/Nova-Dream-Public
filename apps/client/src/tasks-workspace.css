@@ -26,12 +26,16 @@
 .tasks-workspace .task-group-heading { min-height: 36px; }
 .tasks-workspace .task-group .empty { padding: 12px 0 16px; gap: 6px; }
 .tasks-workspace .task-group .empty h3, .tasks-workspace .task-group .empty p { margin: 0; font-size: 13px; }
-.tasks-workspace .task-group-heading h2, .tasks-workspace .task-group > details > summary h2 { font-size: 14px; }
+.tasks-workspace .task-group-heading h2, .tasks-workspace .task-group > details > summary h2 { font-size: var(--text-heading-sm); }
+.tasks-workspace .daily-task .task-open strong { font-weight: 620; line-height: 1.4; }
+.tasks-workspace .task-plan-label { color:var(--muted); font-weight:400; font-size:12px; line-height:1.45; text-align:start; }
+:root .tasks-workspace .task-row > button.task-subtask-progress { --button-shadow-depth:0px; background:transparent; border-color:transparent; color:var(--muted); }
+.tasks-workspace .task-row > button.task-subtask-progress:hover { --button-fill:var(--soft-gold); color:var(--text); }
 .task-content-main .task-calendar-range { margin-top: 12px; flex-wrap: wrap; }
 .task-today-groups { display: grid; grid-template-columns: minmax(0, 1fr); }
 .task-today-groups > .task-group { min-width: 0; container: task-list / inline-size; }
 .tasks-workspace .task-group-heading { flex-wrap: wrap; gap: 6px 10px; }
-.tasks-workspace .task-group-heading .count { color: var(--muted); font-size: 11px; font-weight: 400; white-space: normal; }
+.tasks-workspace .task-group-heading .count { color: var(--muted); font-size: 12px; font-weight: 400; white-space: normal; }
 .task-occurrence-details { display: flex; flex-wrap: wrap; gap: 2px 8px; margin-top: 3px; color: var(--muted); font-size: 11px; line-height: 1.5; text-decoration: none; }
 .task-occurrence-details span + span::before { content: '·'; margin-inline-end: 8px; }
 .task-history-description { margin: 14px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
