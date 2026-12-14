@@ -475,3 +475,25 @@ test('a stale old audio completion cannot write into a new recording', async () 
     assert.equal(f.storage.has('e3:dictation:epoch:draft'), false);
   } finally { await f.close(); }
 });
+
+test('a late provider final after manual typing stays copyable without rewriting the draft', async () => {
+  const projection = new DictationDraft();
+  let draft = 'My original draft';
+  projection.begin(draft);
+  const f = host({
+    update: (text, id) => { draft = projection.project(draft, text, id); return true; },
+    respond: (path, _value, fallback) => path.endsWith('/end')
+      ? { ...fallback(), text: 'Recovered final words', final: true } : fallback(),
+  });
+  try {
+    await f.flush(); await f.current.start(); await f.flush();
+    draft = 'My manual edit';
+    projection.replace(draft);
+    await f.current.cancel(); await f.flush();
+    assert.equal(draft, 'My manual edit');
+    assert.equal(f.current.canInsertRecovery, false);
+    assert.equal(f.current.preview, 'Recovered final words');
+    assert.equal(JSON.parse(f.storage.get('e3:dictation:epoch:draft')!).text, 'Recovered final words');
+    assert.equal(f.calls.filter(call => call.path.endsWith('/end')).length, 1);
+  } finally { await f.close(); }
+});

@@ -8,8 +8,7 @@ export type CompanionCall = z.infer<typeof companionCallSchema>;
 export const companionCommandSchema = z.object({ requestId: z.uuid(), epoch: z.uuid() }).strict();
 export const companionLinkSchema = companionCommandSchema.extend({ challengeId: z.uuid(), deviceId: z.uuid(), name: z.string().trim().min(1).max(80), platform: z.enum(['darwin', 'win32', 'linux']), publicKey: z.string().min(50).max(200), signature: z.string().min(80).max(100) });
 export type CompanionChallenge = { id: string; epoch: string; nonce: string; expiresAt: number };
-// null means the desktop explicitly enabled access until stopped; 0 is off.
-export const computerAccessActive = (until: number | null, now = Date.now()) => until === null || until > now;
+export { computerAccessActive } from './companion-access.js';
 export type CompanionDevice = { id: string; name: string; platform: 'darwin' | 'win32' | 'linux'; linkedAt: number; lastSeenAt: number; revokedAt?: number; connected: boolean; enabledUntil: number | null; scope?: 'apps' | 'desktop'; apps: string[]; tools?: z.infer<typeof companionToolSchema>[] };
 export type CompanionOperation = { id: string; epoch: string; ownerId: string; call: CompanionCall; createdAt: number; expiresAt: number; state: 'queued' | 'claimed' | 'completed' | 'refused' | 'unknown' | 'cancelled'; result?: unknown; message?: string };
 export const companionPacketSchema = z.object({

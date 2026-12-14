@@ -1,0 +1,81 @@
+/* Keep diagnostics away from the typing surface. Let the title yield first. */
+.assistant-connection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 9px;
+  border-radius: var(--control-radius);
+  background: var(--soft-gold);
+}
+:root .assistant-connection > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  min-height: 44px;
+  color: var(--text);
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+:root .assistant-connection > button:first-child {
+  min-width: 0;
+  justify-content: flex-start;
+  flex: 1;
+}
+.assistant-connection > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root .assistant-connection > button:hover { background: var(--selection); }
+.assistant-connection > button[aria-disabled=true] { cursor: progress; }
+.connection-explanation { display: grid; gap: 12px; min-width: 0; text-align: left; }
+.connection-explanation p { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+.connection-explanation strong { font-size: var(--text-body); }
+.connection-explanation button { margin-top: 4px; min-height: 44px; }
+
+@media (max-width: 380px) {
+  :root .assistant-connection > button { gap: 5px; padding-inline: 9px; }
+}
+
+/* Keep both the final draft line and actions above the bottom navigation. */
+:root .assistant-workspace .composer-region .composer > textarea {
+  max-height: clamp(54px, calc(var(--chat-height, 100dvh) - 372px), 180px);
+}
+:root .assistant-workspace .composer-region:has(.assistant-connection) .composer > textarea {
+  max-height: clamp(50px, calc(var(--chat-height, 100dvh) - 420px), 180px);
+}
+:root .assistant-workspace .conversation:has(.assistant-connection, .dictation-recovery) {
+  min-height: 0;
+  overflow-y: auto;
+}
+.assistant-workspace .dictation-recovery details > p {
+  max-height: 18dvh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+@media (max-height: 550px) {
+  :root .assistant-workspace .conversation { min-height: 0; overflow-y: auto; }
+  .assistant-workspace .conversation .conversation-scroll-region { min-height: 0; }
+  .assistant-workspace .conversation .composer-region { padding-block: 4px; }
+  .assistant-workspace .conversation .composer { padding-block: 4px; }
+  .assistant-workspace .conversation .composer-actions { margin-top: 2px; }
+}
+:root .assistant-workspace .conversation:focus-within {
+  padding-bottom: max(0px, calc(100dvh - var(--chat-height, 100dvh)));
+}
+@media (max-width: 359px) {
+  .assistant-workspace .conversation .composer-region { padding-inline: 6px; }
+}
+
+/* Once the user is writing, do not leave half a welcome prompt showing
+   through the narrow gap above the composer. */
+@container welcome (height < 132px) {
+  .conversation:has(#assistant-draft:not(:placeholder-shown), .dictation-recovery) .assistant-welcome:not(:focus-within) {
+    display: none;
+  }
+}

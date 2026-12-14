@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { accountIdSchema } from './accounts.js';
+import { accountIdSchema } from './account-id.js';
 import type { MailIndexSnapshot } from './dreamclaw/mail-index.js';
 
 const identity = z.object({ epoch: z.string().uuid(), accountId: accountIdSchema, generation: z.string().uuid() });

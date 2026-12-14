@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { checkSendScope } from '../apps/client/src/assistant-send-scope';
 import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -240,4 +241,36 @@ test('direct staged files remain visible and removable without an upload retry o
     assert.doesNotMatch(direct.markup, /aria-label="Attach files"/);
   }
   assert.equal(renderComposer('failed', true).buttons.some(button => button.label === 'Retry upload'), true);
+});
+
+test('an interrupted connection blocks steer and queue without taking away Stop', () => {
+  const view = renderComposer('ready', true, true, 'Keep my question', { disconnected: true });
+  assert.equal(view.button('Queue message').disabled, true);
+  assert.equal(view.button('Steer current reply').disabled, true);
+  assert.equal(view.button('Stop reply').disabled, false);
+  assert.match(view.markup, /Assistant offline/);
+});
+
+test('a send cannot cross an outage, a retired editor or a return to the same gateway', () => {
+  const owner = { gateway: 'a' };
+  checkSendScope(owner, owner);
+  for (const next of [null, { gateway: 'a' }, { gateway: 'b' }]) {
+    assert.throws(() => checkSendScope(owner, next), /Review your draft/);
+  }
+});
+
+test('only an unsent new chat with the exact copied intent releases its first-send marker', () => {
+  const intent = { requestId: 'first', captured: 'draft' };
+  for (const kind of ['fresh', 'retained', 'pending', 'different']) {
+    const values = new Map([['start', JSON.stringify(kind === 'different' ? { ...intent, captured: 'new' } : intent)]]);
+    if (kind === 'pending') values.set('submit', 'unconfirmed');
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      removeItem: (key: string) => { values.delete(key); },
+    };
+    const copy = { startKey: 'start', submitKey: 'submit', storage, intent };
+    assert.throws(() => checkSendScope({}, null, kind === 'retained' ? undefined : copy), /Review your draft/);
+    assert.equal(values.has('start'), kind !== 'fresh');
+    assert.equal(values.has('submit'), kind === 'pending');
+  }
 });

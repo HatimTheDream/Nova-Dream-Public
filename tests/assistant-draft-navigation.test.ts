@@ -46,8 +46,9 @@ function fixture(t: any) {
   let full = false;
   const storage = new Map<string, string>();
   const snapshot = { epoch: 'epoch', deviceId: 'device', projects: [], drafts: [] } as unknown as Snapshot;
-  const original = [fixtureKey, 'localStorage', 'matchMedia', 'requestAnimationFrame'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+  const original = [fixtureKey, 'window', 'localStorage', 'matchMedia', 'requestAnimationFrame'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { if (full) throw Error('Storage full'); storage.set(key, value); }, removeItem: (key: string) => storage.delete(key) } });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { visualViewport: null } });
   Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: () => ({ matches: true }) });
   Object.defineProperty(globalThis, 'requestAnimationFrame', { configurable: true, value: (callback: () => void) => { callback(); return 1; } });
   t.after(() => { for (const [key, descriptor] of original) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); } });

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { accountIdSchema, type ConnectedAccount } from './accounts.js';
+import { accountIdSchema } from './account-id.js';
+import type { ConnectedAccount } from './accounts.js';
 import { timezone } from './tasks.js';
 import { contactId } from './crm.js';
 import type { Contact } from './workspace-records.js';

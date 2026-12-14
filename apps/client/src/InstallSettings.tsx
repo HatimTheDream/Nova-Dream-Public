@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AccessContext } from '../../../packages/domain/phone';
 import type { CompanionChallenge, CompanionDevice } from '../../../packages/domain/companion';
-import { computerAccessActive } from '../../../packages/domain/companion';
+import { computerAccessActive } from '../../../packages/domain/companion-access';
 import { request, readLocal, saveLocal, ApiError } from './api';
 import { installationRoute, installAvailable, installNova, subscribeInstall } from './install';
 import { Dialog } from './ui';

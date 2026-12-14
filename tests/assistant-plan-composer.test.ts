@@ -12,10 +12,26 @@ const react = pathToFileURL(createRequire(import.meta.url).resolve('react')).hre
 const loader = registerHooks({
   resolve(specifier, context, next) {
     if (specifier.startsWith('nova-test:')) return { url: specifier, shortCircuit: true };
+    if (specifier === 'react' && context.parentURL?.endsWith('/Assistant.tsx')) return { url: 'nova-test:editor-react', shortCircuit: true };
     if (specifier === 'react' && context.parentURL?.endsWith('/useComposerMode.ts')) return { url: 'nova-test:composer-mode-react', shortCircuit: true };
     return specifier === 'react' && context.parentURL?.includes('/apps/client/src/') ? { url: 'nova-test:plan-composer', shortCircuit: true } : next(specifier, context);
   },
   load(url, context, next) {
+    // Commit the Editor's layout subscriptions, including invalidation between
+    // a saved draft copy and a send. Leave provider effects unmounted.
+    if (url === 'nova-test:editor-react') return { format: 'module', shortCircuit: true, source: `export * from 'nova-test:plan-composer';
+      const changed = (slot, deps) => !slot || !deps || deps.some((v,i) => !Object.is(v,slot.deps[i]));
+      export const useMemo = (read, deps) => {
+        const state = globalThis[Symbol.for('nova.test.plan-composer')], i = state.index++;
+        if (changed(state.values[i], deps)) state.values[i] = { deps, value: read() };
+        return state.values[i].value;
+      };
+      export const useLayoutEffect = (run, deps) => {
+        const state = globalThis[Symbol.for('nova.test.plan-composer')], i = state.index++;
+        const prior = state.values[i];
+        if (!changed(prior, deps)) return;
+        state.layout.push(() => { prior?.dispose?.(); state.values[i] = { deps, dispose: run() }; });
+      };` };
     if (url === 'nova-test:composer-mode-react') return { format: 'module', shortCircuit: true, source: `export * from 'nova-test:plan-composer';
       export const useEffect = (run, deps) => {
         const state = globalThis[Symbol.for('nova.test.plan-composer')], index = state.index++;
@@ -48,7 +64,7 @@ const nodes = (node: any): any[] => Array.isArray(node) ? node.flatMap(nodes) : 
 const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
 function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false, plan?: any, mode: WorkMode = 'plan') {
-  const state = { index: 0, values: [] as any[], effects: [] as (() => void)[] }, storage = new Map<string, string>();
+  const state = { index: 0, values: [] as any[], layout: [] as (() => void)[], effects: [] as (() => void)[] }, storage = new Map<string, string>();
   const time = '2026-09-23T12:00:00Z';
   const file = { id: 'original', name: 'Original.png', mime: 'image/png', size: 10, sha256: 'a'.repeat(64) };
   const refineSource = { outputId: 'output', version: 1, sha256: file.sha256 };
@@ -66,6 +82,7 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
   const savedDrafts = new Map<string, Draft>(), capturedRequests = new Map<string, Draft>();
   const values: Record<PropertyKey, unknown> = {
     [key]: state,
+    window: { visualViewport: null },
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { if (storageFull) throw Error('Browser storage is full'); storage.set(key, value); }, removeItem: (key: string) => storage.delete(key) },
     matchMedia: () => ({ matches: true }),
     requestAnimationFrame: (run: () => void) => { run(); return 0; },
@@ -103,11 +120,18 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
     let tree: any;
     for (let pass = 0; pass < 10; pass++) {
       state.index = 0; tree = (outer.type as any)({ ...outer.props, controller, journal, draftId: currentDraftId });
+      for (const commit of state.layout.splice(0)) commit();
       if (!state.effects.length) return tree;
       while (state.effects.length) state.effects.shift()!();
     }
     assert.fail('Composer mode reconciliation did not settle');
   };
+  const unmount = () => {
+    for (const value of state.values) value?.dispose?.();
+    state.values = [];
+    state.index = 0;
+  };
+  t.after(unmount);
   const modeOptions = () => {
     const menu = nodes(render()).find(node => node.type?.name === 'ComposerMenu' && node.props.label === 'Add to message');
     assert.ok(menu); return nodes(menu.props.children(() => {})).filter(node => node.props?.role === 'menuitemradio');
@@ -117,8 +141,18 @@ function fixture(t: any, kind: 'existing' | 'queue' | 'new', refinement = false,
     modeOptions,
     hasChip() { return nodes(render()).some(node => node.props?.className === 'work-mode-chip'); },
     selectMode(mode: WorkMode) { const option = modeOptions().find(node => node.key === mode); assert.ok(option); assert.equal(option.props.disabled, false); option.props.onClick(); },
-    remount() { state.values = []; state.index = 0; return render(); },
-    openCreated() { currentDraftId = 'draft:device:conversation'; const saved = savedDrafts.get(currentDraftId); assert.ok(saved); draft = structuredClone(saved); journal.revision = 2; Object.assign(controller, { selectedId: conversation.id, conversation, conversations: [conversation] }); state.values = []; state.index = 0; return render(); },
+    interruptCreation(retire = false) {
+      controller.create = async () => {
+        if (retire) unmount();
+        else {
+          controller.statusRead = 'error'; render();
+          controller.statusRead = 'ready'; render();
+        }
+        return conversation;
+      };
+    },
+    remount() { unmount(); return render(); },
+    openCreated() { currentDraftId = 'draft:device:conversation'; const saved = savedDrafts.get(currentDraftId); assert.ok(saved); draft = structuredClone(saved); journal.revision = 2; Object.assign(controller, { selectedId: conversation.id, conversation, conversations: [conversation] }); unmount(); return render(); },
     endReply() { controller.operations = []; },
     beginReply() { controller.operations = [{ id: 'active', conversationId: conversation.id, nativeId: 'native', nativeRunId: 'run', state: 'running', context: { project: null, attachments: [], draftId: currentDraftId, draftRevision: 1, digest: 'context', workMode: mode }, createdAt: time, updatedAt: time }]; },
     async send(steer = false) { const button = nodes(render()).find(node => node.type === 'button' && (steer ? node.props.children === 'Steer current reply' : node.props['aria-label'] === (controller.operations.length ? 'Queue message' : 'Send message'))); assert.ok(button); assert.equal(button.props.disabled, false); button.props.onClick(); await settle(); },
@@ -383,3 +417,16 @@ test('an uncertain Idea submission and newer writing retain their original pursu
  f.retry();f.edit({text:'Newer follow-up still being written'});await f.send();await f.finish('accepted');
  assert.equal(f.draft.text,'Newer follow-up still being written');assert.deepEqual(f.draft.idea,idea);
 });
+
+for (const retire of [true, false]) {
+  test(`new conversation keeps the copied writing when ${retire ? 'the editor closes' : 'the same connection returns'} before submit`, async t => {
+    const f = fixture(t, 'new');
+    f.interruptCreation(retire);
+    await f.send();
+    assert.equal(f.savedDrafts.get('draft:device:conversation')?.text, f.captured.text);
+    assert.equal(f.draft.text, f.captured.text);
+    assert.equal(f.submitted.length, 0);
+    assert.equal(f.storage.has('e3:start-chat:device'), false);
+    assert.equal(f.storage.has('e3:submit:draft:device:conversation'), false);
+  });
+}

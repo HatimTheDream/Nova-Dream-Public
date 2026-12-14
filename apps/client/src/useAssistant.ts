@@ -63,6 +63,13 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     void refresh();
     return () => { mounted.current = false; readers.forEach(reader => reader.cancel()); historyReader.current?.cancel(); };
   }, [readers, refresh, snapshot.epoch, snapshot.deviceId]);
+  // Setup has its own reader. Recheck on return even during poll backoff so
+  // the composer uses the current host grants without replaying any action.
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    if (visible && !wasVisible.current && !document.hidden) void readers[0].refresh();
+    wasVisible.current = visible;
+  }, [visible, readers]);
   const active = state.operations.some(op => ['prepared', 'dispatching', 'accepted', 'running'].includes(op.state)) || state.plans?.some(plan => plan.kind === 'research' && plan.state === 'ready' && !!plan.autoStartAt);
   useEffect(() => {
     const stops = readers.map(reader => pollReader(reader, () => active ? 1500 : visible ? 15000 : 60000, 60000));
@@ -234,6 +241,6 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     if (!saveLocal(key, intent)) throw new Error('Free browser storage before saving this output.');
     const output = await request<AssistantOutput>('assistant/artifact/save', intent); localStorage.removeItem(key); await refresh(); return output;
   };
-  return { ...state, space, switchSpace, statusRead, selectedId, conversation: state.conversations.find(c => c.id === selectedId), history, historyError, historySource, models, modelStatus, retryModels, outputs, remove, pinMessage, saveOutput, saveArtifact, error, setError, loading, select, selectDirect, selectRetained, selectAccount, create, edit, recoverSettings, refresh, loadHistory, checkStatus };
+  return { ...state, visible, checkConnection: () => readers[0].refresh(), space, switchSpace, statusRead, selectedId, conversation: state.conversations.find(c => c.id === selectedId), history, historyError, historySource, models, modelStatus, retryModels, outputs, remove, pinMessage, saveOutput, saveArtifact, error, setError, loading, select, selectDirect, selectRetained, selectAccount, create, edit, recoverSettings, refresh, loadHistory, checkStatus };
 }
 export type AssistantController = ReturnType<typeof useAssistant>;

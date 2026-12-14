@@ -47,7 +47,7 @@ test('return restores original connected writing, caret and all scroll positions
   restoreSetupPosition(kept); assert.deepEqual(calls, [{ preventScroll: true }, [4, 9, 'backward']]); assert.equal(region.scrollTop, 500); assert.equal(writer.scrollTop, 80);
   Object.assign(writer, { isConnected: false }); calls.length = 0; restoreSetupPosition(kept); assert.deepEqual(calls, []);
 });
-const ready: AssistantConnection = { state: 'ready', message: 'Connected', methods: [], grantedScopes: [], modelAuthReady: true };
+const ready: AssistantConnection = { state: 'ready', message: 'Connected', methods: [], grantedScopes: ['operator.write'], modelAuthReady: true };
 test('healthy readiness adds no composer notice and never borrows the previous reply account', () => {
   const account = { state: 'available', accounts: [{ profileId: 'old', label: 'Old', health: 'reconnect' }] } as ChatGptAccountStatus;
   const conversation = { preferredAccountId: 'next', accountSelection: { profileId: 'old' } } as Conversation;
@@ -57,14 +57,25 @@ test('healthy readiness adds no composer notice and never borrows the previous r
 test('host read failure and host approval stay distinct from current account reconnection', () => {
   const account = { state: 'available', accounts: [{ profileId: 'next', label: 'Selected Account', health: 'reconnect' }] } as ChatGptAccountStatus;
   const conversation = { preferredAccountId: 'next' } as Conversation;
-  assert.equal(assistantPrerequisite(ready, 'error', account, false, conversation)?.title, 'Host Status Unavailable');
+  assert.equal(assistantPrerequisite(ready, 'error', account, false, conversation)?.title, 'Status unavailable');
   assert.equal(assistantPrerequisite({ ...ready, state: 'pairing' }, 'ready', account, false, conversation)?.section, 'assistant');
-  assert.equal(assistantPrerequisite(ready, 'ready', account, false, conversation)?.title, 'Account Reconnect Needed');
+  assert.equal(assistantPrerequisite(ready, 'ready', account, false, conversation)?.title, 'Reconnect account');
   assert.match(assistantPrerequisite(ready, 'ready', account, false, conversation)!.message, /Selected Account/);
 });
 test('model access routes to Accounts without mistaking unknown state for an expired account', () => {
   const connection = { ...ready, modelAuthReady: false };
-  assert.equal(assistantPrerequisite(connection, 'ready')?.title, 'Model Access Unconfirmed');
-  assert.equal(assistantPrerequisite(connection, 'ready', { state: 'empty' } as ChatGptAccountStatus)?.title, 'Account Needed');
+  assert.equal(assistantPrerequisite(connection, 'ready')?.title, 'Check model access');
+  assert.equal(assistantPrerequisite(connection, 'ready', { state: 'empty' } as ChatGptAccountStatus)?.title, 'Connect an account');
   assert.equal(assistantPrerequisite(connection, 'loading')?.section, 'assistant');
+});
+
+test('read-only and disconnected access lead to Setup before account troubleshooting', () => {
+  for (const modelAuthReady of [true, false]) {
+    const state = { ...ready, modelAuthReady, grantedScopes: ['operator.read'] };
+    const issue = assistantPrerequisite(state, 'ready', { state: 'empty' } as ChatGptAccountStatus);
+    assert.equal(issue?.title, 'Read-only access');
+    assert.equal(issue?.section, 'assistant');
+    assert.equal(assistantPrerequisite({ ...state, state: 'disconnected' }, 'ready')?.title, 'Assistant offline');
+    assert.equal(assistantPrerequisite(state, 'error')?.title, 'Status unavailable');
+  }
 });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { accountIdSchema } from './accounts.js';
+import { accountIdSchema } from './account-id.js';
 import type { Provider } from './accounts.js';
 
 const header = z.string().max(1000).refine(value => !/[\r\n\0]/.test(value), 'Mail headers must stay on one line.');

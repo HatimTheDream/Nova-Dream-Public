@@ -1,3 +1,9 @@
+## [2.35.7] - 2026-12-14 · Nova Dream 4.0 — Reconnect
+
+- Keep writing when Assistant goes offline. See whether access is read-only or a status check failed, open details when needed, and check again without restarting the host.
+- Review interrupted on-device dictation in the same editor. Insert or discard the words yourself. If the draft becomes read-only, you can still select the words to copy.
+- Keep the draft and actions reachable on short screens. Recheck the connection on return from Setup and pause new sends, edits and retries when the connection changes.
+
 ## [2.35.6] - 2026-12-14 · Nova Dream 4.0 — Browser Desk
 
 - Find open tabs in a compact list. Search captured text in plain language, reveal references when needed and review a selected quote before adding it to an Assistant draft.

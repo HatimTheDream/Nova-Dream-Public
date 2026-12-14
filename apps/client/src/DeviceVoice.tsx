@@ -20,6 +20,9 @@ type Capture = {
   final: string;
 };
 
+// Captions can include a final prefix followed by words still being recognized.
+const heard = (active: Capture) => active.caption.trim() || active.final;
+
 type Options = {
   handoff?: VoiceHandoff;
   conversationId?: string;
@@ -28,8 +31,10 @@ type Options = {
   reader: DeviceReader;
   playback?: ReactNode;
   blocked: boolean;
+  allowRecovery?: boolean;
   allowFollowUp: boolean;
   scope: string;
+  connection?: string;
   draft: VoiceDraft;
   historyError: boolean;
 };
@@ -44,8 +49,10 @@ export function useDeviceVoice({
   reader,
   playback,
   blocked,
+  allowRecovery = false,
   allowFollowUp,
   scope,
+  connection,
   draft,
   historyError,
 }: Options) {
@@ -74,13 +81,13 @@ export function useDeviceVoice({
     if (words) setListenAfter(false);
   };
   const panel = useRef<HTMLDivElement>(null);
+  const review = useRef<HTMLSpanElement>(null);
   const generation = useRef(0);
-  const latest = useRef({ scope, draft, listenAfter, allowFollowUp, operations, history, historyError, blocked });
-  const visible = () => {
-    const field = latest.current.draft.editor.current;
-    return field?.isConnected && !document.hidden && document.hasFocus() &&
-      !field.closest('[hidden],[inert]') && !document.querySelector('dialog[open]');
-  };
+  const session = { scope, connection, draft, listenAfter, allowFollowUp, operations, history, historyError, blocked, allowRecovery };
+  const latest = useRef(session);
+  const visible = (field: HTMLElement | null = latest.current.draft.editor.current) =>
+    field?.isConnected && !document.hidden && document.hasFocus() && field.getClientRects().length > 0 &&
+    !field.closest('[hidden],[inert]') && !document.querySelector('dialog[open]');
 
   const release = () => {
     generation.current++;
@@ -113,7 +120,7 @@ export function useDeviceVoice({
     setCaption('');
     // An interrupted caption is only a suggestion in this editor. Never sync
     // unfinished speech, or turn the user's newer typing into a replacement.
-    const words = active.final || active.caption;
+    const words = heard(active);
     setRecovery(words);
     setMessage(words ? 'Microphone off. Insert or discard these words.' : 'Microphone off.');
   }
@@ -126,6 +133,16 @@ export function useDeviceVoice({
     release();
     setTurn(undefined);
     setListenAfter(false);
+  }
+
+  function retainForNavigation() {
+    interrupt();
+    if (!recovered.current) return true;
+    // The recovery controls may not have mounted yet in this event.
+    requestAnimationFrame(() => {
+      if (recovered.current && visible(review.current)) review.current?.focus();
+    });
+    return false;
   }
 
   function typing() {
@@ -160,10 +177,15 @@ export function useDeviceVoice({
 
   useLayoutEffect(() => {
     const changed = latest.current.scope !== scope;
-    latest.current = { scope, draft, listenAfter, allowFollowUp, operations, history, historyError, blocked };
+    const reconnected = latest.current.connection !== connection;
+    latest.current = session;
+    // A changed owner retires everything. A changed connection retires the
+    // microphone and reply invitation while keeping this editor's words.
     if (open && changed) close();
-    else if (open && blocked) {
-      if (capture.current || !recovered.current) suspend();
+    else if (open && (reconnected || blocked)) {
+      if (reconnected || capture.current || !recovered.current) suspend();
+      if (spoken) setSpoken(false);
+      if (supported) setSupported(false);
     } else if (capture.current) currentInput(capture.current);
 
     const reply = playing.current;
@@ -267,15 +289,14 @@ export function useDeviceVoice({
       },
       error => {
         if (!currentInput(active)) return;
+        const words = heard(active);
+        if (words && (error || words !== active.final)) return interrupt();
         capture.current = undefined;
         setPhase('idle');
         setCaption('');
         if (error) setListenAfter(false);
         if (active.final) putWords(active.anchor, active.final);
-        else if (active.caption) {
-          setRecovery(active.caption);
-          setMessage('Microphone off. Insert or discard these words.');
-        } else setMessage(error || 'No speech heard. Try again.');
+        else setMessage(error || 'No speech heard. Try again.');
       },
       {
         onAudio: () => {
@@ -297,6 +318,7 @@ export function useDeviceVoice({
     if (recovered.current) return;
     const active = capture.current;
     if (active && !currentInput(active)) return;
+    if (active && heard(active) !== active.final) return interrupt();
     if (active?.final) {
       release();
       setPhase('idle');
@@ -311,6 +333,7 @@ export function useDeviceVoice({
     close();
   }
 
+  const renderGeneration = generation.current;
   useEffect(() => {
     if (!turn) return;
     const timer = setTimeout(
@@ -323,7 +346,8 @@ export function useDeviceVoice({
     return () => clearTimeout(timer);
   }, [turn]);
   useEffect(() => {
-    if (blocked || historyError || !open || !turn || !visible() || Date.now() >= turn.expires) return;
+    if (renderGeneration !== generation.current || blocked || historyError || !open || !turn ||
+        !visible() || Date.now() >= turn.expires) return;
     const operation = operations.find((op) => op.id === turn.operationId);
     if (operation?.state === 'failed' || operation?.state === 'cancelled' || operation?.cancelRequested) {
       setTurn(undefined);
@@ -347,9 +371,8 @@ export function useDeviceVoice({
 
   // New chats replace their editor after the owner sends the first message.
   // Keep the mic choice only with that receipt, never in persistent storage.
-  const submitGeneration = generation.current;
   const submitted = (result: AssistantOperation) => {
-    if (!open || recovered.current || !result?.id || generation.current !== submitGeneration || blocked || !visible()) return;
+    if (!open || recovered.current || !result?.id || generation.current !== renderGeneration || blocked || !visible()) return;
     if (!spoken) {
       close();
       return;
@@ -370,26 +393,33 @@ export function useDeviceVoice({
     else if (handoff) handoff.current = next;
     setMessage('');
   };
+  // The owner may still need to copy or discard a caption after the editor
+  // becomes read only. Insertion also requires a current, writable editor.
+  const canReview = () => recovery && recovered.current === recovery &&
+    latest.current.scope === scope && visible(review.current);
   return {
     open,
     spoken,
     listening,
     close: end,
     typing,
+    retainForNavigation,
     reviewing: !!recovery,
     talk,
     submitted,
-    panel: !open || blocked ? playback : (
-      <DeviceVoiceBar panel={panel} spoken={spoken} playback={playback} listening={listening}
+    panel: !open || (blocked && !recovery) ? playback : (
+      <DeviceVoiceBar panel={panel} review={review} spoken={spoken} playback={playback} listening={listening}
         recording={phase === 'recording'} message={message || (turn ? 'Waiting for this reply…' : 'Talk or type to continue.')}
-        caption={caption} recovery={recovery} listenAfter={listenAfter}
+        caption={caption} recovery={recovery} copyOnly={blocked && !allowRecovery} listenAfter={listenAfter}
         showFollowUp={spoken && supported} onFollowUp={setListenAfter}
         onTalk={() => void talk(spoken)} onEnd={end}
         onInsert={() => {
-          const anchor = draft.selection();
-          if (anchor && visible()) putWords(anchor, recovery);
+          if (!canReview() || !visible() || (latest.current.blocked && !latest.current.allowRecovery)) return;
+          const anchor = latest.current.draft.selection();
+          if (anchor) putWords(anchor, recovery);
         }}
         onDiscard={() => {
+          if (!canReview()) return;
           setRecovery('');
           setMessage('Microphone off.');
         }} />

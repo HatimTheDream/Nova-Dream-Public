@@ -1,4 +1,6 @@
 import { assistantPrerequisite } from './assistant-prerequisite';
+import { checkSendScope } from './assistant-send-scope';
+import { AssistantConnectionNotice } from './AssistantConnectionNotice';
 import { SavedDraftArticle } from './SavedDraftArticle';
 import { useAssistantGroups } from './useAssistantGroups';
 import type { GroupViewTarget } from './assistant-group-view';
@@ -316,6 +318,10 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   }, [groupTarget]);
   const retainBeforeLeaving = useRef<() => boolean>(() => true);
   retainBeforeLeaving.current = () => {
+    if (!deviceVoice.retainForNavigation()) {
+      setReading(null); rail.closeMobile(); closePanel();
+      return false;
+    }
     if (journal.retainForNavigation()) return true;
     setReading(null); rail.closeMobile();
     setNotice('Your latest draft is only in this window. Free browser storage, then choose Retry save before leaving. You can also export the draft from the conversation menu.');
@@ -334,7 +340,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   const [compactComposer, setCompactComposer] = useState(false);
   const actualAccess = conversation ? controller.history?.nativeSettings?.permissionMode ?? conversation.permissionMode : accessPreference;
   const dictatedDraft = useRef(new DictationDraft());
-  const dictation = useDictation(snapshot.epoch, draftId, (text, attemptId) => journal.change(value => ({ ...value, text: dictatedDraft.current.update(value.text, text, attemptId) })));
+  const dictation = useDictation(snapshot.epoch, draftId, (text, attemptId) => journal.change(value => ({ ...value, text: dictatedDraft.current.project(value.text, text, attemptId) })));
   const startDictation = () => { dictatedDraft.current.begin(draft.text, textarea.current?.selectionStart ?? draft.text.length, textarea.current?.selectionEnd ?? draft.text.length); return dictation.start(); };
   const editDraft = (text: string) => { dictatedDraft.current.replace(text); journal.change(value => ({ ...value, text })); if (dictation.phase !== 'idle') void dictation.cancel(); };
   useEffect(() => { if (conversation && draft.projectId !== conversation.projectId) journal.change(value => ({ ...value, projectId: conversation.projectId })); }, [conversation?.projectId]);
@@ -399,9 +405,32 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   };
   const ready = controller.statusRead === 'ready' && controller.connection.state === 'ready' && controller.connection.grantedScopes.includes('operator.write')
     && (!direct || !!conversation?.nativeId && directAvailable && !conversation.nativeRestorePending);
+  const connection = JSON.stringify([controller.connection.generation, controller.connection.url, conversation?.connectionGeneration]);
+  // Invalidate an in-flight send even if a brief outage restores the same host.
+  const sendOwner = useMemo(() => ({}), [ready, connection, snapshot.epoch, snapshot.deviceId, draftId, conversation?.archived]);
+  const sendScope = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    sendScope.current = ready && !conversation?.archived ? sendOwner : null;
+    return () => { sendScope.current = null; };
+  }, [sendOwner]);
   const planReviewController = usePlanReview({ item: planReview?.kind === 'research' ? undefined : planReview, epoch: snapshot.epoch, ready: ready && !active && !busy && !callingHere && !conversationWritePending(conversation) && conversation?.state === 'ready', readOnly: !!conversation?.archived || !!reading, refresh: async () => { await controller.refresh(); if (conversation) await controller.loadHistory(conversation.id); } });
   const showPlanDecision = planReviewController.decisionVisible && !reading && !preview && !active && !callingHere && dictation.phase === 'idle' && !dictation.preview && !controller.history?.hasNewer && !conversation?.archived;
   const priorPlanDecision = useRef(false);
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const pane = textarea.current?.closest<HTMLElement>('.conversation');
+    if (!viewport || !pane || !controller.visible) return;
+    const fit = () => {
+      if (viewport.scale === 1) pane.style.setProperty('--chat-height', viewport.height + 'px');
+      else pane.style.removeProperty('--chat-height');
+    };
+    fit();
+    viewport.addEventListener('resize', fit);
+    return () => {
+      viewport.removeEventListener('resize', fit);
+      pane.style.removeProperty('--chat-height');
+    };
+  }, [controller.visible, reading, conversation?.archived]);
   useLayoutEffect(() => { if (priorPlanDecision.current && !showPlanDecision && !reading && !conversation?.archived) textarea.current?.focus({ preventScroll: true }); priorPlanDecision.current = showPlanDecision; }, [showPlanDecision, reading, conversation?.archived]);
   useEffect(() => {
     const field = textarea.current; if (!field) return;
@@ -414,10 +443,13 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   const updatingResearch = !!active && active.id === researchUpdateId && active.context.researchWorkflow === 'chat-research-v1' && !!active.nativeRunId && !active.cancelRequested && active.state !== 'unknown' && workMode === 'chat' && !draft.attachments.length && !filesPending;
   const voiceDisabled = !ready || busy || !!active || voiceState.phase !== 'idle' || !!draft.attachments.length || filesPending || dictation.phase !== 'idle' || !!dictation.preview || !!journal.conflict || journal.saving || conversationWritePending(conversation) || (!!conversation && conversation.state !== 'ready');
   const voiceDraft = useVoiceDraft(textarea, journal);
+  const voiceEditor = voiceState.phase === 'idle' && dictation.phase === 'idle' && !journal.conflict &&
+    !reading && !direct && !preview && !groupTarget && (!organizationOpen || rail.desktop) &&
+    !conversation?.archived && !showPlanDecision;
   const deviceVoice = useDeviceVoice({
     draft: voiceDraft,
-    scope: JSON.stringify([snapshot.epoch, snapshot.deviceId, draftId, conversation?.nativeId,
-      conversation?.nativeKey, conversation?.connectionGeneration, controller.connection.generation]),
+    scope: JSON.stringify([snapshot.epoch, snapshot.deviceId, draftId, conversation?.nativeId, conversation?.nativeKey]),
+    connection,
     historyError: !!controller.historyError,
     handoff: voiceHandoff,
     conversationId: conversation?.id,
@@ -425,9 +457,8 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     operations,
     reader: aloud,
     playback: !reading && readingAloud.phase !== 'idle' && <ReadAloudControls reader={aloud} state={readingAloud}/>,
-    blocked: !ready || voiceState.phase !== 'idle' || dictation.phase !== 'idle' || !!journal.conflict ||
-      !!reading || !!direct || !!preview || !!groupTarget || (organizationOpen && !rail.desktop) ||
-      !!conversation?.archived || showPlanDecision,
+    blocked: !ready || !voiceEditor,
+    allowRecovery: voiceEditor,
     allowFollowUp: !voiceDisabled && !retainedDispatch && !draft.text && !journal.dirty &&
       !journal.pending && !journal.storageError && !journal.networkError && workMode === 'chat',
   });
@@ -464,7 +495,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     }));
   };
   const dispatchDraft = async (action: 'submit' | 'queue' | 'steer') => {
-    if (deviceVoice.listening || deviceVoice.reviewing) return;
+    if (!ready || deviceVoice.listening || deviceVoice.reviewing) return;
     if (dictation.phase !== 'idle' || dictation.preview) return;
     if (direct && (action !== 'submit' || workMode !== 'chat' || draft.attachments.length || filesPending || !directAvailable)) { setNotice('This direct chat currently supports a read-only text reply. Your original writing and sources are kept.'); return; }
     if (sourceCount > 10) { setSidePanel({ kind: 'sources' }); return; }
@@ -485,6 +516,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     try {
       const saved = retained ? undefined : await journal.flushForSubmit();
       if (!editorAlive.current) return;
+      checkSendScope(sendOwner, sendScope.current);
       if (direct && hasKeptDirectSubmit(directChatStorage, requestedKey)) throw Error('An original message request appeared while keeping this draft. It has not been replaced or resent.');
       const pending = retained ?? { request: { requestId: crypto.randomUUID(), epoch: saved!.epoch, conversationId: conversation.id, conversationRevision: conversation.revision, draftId, draftRevision: saved!.revision, projectRevision: project?.revision ?? 0, ...(endpoint === 'queue' ? { automatic: true } : endpoint === 'steer' ? { targetOperationId: active!.id } : {}) }, captured: saved!.value };
       consumed = composerMode.consume(key);
@@ -544,6 +576,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     try {
       const saved = retained ? undefined : await journal.flushForSubmit();
       if (!editorAlive.current) return;
+      checkSendScope(sendOwner, sendScope.current);
       const origin = !retained && workMode === 'chat' ? submittedTask(snapshot, saved!.value, source, taskInsertion) : undefined;
       intent = retained ?? { ...(origin ? { taskSource: origin, taskInsertionId: taskInsertion?.id } : {}), requestId: crypto.randomUUID(), copyRequestId: crypto.randomUUID(), submitRequestId: crypto.randomUUID(), space: controller.space, captured: saved!.value, preferences, permissionMode: accessPreference };
       consumed = composerMode.consume(key);
@@ -565,8 +598,11 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         controller.select(created.id, assistantSpace(created));
         throw new Error(created.state === 'failed' ? 'Conversation setup was rejected. Your original draft is kept for a new chat.' : 'Conversation setup is unconfirmed. Check its status before sending.');
       }
-      const requestInput = { requestId: intent.submitRequestId, epoch: snapshot.epoch, conversationId: created.id, conversationRevision: created.revision, draftId: branchId, draftRevision: copy.revision, projectRevision: snapshot.projects.find(p => p.id === created!.projectId)?.revision ?? 0 };
       const submitKey = `e3:submit:${branchId}`;
+      checkSendScope(sendOwner, sendScope.current, retained ? undefined : {
+        startKey: key, submitKey, intent, storage: localStorage,
+      });
+      const requestInput = { requestId: intent.submitRequestId, epoch: snapshot.epoch, conversationId: created.id, conversationRevision: created.revision, draftId: branchId, draftRevision: copy.revision, projectRevision: snapshot.projects.find(p => p.id === created!.projectId)?.revision ?? 0 };
       if (!saveLocal(submitKey, { request: requestInput, captured: payload })) throw new Error('The new draft is saved. Free browser storage before sending.');
       // This optional reference is local. It never enters the service request.
       const subject = intent.taskSource;
@@ -591,6 +627,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   };
   const forkMessage = async (message: ConversationMessage, purpose: 'branch' | 'edit' | 'retry', text?: string) => {
     if (!conversation?.nativeId || active || busy) return;
+    checkSendScope(sendOwner, sendScope.current);
     if (!resolveMessageActions(message, conversation, controller.history, operations, controller.pins ?? []).canFork) throw Error('This message belongs to an earlier connection. Its original conversation is kept.');
     const key = `e3:fork:${conversation.id}:${message.id}:${purpose}`;
     const input = readLocal<object>(key) ?? { requestId: crypto.randomUUID(), epoch: snapshot.epoch, conversationId: conversation.id, expectedRevision: conversation.revision, nativeId: conversation.nativeId, messageId: message.id, messageHash: message.textHash, purpose, ...(text !== undefined ? { text } : {}) };
@@ -600,7 +637,8 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     if (branch.state !== 'ready') { if (editorAlive.current) controller.select(branch.id, assistantSpace(branch)); throw Error(branch.error ?? 'Branch creation is unconfirmed. Your revision is kept.'); }
     if (purpose !== 'branch') {
       const fresh = await fetchSnapshot(), draft = fresh.drafts.find(d => d.id === `draft:${fresh.deviceId}:${branch.id}`);
-      if (fresh.epoch !== snapshot.epoch || !draft) throw Error('The branch draft needs to be reopened after workspace recovery.');
+      if (fresh.epoch !== snapshot.epoch || fresh.deviceId !== snapshot.deviceId || !draft) throw Error('The branch draft needs to be reopened after workspace recovery.');
+      checkSendScope(sendOwner, sendScope.current);
       const submitKey = `e3:submit:${draft.id}`;
       const kept = readLocal<{ request: object; captured: Draft }>(submitKey) ?? { request: { requestId: crypto.randomUUID(), epoch: fresh.epoch, conversationId: branch.id, conversationRevision: branch.revision, draftId: draft.id, draftRevision: draft.revision, projectRevision: fresh.projects.find(p => p.id === branch.projectId)?.revision ?? 0 }, captured: draft.value };
       if (!saveLocal(submitKey, kept)) throw Error('Your revision is saved. Free browser storage before sending.');
@@ -687,7 +725,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         sources={source.operation ? () => setSidePanel({ kind: 'sources', operationId: source.operation!.id }) : undefined}
         remember={source.nativeId ? () => setMemorySeed({ text: message.authoredText ?? message.text, projectId: conversation!.projectId, source: { conversationId: conversation!.id, nativeId: source.nativeId!, messageId: message.id, messageHash: message.textHash, role: message.role as 'user' | 'assistant' } }) : undefined}
         message={message} previousUser={source.previousUser} conversation={conversation!} blocked={!!active || busy || callingHere || conversationWritePending(conversation)}
-        canFork={source.canFork && controller.connection.methods.includes('sessions.fork')} fork={forkMessage} pinned={source.pinned}
+        canFork={ready && source.canFork && controller.connection.methods.includes('sessions.fork')} fork={forkMessage} pinned={source.pinned}
         pin={() => controller.pinMessage(conversation!, message, !source.pinned).then(() => undefined)}
         reading={playing} readAloud={() => {
           if (playing) return aloud.stop();
@@ -721,7 +759,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     (!!conversation && conversation.state !== 'ready') || conversationWritePending(conversation) ||
     ((draftBlocked || !!attachmentIssue) && !retainedDispatch) || filesPending || sourceCount > 10 ||
     (!draft.text.trim() && (!!conversation?.refineSource || !draft.attachments.length));
-  const steerBlocked = deviceVoice.reviewing || recording || journal.submitBlocked || (draftBlocked && !retainedDispatch &&
+  const steerBlocked = !ready || deviceVoice.reviewing || recording || journal.submitBlocked || (draftBlocked && !retainedDispatch &&
     !readLocal(`e3:steer:${draftId}:${active?.id}`));
   const primaryDisabled = primaryAction === 'voice' ? voiceDisabled || deviceVoice.listening || deviceVoice.reviewing
     : primaryAction === 'stop' ? !active?.nativeRunId || !!active.cancelRequested : sendBlocked;
@@ -730,7 +768,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
     if (primaryAction === 'stop') return cancel();
     return dispatchDraft(updatingResearch ? 'steer' : primaryAction === 'queue' ? 'queue' : 'submit');
   };
-  const accountControl = useConversationAccount({ snapshot, conversation: direct ? undefined : conversation, blocked: busy || !!active || callingHere || conversationWritePending(conversation) || !!conversation?.pendingResume || dictation.phase !== 'idle', onChange: async profileId => { if (conversation) await controller.selectAccount(conversation, profileId); } });
+  const accountControl = useConversationAccount({ snapshot, connection: controller.connection, visible: controller.visible && !direct && controller.statusRead === 'ready', conversation: direct ? undefined : conversation, blocked: busy || !!active || callingHere || conversationWritePending(conversation) || !!conversation?.pendingResume || dictation.phase !== 'idle', onChange: async profileId => { if (conversation) await controller.selectAccount(conversation, profileId); } });
   const prerequisite = assistantPrerequisite(controller.connection, controller.statusRead, accountControl.status, accountControl.stale, direct ? undefined : conversation);
   const researchWorkflow = planReview?.kind === 'research' ? <Suspense fallback={null}><ResearchWorkflow key={`${snapshot.epoch}:${planReview.id}:${planReview.version}`} item={planReview} operations={operations} epoch={snapshot.epoch} connected={controller.statusRead === 'ready' && controller.connection.state === 'ready'} connectionGeneration={controller.connection.generation} questions={controller.questions?.items} ready={ready && !busy && !callingHere && !conversationWritePending(conversation) && conversation?.state === 'ready'} readOnly={!!conversation?.archived || !!reading} refresh={async () => { await controller.refresh(); if (conversation) await controller.loadHistory(conversation.id); }} stop={id => { if (id === active?.id) void cancel(); }} update={id => { if (id === active?.id) { setResearchUpdateId(id); textarea.current?.focus(); } }}/></Suspense> : null;
   return <div className={`assistant-workspace ${!groupTarget && (sidePanel || activityOpen) ? 'inspector-open' : ''}`}>
@@ -805,6 +843,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
       </div>
       {(showLatest || controller.history?.hasNewer || controller.historyError) && conversation && <button className="jump-to-latest icon-button" aria-label="Latest messages" title="Latest messages" disabled={controller.loading} onClick={() => { scrollToLatest(); void controller.loadHistory(conversation.id, { latest: true }); }}><ArrowDown size={20}/></button>}</div>
       {!reading && !direct && <ModuleActionTray conversationId={conversation?.id} epoch={snapshot.epoch} deviceId={snapshot.deviceId} onOpenApp={onOpenApp} refreshWorkspace={async () => { await Promise.all([refreshWorkspace(), controller.refresh()]); }} working={!!active && active.state !== 'unknown'}/>}
+      {conversation?.archived && deviceVoice.reviewing && <div className="composer-region">{deviceVoice.panel}</div>}
       {conversation?.archived ? <div className="archive-footer"><Archive size={19}/><span>{conversation.deleted ? 'Deleted conversation. Your unsent draft is kept.' : 'This archive is read only. Your unsent draft is kept.'}</span><button onClick={() => void controller.edit(conversation, conversation.deleted ? { deleted: false } : { archived: false }).catch(keepError)}>{conversation.deleted ? 'Restore chat' : 'Restore conversation'}</button></div> : <div className="composer-region">{!reading && !direct && <ApprovalTray controller={controller} conversationId={conversation?.id} epoch={snapshot.epoch} working={!!active}/>} {!reading && !direct && <VoicePanel appIcon={appIcon} conversationId={conversation?.id} controller={voice} openConversation={id => { setReading(null); setPreview(null); controller.select(id); }}/> }
         {operations.some(op => op.steerTarget && !['completed', 'failed', 'cancelled'].includes(op.state)) && <div className="steering-status" role="status">{operations.some(op => op.steerTarget && op.state === 'unknown') ? 'Direction delivery is unconfirmed.' : 'Additional direction submitted.'}<button className="text-button" onClick={() => void controller.checkStatus()}>Check status</button></div>}
         {journal.conflict && <Conflict name="Draft" message={journal.conflict.message} current={journal.conflict.current?.value.text} reapplyLabel={journal.conflict.code === 'draft_removed' ? 'Keep as new draft' : undefined} reapply={journal.reapply} discard={journal.discard}/>}
@@ -871,7 +910,9 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
           </div></div>
           </>}
           {direct && (workMode !== 'chat' || draft.attachments.length > 0 || filesPending) && <p className="composer-footnote">This direct chat currently accepts text only. Your other mode or sources stay in this draft until you explicitly change them.</p>}
-        </div>{prerequisite && <div className="composer-footnote" role="status"><span><strong>{prerequisite.title}</strong> · {prerequisite.message}</span>{prerequisite.check && <button type="button" className="text-button" onClick={() => void controller.refresh()}>Check Connection</button>}<button type="button" className="text-button" onClick={() => openSettings(prerequisite.section)}>{prerequisite.section === 'accounts' ? 'Open Accounts' : 'Open Assistant Setup'}</button></div>}
+        </div>
+        <AssistantConnectionNotice issue={prerequisite} editor={textarea} settings={openSettings}
+          check={() => Promise.all([controller.checkConnection(), accountControl.refresh()])}/>
       </div>}
     </div>
     {(reading || conversation?.archived) && <VoicePanel appIcon={appIcon} floating controller={voice} openConversation={id => { setReading(null); controller.select(id); }}/> }

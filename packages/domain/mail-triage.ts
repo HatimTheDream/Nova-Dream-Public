@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { accountIdSchema } from './accounts.js';
+import { accountIdSchema } from './account-id.js';
 import type { MailAssistantApprovalReceipt, MailAssistantPlan } from './dreamclaw/mail-actions.js';
 
 export const mailTriageActionSchema=z.enum(['mark-read','mark-unread','flag','unflag','archive','delete','restore','organize','remove-organization']);

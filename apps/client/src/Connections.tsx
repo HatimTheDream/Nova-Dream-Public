@@ -13,9 +13,9 @@ import { accountIntentWasNotAdmitted, accountSummary, accountTime, keepSignInInt
 
 export function Connections({ snapshot, online, openAssistant, remoteHost = false, recoveryPaused = false, section = 'all', openAccounts, openSetup }: { snapshot: Snapshot; online: boolean; openAssistant: () => void; remoteHost?: boolean; recoveryPaused?: boolean; section?: 'accounts' | 'assistant' | 'all' | null; openAccounts?: () => void; openSetup?: () => void }) {
   const canConnect = online && !recoveryPaused;
-  const [assistant, setAssistant] = useState<AssistantState>();
-  const [runtime, setRuntime] = useState<RuntimeStatus>();
-  const [signIn, setSignIn] = useState<ChatGptSignInStatus>();
+  const [assistant, setAssistant] = useState<AssistantState | null>();
+  const [runtime, setRuntime] = useState<RuntimeStatus | null>();
+  const [signIn, setSignIn] = useState<ChatGptSignInStatus | null>();
   const [account, setAccount] = useState<ChatGptAccountStatus>();
   const [voice, setVoice] = useState<VoiceCatalog>();
   const [busy, setBusy] = useState(false);
@@ -24,19 +24,22 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
   const [token, setToken] = useState('');
   const [method, setMethod] = useState<ChatGptSignInMethod>(remoteHost ? 'device-code' : 'browser');
   const [accountStale, setAccountStale] = useState(false);
-  const mounted = useRef(true), context = useRef({ snapshot, assistant }); context.current = { snapshot, assistant };
+  const host = JSON.stringify([snapshot.epoch, snapshot.deviceId, assistant?.connection.generation, assistant?.connection.url]);
+  const active = section !== null;
+  const mounted = useRef(true), context = useRef({ snapshot, host, active }); context.current = { snapshot, host, active };
   const [readers] = useState(() => {
-    const identity = () => JSON.stringify([context.current.snapshot.epoch, context.current.snapshot.deviceId]);
-    const hostIdentity = () => JSON.stringify([identity(), context.current.assistant?.connection.generation, context.current.assistant?.connection.url]);
+    const mayPoll = () => context.current.active;
+    const workspace = { mayPoll, identity: () => JSON.stringify([context.current.snapshot.epoch, context.current.snapshot.deviceId]) };
+    const owner = { mayPoll, identity: () => context.current.host };
     return [
-      new RefreshReader({ identity, read: signal => request<AssistantState>('assistant/state', undefined, signal), accept: setAssistant }),
-      new RefreshReader({ identity, read: signal => request<RuntimeStatus>('assistant/runtime', undefined, signal), accept: setRuntime }),
-      new RefreshReader({ identity: hostIdentity, read: signal => request<ChatGptSignInStatus>('assistant/sign-in', undefined, signal), accept: setSignIn }),
-      new RefreshReader({ identity: hostIdentity, read: signal => request<ChatGptAccountStatus>('assistant/account', undefined, signal), accept: value => { setAccount(value); setAccountStale(false); }, fail: () => setAccountStale(true) }),
-      new RefreshReader({ identity: hostIdentity, read: signal => request<VoiceCatalog>('assistant/voice/catalog', undefined, signal), accept: setVoice }),
+      new RefreshReader({ ...workspace, read: signal => request<AssistantState>('assistant/state', undefined, signal), accept: setAssistant, fail: () => setAssistant(null) }),
+      new RefreshReader({ ...workspace, read: signal => request<RuntimeStatus>('assistant/runtime', undefined, signal), accept: setRuntime, fail: () => setRuntime(null) }),
+      new RefreshReader({ ...owner, read: signal => request<ChatGptSignInStatus>('assistant/sign-in', undefined, signal), accept: setSignIn, fail: () => setSignIn(null) }),
+      new RefreshReader({ ...owner, read: signal => request<ChatGptAccountStatus>('assistant/account', undefined, signal), accept: value => { setAccount(value); setAccountStale(false); }, fail: () => setAccountStale(true) }),
+      new RefreshReader({ ...owner, read: signal => request<VoiceCatalog>('assistant/voice/catalog', undefined, signal), accept: setVoice }),
     ];
   });
-  const refresh = () => Promise.all(readers.map(reader => reader.refresh())).then(() => undefined);
+  const refresh = () => Promise.all((assistant ? readers : readers.slice(0, 2)).map(reader => reader.refresh())).then(() => undefined);
   useEffect(() => {
     mounted.current = true; setBusy(false); setError(''); setAccountStale(false); setAssistant(undefined); setRuntime(undefined); setSignIn(undefined); setAccount(undefined); setVoice(undefined);
     return () => { mounted.current = false; readers.forEach(reader => reader.cancel()); };
@@ -61,28 +64,39 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
   useEffect(() => {
     if (!assistant) { previousAccountEvidence.current = undefined; return; }
     const changed = previousAccountEvidence.current !== undefined && previousAccountEvidence.current !== accountEvidence; previousAccountEvidence.current = accountEvidence;
-    if (changed && !document.hidden) {
+    if (changed && active && !document.hidden) {
       // Account and voice readiness change at authentication boundaries, not on every heartbeat.
       readers.slice(3).forEach(reader => { void reader.refresh(); });
     }
   }, [accountEvidence, readers]);
-  const perform = async (action: () => Promise<unknown>) => {
+  const perform = async (action?: () => Promise<unknown>) => {
     const current = () => mounted.current && snapshot.epoch === context.current.snapshot.epoch && snapshot.deviceId === context.current.snapshot.deviceId;
     setBusy(true); setError('');
-    try { await action(); if (current()) await refresh(); }
+    try { await action?.(); if (current()) await refresh(); }
     catch (reason) { if (current()) setError(reason instanceof Error ? reason.message : 'Setup has not been confirmed. Check connection status.'); }
     finally { if (current()) setBusy(false); }
   };
   const setup = useSetupRequest(snapshot.epoch, snapshot.deviceId, refresh);
-  const setupBlocked = busy || setup.busy || !!setup.journal.pending || !!setup.journal.error;
+  useEffect(() => {
+    if (active && !busy && !setup.busy && !document.hidden) {
+      (assistant ? readers : readers.slice(0, 2)).forEach(reader => { void reader.poll(); });
+    }
+  }, [active]);
+  const hostFailed = assistant === null || runtime === null;
+  const setupBlocked = busy || !runtime || !assistant || setup.busy || !!setup.journal.pending || !!setup.journal.error;
   const connection = assistant?.connection;
   const ready = connection?.state === 'ready';
+  const readOnly = ready && !connection.grantedScopes?.includes('operator.write');
   const accountReady = ready && connection.modelAuthReady;
   const waitingForSignIn = signIn?.state === 'starting' || signIn?.state === 'waiting';
   const signInKey = `e3:chatgpt-signin-request:${snapshot.epoch}`, orderKey = `e3:chatgpt-account-order:${snapshot.epoch}`;
   const legacySignIn = readLocal<AccountSignInIntent>('e3:chatgpt-signin-request');
   const pendingSignIn = readLocal<AccountSignInIntent>(signInKey) ?? (legacySignIn?.epoch === snapshot.epoch ? legacySignIn : undefined);
   const pendingOrder = readLocal<AccountOrderIntent>(orderKey);
+  const accountFailed = accountStale || signIn === null;
+  const statusCheck = <button disabled={busy || !canConnect} onClick={() => void perform()}>{busy ? 'Checking…' : 'Check status'}</button>;
+  const accountBlocked = busy || !canConnect || !assistant || !runtime || !signIn || accountFailed;
+  const newAccountBlocked = accountBlocked || !runtime?.canSignIn || waitingForSignIn || !!pendingSignIn || !!pendingOrder;
   const clearIntent = (key: string, requestId: string) => { if (readLocal<{ requestId: string }>(key)?.requestId === requestId) localStorage.removeItem(key); };
   const submitSignIn = async (intent: AccountSignInIntent) => {
     if (!saveLocal(signInKey, intent)) throw new Error('Free browser storage before starting sign-in.');
@@ -90,7 +104,7 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
     try {
       const result = await request<ChatGptSignInStatus>('assistant/sign-in/start', intent);
       clear();
-      if (mounted.current && context.current.snapshot.epoch === intent.epoch) setSignIn(result);
+      if (mounted.current && context.current.host === host) setSignIn(result);
     } catch (reason) { if (reason instanceof ApiError && accountIntentWasNotAdmitted(reason.code)) clear(); throw reason; }
   };
   const startSignIn = (intent: 'add' | 'reconnect', profileId?: string) => submitSignIn(keepSignInIntent(pendingSignIn, { epoch: snapshot.epoch, method, intent, ...(profileId ? { profileId } : {}) }, () => crypto.randomUUID()));
@@ -101,7 +115,7 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
     try {
       const result = await request<ChatGptAccountStatus>('assistant/account/order', intent);
       clearIntent(orderKey, intent.requestId);
-      if (mounted.current && context.current.snapshot.epoch === intent.epoch) setAccount(result);
+      if (mounted.current && context.current.host === host) setAccount(result);
     } catch (reason) { if (reason instanceof ApiError && accountIntentWasNotAdmitted(reason.code)) clearIntent(orderKey, intent.requestId); throw reason; }
   };
   const unresolvedSignIn = signIn?.state === 'interrupted' && (!accountReady || accountStale || account?.state !== 'available' || !signIn.profileId || account.accounts?.find(value => value.profileId === signIn.profileId)?.health !== 'ready');
@@ -113,19 +127,30 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
     {recoveryPaused && <p className="notice">Connections are paused in this copy. Open Backups & Recovery to review recovery.</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <SetupRequestControls control={setup} enabled={canConnect}/>
+    {(hostFailed || (section !== 'assistant' && accountFailed)) && <div className="section-heading settings-connection-status">
+      <strong role="status">{hostFailed ? 'Host status unavailable' : 'Account status unavailable'}</strong>
+      {statusCheck}
+    </div>}
     <div hidden={section === 'accounts'} inert={section === 'accounts'}>
-    <div className="assistant-setup"><div className="section-heading settings-connection-status"><strong>{recoveryPaused ? 'Paused for recovery' : !online ? 'Offline' : accountReady ? 'Ready to work' : !connection ? 'Checking connection…' : connecting ? 'Connecting…' : 'Connection needs attention'}</strong>
-      {accountReady ? <button onClick={openAssistant}>Open Assistant</button> : <button className="primary" disabled={!canConnect || setupBlocked || !runtime || !connection || runtime.state === 'starting'} onClick={() => void setup.start('runtime-start')}>{!runtime || !connection ? 'Checking this host…' : runtime.state === 'starting' ? 'Starting OpenClaw…' : runtime.state === 'running' ? 'Reconnect this host' : 'Start on this host'}</button>}</div>
+    {!hostFailed && <div className="assistant-setup"><div className="section-heading settings-connection-status"><strong>{recoveryPaused ? 'Paused for recovery' : !online ? 'Offline' : !connection || !runtime ? 'Checking connection…' : readOnly ? 'Read-only connection' : accountReady ? 'Ready to work' : connecting ? 'Connecting…' : 'Connection needs attention'}</strong>
+      {readOnly ? statusCheck : accountReady && runtime ? <button onClick={openAssistant}>Open Assistant</button> :
+        <button className="primary" disabled={!canConnect || setupBlocked || runtime?.state === 'starting'}
+          onClick={() => void setup.start('runtime-start')}>
+          {!runtime || !connection ? 'Checking this host…' : runtime.state === 'starting' ? 'Starting OpenClaw…' : runtime.state === 'running' ? 'Reconnect this host' : 'Start on this host'}
+        </button>}
+    </div>
+      {readOnly && <p className="metadata" role="status">Sending messages requires write access on this host.</p>}
       {!ready && <p className="metadata" role="status">{connection?.message ?? 'Reading connection status…'}</p>}
       {connection?.pairingRequestId && <p className="notice">OpenClaw needs approval for this device. Request: <code>{connection.pairingRequestId}</code></p>}
       {runtime && ['starting', 'error', 'unavailable'].includes(runtime.state) && <p className={runtime.state === 'starting' ? 'metadata' : 'field-error'} role="status">{runtime.message}{runtime.state === 'starting' && runtime.elapsedSeconds !== undefined && ` · ${runtime.elapsedSeconds < 60 ? `${runtime.elapsedSeconds}s` : `${Math.floor(runtime.elapsedSeconds / 60)}m ${runtime.elapsedSeconds % 60}s`} elapsed`}</p>}
-    </div>
-      {voice && <div className="voice-readiness"><strong>{voice.state === 'available' ? 'Voice connection available' : voice.state === 'unconfigured' ? 'Voice account needed' : voice.state === 'disconnected' ? 'Assistant disconnected' : 'Voice access not confirmed'}</strong>{voice.state !== 'available' && <p className="metadata">{voice.message}</p>}</div>}
+    </div>}
+      {!hostFailed && voice && <div className="voice-readiness"><strong>{voice.state === 'available' ? 'Voice connection available' : voice.state === 'unconfigured' ? 'Voice account needed' : voice.state === 'disconnected' ? 'Assistant disconnected' : 'Voice access not confirmed'}</strong>{voice.state !== 'available' && <p className="metadata">{voice.message}</p>}</div>}
       {openAccounts && <p><button className="compact-action" onClick={openAccounts}>Manage ChatGPT Accounts</button></p>}
     <details className="settings-details"><summary>Connection details</summary>
       <p className="metadata">{connection?.message}</p>
-      <div className="connection-facts"><div><span>AI runtime</span><strong>{!connection ? 'Checking…' : ready ? 'Connected' : connecting ? 'Connecting…' : 'Not connected'}</strong></div><div><span>Model access</span><strong>{accountReady ? 'Available' : 'Not confirmed'}</strong></div></div>
+      <div className="connection-facts"><div><span>AI runtime</span><strong>{hostFailed ? 'Unavailable' : !connection ? 'Checking…' : ready ? 'Connected' : connecting ? 'Connecting…' : 'Not connected'}</strong></div><div><span>Model access</span><strong>{accountReady ? 'Available' : 'Not confirmed'}</strong></div></div>
       <button aria-label="Refresh Assistant connection and accounts" disabled={busy || !canConnect} onClick={() => void perform(async () => { await request<ChatGptAccountStatus>('assistant/account?refresh=1'); if (ready) await request('assistant/models'); })}>Refresh connection</button>
+      {readOnly && <button disabled={!canConnect || setupBlocked || runtime?.state === 'starting'} onClick={() => void setup.start('runtime-start')}>Reconnect this host</button>}
       {!!signIn?.id && (!showSignIn || signIn.state === 'completed') && <p className="metadata">Last sign-in: {signIn.message}</p>}
       <details className="gateway-options settings-details"><summary>Advanced connection setup</summary><form onSubmit={event => { event.preventDefault(); if (!setupBlocked && canConnect) void setup.start('gateway-connect', { url: address, ...(token ? { token } : {}) }, () => setToken('')); }}><p className="metadata">Use the secure address and connection token from your chosen OpenClaw host.</p><label>Gateway address<input required type="url" placeholder="wss://your-private-host" disabled={setupBlocked} value={address} onChange={event => setAddress(event.target.value)} autoComplete="off" spellCheck={false}/></label><label>Connection token<input type="password" disabled={setupBlocked} value={token} onChange={event => setToken(event.target.value)} autoComplete="off" spellCheck={false} placeholder="Kept only by the private service"/></label><button disabled={setupBlocked || !canConnect || !address}>Connect Gateway</button></form></details>
 
@@ -133,15 +158,18 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
     </div>
     <div hidden={section === 'assistant'} inert={section === 'assistant'}>
     <div className="assistant-setup voice-signin">{section === 'all' && <h3>ChatGPT accounts</h3>}
-      {!account ? <p>Checking saved account…</p> : account.accounts?.length ? <ChatGptAccountList status={account} disabled={busy || waitingForSignIn || !canConnect || !runtime?.canSignIn || !!pendingSignIn || !!pendingOrder} reconnect={id => void perform(() => startSignIn('reconnect', id))} reorder={ids => void perform(() => reorder(ids))}/> : <p>{accountSummary(account)}</p>}
-      {accountStale && <p className="metadata" role="status">Account Status Could Not Be Refreshed</p>}
+      {!account ? !hostFailed && !accountFailed && <p>Checking saved account…</p> : account.accounts?.length ? <ChatGptAccountList status={account} disabled={newAccountBlocked} reconnect={id => void perform(() => startSignIn('reconnect', id))} reorder={ids => void perform(() => reorder(ids))}/> : <p>{accountSummary(account)}</p>}
       {account && account.state !== 'available' && <p className="metadata">{account.message}</p>}
       {!!signIn?.id && signIn.state !== 'completed' && showSignIn && <p className="metadata" role="status">{waitingForSignIn ? '' : 'Earlier sign-in: '}{signIn.message}</p>}
       {signIn?.state === 'waiting' && (signIn.authorizationUrl || signIn.verificationUrl) && <div className="device-signin">{signIn.userCode && <><span>Your Sign-In Code</span><code>{signIn.userCode}</code></>}<a className="button-link" href={signIn.authorizationUrl ?? signIn.verificationUrl} target="_blank" rel="noopener noreferrer">Continue In Browser</a><p className="metadata">{signIn.method === 'browser' ? 'Finish in a browser on this computer.' : 'Use this code only for the sign-in you started here.'}{accountTime(signIn.expiresAt) ? ` Expires ${accountTime(signIn.expiresAt)}.` : ''}</p></div>}
-      <div className="setup-actions">{waitingForSignIn && <button disabled={busy || !canConnect || !signIn?.id} onClick={() => void perform(() => request('assistant/sign-in/cancel', { requestId: crypto.randomUUID(), epoch: snapshot.epoch, attemptId: signIn!.id }))}>Stop Sign-In</button>}{pendingSignIn && <button disabled={busy || !canConnect} onClick={() => void perform(() => submitSignIn(pendingSignIn))}>Resume Sign-In</button>}{pendingOrder && <button disabled={busy || !canConnect || waitingForSignIn} onClick={() => void perform(() => reorder(pendingOrder.profileIds))}>Resume Account Change</button>}</div>
+      <div className="setup-actions">
+        {waitingForSignIn && <button disabled={busy || !canConnect || !signIn?.id} onClick={() => void perform(() => request('assistant/sign-in/cancel', { requestId: crypto.randomUUID(), epoch: snapshot.epoch, attemptId: signIn!.id }))}>Stop Sign-In</button>}
+        {pendingSignIn && <button disabled={accountBlocked} onClick={() => void perform(() => submitSignIn(pendingSignIn))}>Resume Sign-In</button>}
+        {pendingOrder && <button disabled={accountBlocked || waitingForSignIn} onClick={() => void perform(() => reorder(pendingOrder.profileIds))}>Resume Account Change</button>}
+      </div>
       <details className="settings-details account-add"><summary>Add ChatGPT account</summary>
       {!remoteHost && !waitingForSignIn && <label className="chatgpt-signin-method">Sign-In Method<select value={method} disabled={busy || !!pendingSignIn} onChange={event => setMethod(event.target.value as ChatGptSignInMethod)}><option value="browser">Browser</option><option value="device-code">Device Code</option></select></label>}
-      <button disabled={busy || waitingForSignIn || !canConnect || !runtime?.canSignIn || !!pendingSignIn || !!pendingOrder} onClick={() => void perform(() => startSignIn('add'))}>Sign in to ChatGPT</button></details>
+      <button disabled={newAccountBlocked} onClick={() => void perform(() => startSignIn('add'))}>Sign in to ChatGPT</button></details>
       {remoteHost && waitingForSignIn && <p className="metadata">Use this code on any device. Browser callbacks require a temporary host connection.</p>}
       {runtime && !runtime.canSignIn && !waitingForSignIn && <p className="metadata">Start the Assistant on this host to sign in here. For another host, sign in there.</p>}
     </div>

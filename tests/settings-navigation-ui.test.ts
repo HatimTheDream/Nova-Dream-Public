@@ -6,6 +6,7 @@ import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { createElement } from 'react';
 import { defaultLayout, type Snapshot } from '../packages/domain/contracts';
+import type { AssistantConnection, Conversation } from '../packages/domain/assistant';
 
 const key = Symbol.for('nova.test.settings-navigation');
 const reactUrl = pathToFileURL(createRequire(import.meta.url).resolve('react')).href;
@@ -38,6 +39,7 @@ const hooks = registerHooks({
 });
 const { SettingsPage, SettingsPanel } = await import('../apps/client/src/SettingsPage');
 const { Connections } = await import('../apps/client/src/Connections');
+const { useConversationAccount } = await import('../apps/client/src/ConversationAccount');
 const { PhoneSettings, PhonePairingScreen } = await import('../apps/client/src/Phone');
 const { ApiError } = await import('../apps/client/src/api');
 const { GeneralSettings } = await import('../apps/client/src/GeneralSettings');
@@ -188,8 +190,128 @@ test('Navigation reset requires its own review and retains unrelated appearance 
 });
 
 const runtime = { state: 'running', canSignIn: true };
-const assistant = { connection: { state: 'ready', generation: 1, url: 'wss://fixture', modelAuthReady: false } };
+const connection: AssistantConnection = { state: 'ready', generation: 'first', url: 'wss://fixture', modelAuthReady: false, grantedScopes: ['operator.write'], methods: [], message: '' };
+const assistant = { connection };
 const reading = (path: string) => path.endsWith('/runtime') ? runtime : path.endsWith('/state') ? assistant : path.endsWith('/account') ? { state: 'available', accounts: [], emails: [], profileCount: 0 } : path.endsWith('/sign-in') ? { state: 'idle' } : { state: 'unconfigured', message: 'Synthetic voice unavailable' };
+
+test('a read-only connection can confirm model access without offering a writable chat', async () => {
+  const app = host(Connections, { snapshot: snapshot(), online: true, openAssistant() {}, section: 'assistant' },
+    path => path.endsWith('/state') ? { connection: { ...connection, grantedScopes: ['operator.read'], modelAuthReady: true } } : reading(path));
+  try {
+    await app.flush();
+    assert.match(text(app.tree), /Read-only connection/);
+    assert.match(text(app.tree), /write access/);
+    assert.doesNotMatch(text(app.tree), /Ready to work/);
+    const before = app.calls.length;
+    app.button('Check status').props.onClick();
+    await app.flush();
+    assert.ok(app.calls.slice(before).some(call => call.path.endsWith('/state')));
+    assert.ok(app.calls.every(call => call.init.method === 'GET' && !call.path.includes('refresh=1')));
+  } finally { app.close(); }
+});
+
+test('lost runtime or Assistant reads cannot leave startup enabled or report old readiness, and retry only reads', async () => {
+  for (const url of ['/runtime', '/state']) {
+    let unavailable = true;
+    const app = host(Connections, { snapshot: snapshot(), online: true, openAssistant() {}, section: 'assistant' }, path => {
+      if (unavailable && path.endsWith(url)) throw Error('Synthetic outage');
+      return path.endsWith('/state') ? { connection: { ...connection, modelAuthReady: true } } : reading(path);
+    });
+    try {
+      await app.flush();
+      assert.match(text(app.tree), /Host status unavailable/);
+      assert.doesNotMatch(text(app.tree), /Ready to work|Checking this host/);
+      assert.equal(app.button('Sign in to ChatGPT').props.disabled, true);
+      assert.equal(app.button('Connect Gateway').props.disabled, true);
+      unavailable = false;
+      app.button('Check status').props.onClick(); await app.flush();
+      assert.match(text(app.tree), /Ready to work/);
+      unavailable = true;
+      window.dispatchEvent(new Event('focus')); await app.flush();
+      assert.doesNotMatch(text(app.tree), /Ready to work/);
+      assert.match(text(app.tree), /Host status unavailable/);
+      assert.ok(app.calls.every(c => c.init.method === 'GET' && !c.path.includes('refresh=1')));
+    } finally { app.close(); }
+  }
+});
+
+test('hidden setup pauses ordinary reads and a failed status retry never resumes the pending sign-in', async () => {
+  let failed = true;
+  const app = host(Connections, { snapshot: snapshot(), online: true, openAssistant() {}, section: 'accounts' }, path => {
+    if (failed && path.endsWith('/sign-in')) throw Error('Unreachable');
+    return reading(path);
+  });
+  try {
+    const key = 'e3:chatgpt-signin-request:settings-fixture';
+    const intent = JSON.stringify({ requestId: 'original', epoch: 'settings-fixture', method: 'device-code' });
+    app.stored.values.set(key, intent);
+    await app.flush();
+    assert.match(text(app.tree), /Account status unavailable/);
+    assert.equal(app.button('Resume Sign-In').props.disabled, true);
+    const count = app.calls.length;
+    await app.update({ section: null });
+    window.dispatchEvent(new Event('focus')); await app.flush();
+    assert.equal(app.calls.length, count);
+    await app.update({ section: 'accounts' });
+    assert.equal(app.calls.length, count + 5);
+    failed = false;
+    app.button('Check status').props.onClick(); await app.flush();
+    assert.equal(app.button('Resume Sign-In').props.disabled, false);
+    assert.equal(app.stored.values.get(key), intent);
+    assert.ok(app.calls.every(c => c.init.method === 'GET'));
+  } finally { app.close(); }
+});
+
+test('new draft checks account only when access is unconfirmed on a visible, connected host', async () => {
+  const app = host(useConversationAccount, {
+    snapshot: snapshot(), connection: { ...connection, modelAuthReady: true },
+    blocked: false, visible: true, async onChange() { assert.fail('A read must not switch accounts'); },
+  }, () => ({ state: 'empty' }));
+  try {
+    await app.flush(); await app.tree.refresh();
+    await app.update({ connection: { ...connection, state: 'disconnected' } });
+    assert.equal(app.calls.length, 0);
+    await app.update({ connection });
+    assert.equal(app.calls.length, 1);
+    assert.equal(app.tree.status.state, 'empty');
+    const oldCheck = app.tree.refresh;
+    await app.update({ visible: false });
+    window.dispatchEvent(new Event('focus')); await oldCheck(); await app.flush();
+    assert.equal(app.calls.length, 1);
+    assert.equal(app.tree.status, undefined);
+    await app.update({ visible: true });
+    assert.equal(app.calls.length, 2);
+    await app.tree.refresh(); await app.flush();
+    assert.equal(app.calls.length, 3);
+    assert.ok(app.calls.every(c => c.path === '/api/assistant/account' && c.init.method === 'GET'));
+  } finally { app.close(); }
+});
+
+test('late account results from a previous host cannot overwrite the replacement or clear its failed check', async () => {
+  let complete!: (value: unknown) => void, step = 0;
+  const app = host(useConversationAccount, {
+    snapshot: snapshot(), connection, conversation: { id: 'original' } as Conversation,
+    blocked: false, visible: true, async onChange() { assert.fail('Stale account read changed preference'); },
+  }, () => {
+    step++;
+    if (step === 1) return new Promise(resolve => { complete = resolve; });
+    if (step === 2) return { state: 'available', message: 'New host' };
+    throw Error('Synthetic read failure');
+  });
+  try {
+    await app.flush();
+    await app.update({ connection: { ...connection, generation: 'new' } });
+    assert.equal(app.calls[0].init.signal?.aborted, true);
+    assert.equal(app.tree.status.message, 'New host');
+    await app.tree.refresh(); await app.flush();
+    complete({ state: 'empty', message: 'Old host' }); await app.flush();
+    assert.equal(app.tree.status.message, 'New host');
+    assert.equal(app.tree.stale, true);
+    await app.update({ connection: { ...connection, generation: 'new', url: 'wss://new.invalid' } });
+    assert.equal(app.tree.status, undefined);
+    assert.equal(app.tree.stale, true);
+  } finally { app.close(); }
+});
 
 test('one Connections owner retains a gateway secret and exact sign-in through Accounts, Setup and index', async () => {
   let confirm!: (value: unknown) => void;

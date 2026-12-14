@@ -4,6 +4,7 @@ import './device-voice.css';
 
 type Props = {
   panel: RefObject<HTMLDivElement | null>;
+  review: RefObject<HTMLSpanElement | null>;
   listening: boolean;
   recording: boolean;
   spoken: boolean;
@@ -11,6 +12,7 @@ type Props = {
   message: string;
   caption: string;
   recovery: string;
+  copyOnly: boolean;
   listenAfter: boolean;
   showFollowUp: boolean;
   onTalk: () => void;
@@ -21,7 +23,7 @@ type Props = {
 };
 
 export function DeviceVoiceBar({
-  panel, listening, recording, spoken, playback, message, caption, recovery, listenAfter, showFollowUp,
+  panel, review, listening, recording, spoken, playback, message, caption, recovery, copyOnly, listenAfter, showFollowUp,
   onTalk, onEnd, onInsert, onDiscard, onFollowUp,
 }: Props) {
   const captions = useRef<HTMLSpanElement>(null);
@@ -33,11 +35,11 @@ export function DeviceVoiceBar({
   const Icon = recording ? AudioLines : recovery ? MicOff : Mic;
   return <div ref={panel} className="device-voice" data-recording={recording || undefined}
     role="group" aria-label="Device voice">
-    {playback || <div className="voice-indicator">
+    {(!recovery && playback) || <div className="voice-indicator">
       <span className="voice-symbol" aria-hidden="true"><Icon size={19} /></span>
       <div>
         <strong>{recovery ? 'Interrupted speech' : spoken ? 'Replies aloud' : 'Dictation'}</strong>
-        <span role="status">{message}</span>
+        <span role="status">{copyOnly ? 'Select and copy any words you want to keep before discarding.' : message}</span>
       </div>
     </div>}
     {!recovery && <button type="button" autoFocus={listening} className="compact-action" onClick={onTalk}>
@@ -52,9 +54,9 @@ export function DeviceVoiceBar({
       {caption}
     </span>}
     {recovery && <div className="voice-recovery">
-      <span role="region" aria-label="Interrupted words" dir="auto" tabIndex={0}>{recovery}</span>
+      <span ref={review} role="region" aria-label="Interrupted words" dir="auto" tabIndex={0} style={{ userSelect: 'text' }}>{recovery}</span>
       <div>
-        <button type="button" className="compact-action" onClick={onInsert}>Insert words</button>
+        {!copyOnly && <button type="button" className="compact-action" onClick={onInsert}>Insert words</button>}
         <button type="button" className="text-button" onClick={onDiscard}>Discard words</button>
       </div>
     </div>}

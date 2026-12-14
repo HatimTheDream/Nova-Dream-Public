@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { accountIdSchema } from './account-id.js';
 
 export const providerSchema = z.enum(['google', 'microsoft']);
 export type Provider = z.infer<typeof providerSchema>;
@@ -8,8 +9,7 @@ export const clientConfigurationSchema = z.discriminatedUnion('provider', [
 ]);
 export type ClientConfiguration = z.infer<typeof clientConfigurationSchema>;
 export const accountRequestSchema = z.object({ requestId: z.uuid(), epoch: z.uuid() });
-/** Service-owned account IDs are opaque; OAuth currently uses provider:subject-hash. */
-export const accountIdSchema = z.string().regex(/^[A-Za-z0-9:_-]{1,100}$/);
+export { accountIdSchema };
 export const configureAccountSchema = accountRequestSchema.extend({ expectedRevision: z.number().int().nonnegative(), configuration: clientConfigurationSchema }).strict();
 export const accountPermissionSchema = z.enum(['mailDraft', 'mailSend', 'mailModify', 'calendarWrite', 'contactsRead', 'contactsWrite']);
 export type AccountPermission = z.infer<typeof accountPermissionSchema>;

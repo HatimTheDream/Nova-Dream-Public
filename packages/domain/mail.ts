@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { accountIdSchema } from './accounts.js';
+import { accountIdSchema } from './account-id.js';
 
 const id = z.string().min(1).max(2000);
 export const mailFolderSchema = z.enum(['inbox', 'sentitems', 'drafts', 'archive', 'deleteditems']);

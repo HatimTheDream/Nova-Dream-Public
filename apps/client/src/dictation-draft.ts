@@ -46,6 +46,13 @@ export class DictationDraft {
     return !this.detached;
   }
 
+  /** A detached result still needs recovery. A no-op cannot confirm delivery. */
+  project(current: string, speech: string, id: string) {
+    if (this.detached || (this.id && this.id !== id))
+      throw Error('The draft changed. Copy the words you want to keep.');
+    return this.update(current, speech, id);
+  }
+
   update(current: string, speech: string, id: string) {
     if (!this.begun) this.begin(current);
     if (this.id && this.id !== id || this.detached) return current;
