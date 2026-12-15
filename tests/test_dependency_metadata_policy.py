@@ -1,7 +1,5 @@
 import base64,copy,hashlib,importlib.util,io,json,pathlib,tarfile,tempfile,unittest
 import subprocess
-from unittest.mock import patch
-from types import SimpleNamespace
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 def load(name,path):
  spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
@@ -120,32 +118,74 @@ class MetadataPolicy(unittest.TestCase):
    with self.assertRaises((RuntimeError,FileNotFoundError)):m.produce(v,root/'must-not-exist')
    self.assertFalse((root/'must-not-exist').exists())
 
+class FrozenGitFixture:
+ """Use the actual object database for both Git layouts. Never contact origin."""
+
+ def __init__(self, root, repo, prefix, workflow):
+  self.checkout = root / 'checkout'
+  self.checkout.mkdir()
+  self.prefix = prefix
+  self.git('init', '--quiet', '--template=')
+  self.git('config', 'user.name', 'Synthetic Test')
+  self.git('config', 'user.email', 'test@example.invalid')
+  self.git('config', 'core.autocrlf', 'false')
+  self.git('remote', 'add', 'origin', 'https://github.com/HatimTheDream/' + repo + '.git')
+  common = ('package-lock.json', 'scripts/host.mjs', 'scripts/candidate.mjs',
+            'scripts/update-app-archive.py', 'scripts/retain-ci-candidate.py',
+            *('deploy/update-runner/' + name for name in (
+                'install.py', 'recovery.py', 'app_dependencies.py', 'codex_log_retention.py',
+                'workspace_key.py', 'verify-session-bindings.mjs', 'request_install.py', 'operator_rehearsal.py')))
+  for name in common:
+   self.put(prefix + name, ('synthetic committed ' + name + '\n').encode())
+  self.put(workflow, b'name: synthetic\n')
+
+ def git(self, *args):
+  return subprocess.run(['git', '-c', 'maintenance.auto=false', '-c', 'commit.gpgsign=false', *args],
+                        cwd=self.checkout, capture_output=True, check=True, timeout=30).stdout
+
+ def put(self, name, raw):
+  path = self.checkout / name
+  path.parent.mkdir(parents=True, exist_ok=True)
+  path.write_bytes(raw)
+
+ def commit(self, schema, scripts=None):
+  package = {'edition3': {'schemaVersion': schema}, 'scripts': scripts or {}}
+  self.put(self.prefix + 'package.json', json.dumps(package).encode())
+  self.git('add', '--force', '.')
+  self.git('commit', '--quiet', '-m', 'Synthetic capture fixture')
+  return self.git('rev-parse', 'HEAD').decode().strip()
+
+
 class FrozenCommandSource(unittest.TestCase):
  def test_optional_command_is_read_from_exact_git_commit_and_absence_is_not_invented(self):
-  c=load('artifact_primitives',ROOT/'scripts/release-artifact-primitives.py')
-  for command,enabled,missing in ((command,enabled,missing) for command in ('release:deliver','quality') for enabled,missing in ((False,False),(True,False),(True,True))):
-   with tempfile.TemporaryDirectory(prefix='nova-source-policy-') as temporary:
-    root=pathlib.Path(temporary).resolve();checkout=root/'checkout';checkout.mkdir();commit='a'*40;calls=[]
-    filename='release-deliver.mjs' if command=='release:deliver' else 'quality.mjs'
-    package={'scripts':{command:'node scripts/'+filename}} if enabled else {'scripts':{}}
-    def run(args,**kwargs):
-     command=args[1:];calls.append(command)
-     if command[0]=='rev-parse':raw=(commit+'\n').encode()
-     elif command[:3]==['remote','get-url','origin']:raw=b'https://github.com/HatimTheDream/Nova-Dream-Public.git\n'
-     elif command[0]=='show':
-      name=command[1].split(':',1)[1]
-      if name=='scripts/'+filename and missing:return SimpleNamespace(returncode=1,stdout=b'',stderr=b'missing')
-      raw=json.dumps(package).encode() if name=='package.json' else b'exact committed source'
-     else:raise AssertionError(command)
-     return SimpleNamespace(returncode=0,stdout=raw,stderr=b'')
-    with patch.object(c.subprocess,'run',run):
-     if missing:
-      with self.assertRaisesRegex(RuntimeError,'Frozen Git source check failed'):c.frozen_source('Nova-Dream-Public',commit,'fixture-git',checkout=checkout,output_root=root,committed_only=True)
-     else:
-      source,bound=c.frozen_source('Nova-Dream-Public',commit,'fixture-git',checkout=checkout,output_root=root,committed_only=True)
-      self.assertEqual('scripts/'+filename in bound,enabled)
-      if enabled:self.assertEqual((source/'scripts'/filename).read_bytes(),b'exact committed source')
-    self.assertEqual(['show',commit+':scripts/'+filename] in calls,enabled)
+  c = load('artifact_primitives', ROOT / 'scripts/release-artifact-primitives.py')
+  repo = 'Nova-Dream-Public'
+  for command, filename in [('release:deliver', 'scripts/release-deliver.mjs'), ('quality', 'scripts/quality.mjs')]:
+   with self.subTest(command=command), tempfile.TemporaryDirectory(prefix='nova-source-policy-') as temporary:
+    root = pathlib.Path(temporary).resolve()
+    fixture = FrozenGitFixture(root, repo, '', '.github/workflows/quality.yml')
+    scripts = {command: 'node ' + filename}
+    fixture.put(filename, b'present but not enabled')
+    disabled = fixture.commit(55)
+    (fixture.checkout / filename).unlink()
+    missing = fixture.commit(55, scripts)
+    fixture.put(filename, b'exact committed source')
+    enabled = fixture.commit(55, scripts)
+    fixture.put(filename, b'uncommitted mutation must never be captured')
+
+    def capture(commit):
+     return c.frozen_source(repo, commit, 'git', checkout=fixture.checkout, output_root=root, committed_only=True)
+
+    source, bound = capture(disabled)
+    self.assertNotIn(filename, bound)
+    self.assertFalse((source / filename).exists())
+    with self.assertRaisesRegex(RuntimeError, '^incomplete-frozen-tree$'):
+     capture(missing)
+    self.assertFalse((root / ('frozen-source-' + repo + '-' + missing)).exists())
+    source, bound = capture(enabled)
+    self.assertEqual((source / filename).read_bytes(), b'exact committed source')
+    self.assertEqual(bound[filename]['sha256'], hashlib.sha256(b'exact committed source').hexdigest())
+
 
 class FrozenMigrationSource(unittest.TestCase):
  def test_actual_git_capture_preserves_legacy_and_requires_complete_schema60_closure(self):
@@ -155,25 +195,9 @@ class FrozenMigrationSource(unittest.TestCase):
   for repo,prefix,workflow in (('Nova-Dream','edition3/','.github/workflows/nova-release.yml'),
                                ('Nova-Dream-Public','','.github/workflows/quality.yml')):
    with self.subTest(repository=repo), tempfile.TemporaryDirectory(prefix='nova-frozen-migration-') as temporary:
-    root=pathlib.Path(temporary).resolve();checkout=root/'checkout';checkout.mkdir()
-    def git(*args):
-     result=subprocess.run(['git','-c','maintenance.auto=false','-c','commit.gpgsign=false',*args],cwd=checkout,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-     self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-     return result.stdout
-    git('init','--quiet');git('config','user.name','Synthetic Test');git('config','user.email','test@example.invalid')
-    git('config','core.autocrlf','false');git('remote','add','origin','https://github.com/HatimTheDream/'+repo+'.git')
-    def put(name,raw):
-     path=checkout/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
-    common=('package-lock.json','scripts/host.mjs','scripts/candidate.mjs','scripts/update-app-archive.py',
-            'scripts/retain-ci-candidate.py',*( 'deploy/update-runner/'+name for name in (
-            'install.py','recovery.py','app_dependencies.py','codex_log_retention.py','workspace_key.py',
-            'verify-session-bindings.mjs','request_install.py','operator_rehearsal.py')))
-    for name in common:put(prefix+name,('synthetic committed '+name+'\n').encode())
-    put(workflow,b'name: synthetic\n')
-    def commit(schema):
-     put(prefix+'package.json',json.dumps({'edition3':{'schemaVersion':schema},'scripts':{}}).encode())
-     git('add','.');git('commit','--quiet','-m','Synthetic capture fixture')
-     return git('rev-parse','HEAD').decode().strip()
+    root=pathlib.Path(temporary).resolve()
+    fixture=FrozenGitFixture(root,repo,prefix,workflow)
+    checkout,put,commit=fixture.checkout,fixture.put,fixture.commit
     legacy=commit(55)
     _,bound=c.frozen_source(repo,legacy,'git',checkout=checkout,output_root=root,committed_only=True)
     self.assertFalse(any('deploy/update-runner/'+name in bound for name in helpers))
@@ -181,7 +205,7 @@ class FrozenMigrationSource(unittest.TestCase):
      for name in helpers:put(prefix+'deploy/update-runner/'+name,('exact '+name+'\n').encode())
      (checkout/(prefix+'deploy/update-runner/'+missing)).unlink()
      incomplete=commit(60)
-     with self.assertRaisesRegex(RuntimeError,'Frozen Git source check failed'):
+     with self.assertRaisesRegex(RuntimeError,'^incomplete-frozen-tree$'):
       c.frozen_source(repo,incomplete,'git',checkout=checkout,output_root=root,committed_only=True)
      self.assertFalse((root/('frozen-source-'+repo+'-'+incomplete)).exists())
     for name in helpers:put(prefix+'deploy/update-runner/'+name,('exact '+name+'\n').encode())
