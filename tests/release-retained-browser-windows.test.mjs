@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {canonicalBrowser,retainedWindowPolicy,sha256,verifyRetainedPreparation,verifyRetainedWindowPolicy} from '../scripts/release-delivery-browser-primitives.mjs';
-import {observeWindowPair,verifyWindowPairEvidence} from '../scripts/release-delivery-browser-checks.mjs';
+import {observeWindowPair,ready,verifyWindowPairEvidence} from '../scripts/release-delivery-browser-checks.mjs';
 
 function fixture(){
   const priorCandidateId=sha256('prior candidate'),targetCandidateId=sha256('target candidate');
@@ -43,6 +43,35 @@ test('simultaneous observations retain their exact old/new document and epoch th
     v=>v.reloaded.opened.timeOrigin++,v=>v.reloaded.original.timeOrigin=v.reloaded.opened.timeOrigin,
     v=>v.reloaded.opened.document.assets='/different/',v=>v.reloaded.original.reducedMotion=true]){
     const value=JSON.parse(JSON.stringify(coverage));change(value);assert.throws(()=>verifyWindowPairEvidence(binding,prepared,value));
+  }
+});
+test('new-tab readiness closes both connections without redirects, retries or auth changes',async()=>{
+  const {binding,coverage}=fixture(),identity=coverage.mixed.opened.document;
+  const origin='http://127.0.0.1:4383',health=origin+'/api/health',snapshot=origin+'/api/snapshot';
+  const headers={'X-Edition3-Client':'1','X-Edition3-Candidate':identity.candidateId};
+  const calls=[];
+  let fault;
+  const page={locator:()=>({waitFor:async()=>{}}),evaluate:async()=>identity,request:{
+    get:async(url,options)=>{
+      calls.push({url,options});
+      if(fault==='reset'&&url===health)throw Error('ECONNRESET');
+      return {ok:()=>fault!=='unauthorized',url:()=>fault==='redirect'?origin:url,
+        headers:()=>({connection:fault===url?'keep-alive':'close'}),json:async()=>({epoch:binding.epoch})};
+    }
+  }};
+  assert.equal((await ready(page,origin,{closeConnections:true})).epoch,binding.epoch);
+  const limits={timeout:20000,maxRedirects:0,maxRetries:0};
+  assert.deepEqual(calls.splice(0),[
+    {url:health,options:{...limits,headers:{Connection:'close'}}},
+    {url:snapshot,options:{...limits,headers:{...headers,Connection:'close'}}}
+  ]);
+  await ready(page,origin);
+  assert.deepEqual(calls.splice(0),[{url:health,options:undefined},{url:snapshot,options:{headers}}]);
+  for(const [failure,reason] of [[health,/connection-unconfirmed/],[snapshot,/connection-unconfirmed/],
+    ['redirect',/connection-unconfirmed/],['unauthorized',/readiness-unavailable/],['reset',/ECONNRESET/]]){
+    fault=failure;
+    await assert.rejects(ready(page,origin,{closeConnections:true}),reason);
+    assert.deepEqual(calls.splice(0).map(call=>call.url),[health,snapshot]);
   }
 });
 test('producer observes both actual page handles and refuses a replaced draft or closed page',async()=>{

@@ -86,13 +86,24 @@ export function verifyWindowPairEvidence(binding,prepared,coverage) {
   }
   return coverage;
 }
-export async function ready(page,baseUrl) {
+export async function ready(page,baseUrl,{closeConnections=false}={}) {
   // The startup crossfade mounts a temporary workspace. Navigation and drafts
   // must begin in the workspace that stays mounted after the crossfade.
   await page.locator('.app-shell:not(.startup-handoff .app-shell)').waitFor({state:'visible',timeout:45000});
   const identity=await documentIdentity(page),headers={'X-Edition3-Client':'1','X-Edition3-Candidate':identity.candidateId};
-  const [h,s]=await Promise.all([page.request.get(baseUrl+'/api/health'),page.request.get(baseUrl+'/api/snapshot',{headers})]);
+  const healthUrl=baseUrl+'/api/health',snapshotUrl=baseUrl+'/api/snapshot';
+  // Both tabs share a request pool. The new tab's sockets can expire while the
+  // original tab reloads, so retire just this pair without replaying requests.
+  const readOptions=auth=>closeConnections
+    ? {headers:{...auth,Connection:'close'},timeout:20000,maxRedirects:0,maxRetries:0}
+    : auth && {headers:auth};
+  const [h,s]=await Promise.all([
+    page.request.get(healthUrl,readOptions()),
+    page.request.get(snapshotUrl,readOptions(headers))
+  ]);
   need(h.ok()&&s.ok(),'browser-authenticated-readiness-unavailable');
+  if(closeConnections)need(h.url()===healthUrl&&s.url()===snapshotUrl
+    &&h.headers().connection==='close'&&s.headers().connection==='close','browser-read-connection-unconfirmed');
   const health=await h.json(),snapshot=await s.json();return {health,epoch:snapshot.epoch,identity};
 }
 export function verifyInitialBrowserIdentity(initial,binding) {
@@ -191,7 +202,8 @@ export async function verifyBrowserTransition(context,oldPage,prepared,options,i
   const newPage=await context.newPage();
   if(windowBinding)await newPage.emulateMedia({reducedMotion:'no-preference'});
   await newPage.goto(options.baseUrl,{waitUntil:'domcontentloaded'});
-  const fresh=await ready(newPage,options.baseUrl);verifyBrowserHealth(fresh.health,expected,fresh.epoch,contract);verifyDocumentIdentity(fresh.identity,fresh.health,contract);check('new-document-identity');
+  const fresh=await ready(newPage,options.baseUrl,{closeConnections:installed.route==='full'&&Boolean(windowBinding)});
+  verifyBrowserHealth(fresh.health,expected,fresh.epoch,contract);verifyDocumentIdentity(fresh.identity,fresh.health,contract);check('new-document-identity');
   const mixed=windowBinding?await observeWindowPair(context,oldPage,newPage,prepared.epoch,fresh.epoch,prepared.draft):null;
   await milestone('new-page-ready');
   await oldPage.getByRole('button',{name:installed.route==='frontend'?'Refresh':'Reload app',exact:true}).click();

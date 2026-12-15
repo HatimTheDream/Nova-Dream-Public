@@ -73,6 +73,12 @@ RETAINED_2_36_3_SOURCES = {
     'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
     'qualified-startup.py': '25c5eefb3d94bc86a02e3e023ea0a4752011b2dce991ca3334b9745fe2b7d9fa',
 }
+RETAINED_2_36_4_SOURCES = {
+    'contracts.py': '3c0f33281a33602e3b37290052e12591fa4825edff0d013597999151561012f4',
+    'produce-startup-inputs.py': 'dc0a8b89f7d200ffd2497c2c9c7299fe2635dd4e2f362a447632dd381b8f3db0',
+    'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
+    'qualified-startup.py': 'efa2dc730830b6ca6b82c32b2630332b874114f0c4692b978eb3fa45bf1b3bfa',
+}
 RETAINED_TARGET_RELEASES = {
     RETAINED_TARGET_PRODUCER: ('2.28.50', '2.29.0', '1.0.424'),
     RETAINED_233_SOURCES['qualified-startup.py']: ('2.29.0', '2.33.0', '1.0.431'),
@@ -82,6 +88,7 @@ RETAINED_TARGET_RELEASES = {
     RETAINED_2_36_1_SOURCES['qualified-startup.py']: ('2.29.0', '2.36.1', '1.0.442'),
     RETAINED_2_36_2_SOURCES['qualified-startup.py']: ('2.29.0', '2.36.2', '1.0.443'),
     RETAINED_2_36_3_SOURCES['qualified-startup.py']: ('2.29.0', '2.36.3', '1.0.444'),
+    RETAINED_2_36_4_SOURCES['qualified-startup.py']: ('2.29.0', '2.36.4', '1.0.445'),
 }
 SAME_SCHEMA_BASELINE = 'verified-closed-schema60-target-retained'
 
@@ -1489,7 +1496,7 @@ def retained_target_release(sources, binding, prior_manifest, donor):
     if runner != RETAINED_TARGET_PRODUCER:
         # A shared parent does not make the successor contracts interchangeable.
         need(sources in (RETAINED_233_SOURCES, RETAINED_235_SOURCES,
-                         RETAINED_2_35_1_SOURCES, RETAINED_2_35_4_SOURCES, RETAINED_2_36_1_SOURCES, RETAINED_2_36_2_SOURCES, RETAINED_2_36_3_SOURCES)
+                         RETAINED_2_35_1_SOURCES, RETAINED_2_35_4_SOURCES, RETAINED_2_36_1_SOURCES, RETAINED_2_36_2_SOURCES, RETAINED_2_36_3_SOURCES, RETAINED_2_36_4_SOURCES)
              and prior_manifest.get('buildVersion') == '1.0.424'
              and donor.get('adapterSha256') == RETAINED_TARGET_PRODUCER
              and donor.get('purpose') == 'qualified-retained-target-release-' + prior, fail)

@@ -1,3 +1,8 @@
+## [2.36.4] - 2026-12-14 · Nova Dream 4.0 — Project Focus And Steadier Updates
+
+- Keep project files and instructions close while you chat. Preview moves and removals before changing saved conversations.
+- Update checks now wait briefly for a maintenance renewal to settle and still require a fully idle workspace. Browser checks open fresh connections when a new version is ready.
+
 ## [2.36.3] - 2026-12-14 · Nova Dream 4.0 — Project Focus And Reliable Startup
 
 - Keep project instructions and files in reach while you chat. Review a move or removal before it changes your saved conversations.
