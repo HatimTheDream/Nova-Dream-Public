@@ -1,3 +1,9 @@
+## [2.36.5] - 2026-12-15 · Nova Dream 4.0 — Faster Updates And Safer Recovery
+
+- Future updates that change only the interface can take a shorter route once both editions and the installed service pass compatibility checks.
+- Recovery checks read fewer files twice. Updates can reuse verified downloads and check the two editions in parallel.
+- If a connection drops, the updater checks the original job before it decides what to do next. This helps prevent duplicate installations.
+
 ## [2.36.4] - 2026-12-14 · Nova Dream 4.0 — Project Focus And Steadier Updates
 
 - Keep project files and instructions close while you chat. Preview moves and removals before changing saved conversations.

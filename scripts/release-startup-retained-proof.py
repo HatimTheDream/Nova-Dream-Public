@@ -79,6 +79,12 @@ RETAINED_2_36_4_SOURCES = {
     'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
     'qualified-startup.py': 'efa2dc730830b6ca6b82c32b2630332b874114f0c4692b978eb3fa45bf1b3bfa',
 }
+RETAINED_2_36_5_SOURCES = {
+    'contracts.py': '6b8e841691023bb89c6d682df8e6b1bc39eef0ed292517767d8890f9bc56d628',
+    'produce-startup-inputs.py': '83d9395813a780ec2cc13c856e82553e4afc3f7302211142c1508770cdd7c241',
+    'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
+    'qualified-startup.py': '963626d4c16ba737e4792b5bb2d69cdd9f5d345830eab4044d4fad5f0a81d6c4',
+}
 RETAINED_TARGET_RELEASES = {
     RETAINED_TARGET_PRODUCER: ('2.28.50', '2.29.0', '1.0.424'),
     RETAINED_233_SOURCES['qualified-startup.py']: ('2.29.0', '2.33.0', '1.0.431'),
@@ -89,6 +95,7 @@ RETAINED_TARGET_RELEASES = {
     RETAINED_2_36_2_SOURCES['qualified-startup.py']: ('2.29.0', '2.36.2', '1.0.443'),
     RETAINED_2_36_3_SOURCES['qualified-startup.py']: ('2.29.0', '2.36.3', '1.0.444'),
     RETAINED_2_36_4_SOURCES['qualified-startup.py']: ('2.29.0', '2.36.4', '1.0.445'),
+    RETAINED_2_36_5_SOURCES['qualified-startup.py']: ('2.36.4', '2.36.5', '1.0.446'),
 }
 SAME_SCHEMA_BASELINE = 'verified-closed-schema60-target-retained'
 
@@ -1493,7 +1500,12 @@ def retained_target_release(sources, binding, prior_manifest, donor):
     prior, target, build = RETAINED_TARGET_RELEASES[runner]
     need(binding['prior']['version'] == prior and set(binding['targets']) == {'private', 'public'}
          and all(t['version'] == target and t['buildVersion'] == build for t in binding['targets'].values()), fail)
-    if runner != RETAINED_TARGET_PRODUCER:
+    if runner == RETAINED_2_36_5_SOURCES['qualified-startup.py']:
+        need(sources == RETAINED_2_36_5_SOURCES
+             and prior_manifest.get('buildVersion') == '1.0.445'
+             and donor.get('adapterSha256') == RETAINED_2_36_4_SOURCES['qualified-startup.py']
+             and donor.get('purpose') == 'qualified-retained-target-release-' + prior, fail)
+    elif runner != RETAINED_TARGET_PRODUCER:
         # A shared parent does not make the successor contracts interchangeable.
         need(sources in (RETAINED_233_SOURCES, RETAINED_235_SOURCES,
                          RETAINED_2_35_1_SOURCES, RETAINED_2_35_4_SOURCES, RETAINED_2_36_1_SOURCES, RETAINED_2_36_2_SOURCES, RETAINED_2_36_3_SOURCES, RETAINED_2_36_4_SOURCES)

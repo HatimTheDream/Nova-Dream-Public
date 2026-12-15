@@ -126,6 +126,7 @@ test('bind the exact historical request, target, session and deadline', t => {
     [x => {x.original.binding.fullTarget.version = '2.36.2';}, /returned-profile/],
     [x => {x.original.binding.fullTarget.version = '2.36.3';}, /returned-profile/],
     [x => {x.original.binding.fullTarget.version = '2.36.4';}, /returned-profile/],
+    [x => {x.original.binding.fullTarget.version = '2.36.5';}, /returned-profile/],
     [x => {x.grant.browserReservation = {};}, /returned-record/],
     [x => {x.grant.issuedAtMs = 1800300;}, /returned-clock/],
     [x => {x.grant.expiresAtMs = x.original.deadlineAtMs - 1;}, /returned-clock/],

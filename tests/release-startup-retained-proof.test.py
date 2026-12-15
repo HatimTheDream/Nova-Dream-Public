@@ -92,14 +92,30 @@ class RetainedTargetBinding(unittest.TestCase):
         "2.36.2": (subject.RETAINED_2_36_2_SOURCES, '2.36.2', '1.0.443'),
         "2.36.3": (subject.RETAINED_2_36_3_SOURCES, '2.36.3', '1.0.444'),
         "2.36.4": (subject.RETAINED_2_36_4_SOURCES, '2.36.4', '1.0.445'),
+        "2.36.5": (subject.RETAINED_2_36_5_SOURCES, '2.36.5', '1.0.446'),
     }
 
     def successor(self, patch):
         _, binding, prior, donor = self.args()
         sources, version, build = self.successors[patch]
+        if version == '2.36.5':
+            binding['prior']['version'] = '2.36.4'
+            prior['buildVersion'] = '1.0.445'
+            donor.update(adapterSha256=subject.RETAINED_2_36_4_SOURCES['qualified-startup.py'],
+                         purpose='qualified-retained-target-release-2.36.4')
         for target in binding['targets'].values():
             target.update(version=version, buildVersion=build)
         return dict(sources), binding, prior, donor
+
+    def test_retained_365_rejects_the_previous_releases_donor(self):
+        for field, value in [('version', '2.29.0'), ('buildVersion', '1.0.424'),
+                             ('adapterSha256', subject.RETAINED_TARGET_PRODUCER),
+                             ('purpose', 'qualified-retained-target-release-2.29.0')]:
+            sources, binding, prior, donor = self.successor('2.36.5')
+            record = {'version': binding['prior'], 'buildVersion': prior}.get(field, donor)
+            record[field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+                subject.retained_target_release(sources, binding, prior, donor)
 
     def test_retained_producers_cannot_swap_targets(self):
         families = [self.args(), *(self.successor(patch) for patch in self.successors)]

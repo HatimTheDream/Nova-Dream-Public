@@ -40,6 +40,7 @@ function fixture(t, version='2.28.46', buildVersion='1.0.419') {
     '2.36.2': ['2.29.0','1.0.424'],
     '2.36.3': ['2.29.0','1.0.424'],
     '2.36.4': ['2.29.0','1.0.424'],
+    '2.36.5': ['2.36.4','1.0.445'],
     '2.30.2': ['2.29.0','1.0.424'],
   }[version] ?? ['2.28.39','1.0.412'];
   const old=app(oldId,...predecessor);
@@ -137,7 +138,8 @@ for (const [version, build, previousVersion, previousBuild] of [
   ['2.36.1', '1.0.442', '2.36.0', '1.0.441'],
   ['2.36.2', '1.0.443', '2.36.1', '1.0.442'],
   ['2.36.3', '1.0.444', '2.36.2', '1.0.443'],
-  ['2.36.4', '1.0.445', '2.36.3', '1.0.444']
+  ['2.36.4', '1.0.445', '2.36.3', '1.0.444'],
+  ['2.36.5', '1.0.446', '2.36.4', '1.0.445']
 ]) {
   test(`recovery update ${version} requires its own measured Tasks window and exact build`, t => {
     const f = fixture(t, version, build);
@@ -181,10 +183,13 @@ for (const [target, build, version, buildVersion] of [
   ['2.36.4', '1.0.445', '2.36.1', '1.0.442'],
   ['2.36.4', '1.0.445', '2.36.0', '1.0.441'],
   ['2.36.4', '1.0.445', '2.29.0', '1.0.423'],
+  ['2.36.5', '1.0.446', '2.29.0', '1.0.424'],
+  ['2.36.5', '1.0.446', '2.36.4', '1.0.444'],
+  ['2.36.5', '1.0.446', '2.36.3', '1.0.445'],
   ['2.30.1', '1.0.426', '2.30.0', '1.0.425'],
   ['2.30.2', '1.0.427', '2.30.0', '1.0.425'],
   ['2.30.2', '1.0.427', '2.30.1', '1.0.426']
-]) test(`${target} refuses the review-only ${version} as its installed predecessor`, t => {
+]) test(`${target} refuses ${version} / ${buildVersion} as its installed predecessor`, t => {
   const f=fixture(t,target,build), binding=f.bind();
   const reviewOnly={...binding.priorBundledTarget,version,buildVersion};
   assert.throws(() => verifyRetainedWindowPolicy(binding.windowPolicy,{...binding,priorBundledTarget:reviewOnly}),/policy-target-changed/);
@@ -205,7 +210,7 @@ test('normal release rejects changed evidence, wrong candidates, bad geometry, o
 });
 
 function qualifiedFull(t) {
-  const f=fixture(t,'2.36.4','1.0.445');
+  const f=fixture(t,'2.36.5','1.0.446');
   const before={...f.target.browserTools,timeoutMs:normalRemoteLimitMs};
   f.target.browserTools=nextBrowserOptions({...f.target,full:{},browserTools:before},f.descriptor.operation,3*3600000);
   assert.equal(before.timeoutMs,1800000);
@@ -319,14 +324,16 @@ test('a late launch stops before writing intent, and cannot renew a retained clo
   assert.deepEqual(JSON.parse(readFileSync(path)),kept.record);
 });
 
-test('an unregistered full update from the current base requires a new reviewed proof',async t=>{
-  const f=fixture(t);
-  const prior={candidateId:f.descriptor.operation.priorCandidateId,version:'2.36.4',buildVersion:'1.0.445'};
-  f.target.bases.private.manifest=f.save('installed',prior);
-  Object.assign(f.descriptor.operation,{version:'9.99.99',buildVersion:'1.9.999'});
-  delete f.target.browserWindowQualification;
-  f.descriptor.target=f.save('target',f.target);
-  const registry=createDeliveryRegistry();
-  await assert.rejects(registry.phasePreflight('package',f.descriptor,f.prior),/ordinary-window-qualification-required/);
-  assert.throws(f.bind,/ordinary-window-qualification-required/);
-});
+for (const [version, buildVersion] of [['2.36.4','1.0.445'],['2.36.5','1.0.446']]) {
+  test(`an unregistered full update from ${version} requires a new reviewed proof`,async t=>{
+    const f=fixture(t);
+    const prior={candidateId:f.descriptor.operation.priorCandidateId,version,buildVersion};
+    f.target.bases.private.manifest=f.save('installed',prior);
+    Object.assign(f.descriptor.operation,{version:'9.99.99',buildVersion:'1.9.999'});
+    delete f.target.browserWindowQualification;
+    f.descriptor.target=f.save('target',f.target);
+    const registry=createDeliveryRegistry();
+    await assert.rejects(registry.phasePreflight('package',f.descriptor,f.prior),/ordinary-window-qualification-required/);
+    assert.throws(f.bind,/ordinary-window-qualification-required/);
+  });
+}

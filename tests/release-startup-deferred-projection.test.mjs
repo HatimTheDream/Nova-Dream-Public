@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {sha256} from '../scripts/release-plan.mjs';
 import {DEFERRED_CAPTURE_STARTUP_SOURCES,DEFERRED_CAPTURE_STARTUP_HELPERS,
   COMPLETE_CAPTURE_STARTUP_SOURCES,COMPLETE_CAPTURE_STARTUP_HELPERS,PARKED_CAPTURE_STARTUP_HELPERS,
-  RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_2_35_1_STARTUP_SOURCES,RETAINED_2_35_4_STARTUP_SOURCES,RETAINED_2_36_1_STARTUP_SOURCES,RETAINED_2_36_2_STARTUP_SOURCES,RETAINED_2_36_3_STARTUP_SOURCES,RETAINED_2_36_4_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS,
+  RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_2_35_1_STARTUP_SOURCES,RETAINED_2_35_4_STARTUP_SOURCES,RETAINED_2_36_1_STARTUP_SOURCES,RETAINED_2_36_2_STARTUP_SOURCES,RETAINED_2_36_3_STARTUP_SOURCES,RETAINED_2_36_4_STARTUP_SOURCES,RETAINED_2_36_5_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS,
   verifyStartupRetainedProjection} from '../scripts/release-delivery-startup-retained.mjs';
 import {startupCommandFixture,helperBytes} from '../support/startup-command-fixture.mjs';
 
@@ -23,11 +23,12 @@ function projection(t,sources=DEFERRED_CAPTURE_STARTUP_SOURCES){
     [RETAINED_2_36_2_STARTUP_SOURCES, {version:'2.36.2',buildVersion:'1.0.443'}],
     [RETAINED_2_36_3_STARTUP_SOURCES, {version:'2.36.3',buildVersion:'1.0.444'}],
     [RETAINED_2_36_4_STARTUP_SOURCES, {version:'2.36.4',buildVersion:'1.0.445'}],
+    [RETAINED_2_36_5_STARTUP_SOURCES, {version:'2.36.5',buildVersion:'1.0.446'}],
   ]).get(sources);
   if(release){
     // Only the projection contract is synthetic. No host records or signatures are produced.
     binding.helpers={...RETAINED_BINDINGS_STARTUP_HELPERS};
-    binding.prior.version='2.29.0';
+    binding.prior.version=sources===RETAINED_2_36_5_STARTUP_SOURCES?'2.36.4':'2.29.0';
     for(const target of Object.values(binding.targets))Object.assign(target,release);
     proof.baselineLineage='verified-closed-schema60-target-retained';
     for(const role of ['baselineManifest','baselineVerified','retainedParent','retainedRoles','retainedClosure','retainedSecondPreservation'])
@@ -127,6 +128,7 @@ for (const [version, sources] of [
   ['2.36.2', RETAINED_2_36_2_STARTUP_SOURCES],
   ['2.36.3', RETAINED_2_36_3_STARTUP_SOURCES],
   ['2.36.4', RETAINED_2_36_4_STARTUP_SOURCES],
+  ['2.36.5', RETAINED_2_36_5_STARTUP_SOURCES],
 ]) test('synthetic '+version+' projection requires separate retained history and all three retired transitions',t=>{
   const proof=projection(t,sources);
   const {references,scenarios,deferredCaptureHistory:history}=proof;
