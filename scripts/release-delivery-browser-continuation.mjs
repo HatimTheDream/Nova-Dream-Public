@@ -1,9 +1,10 @@
 /** A linked browser attempt preserves the expired predecessor and never rewrites its clock. */
+import {createHash} from 'node:crypto';
 import {resolve,join} from 'node:path';
 import {existsSync,lstatSync,readdirSync} from 'node:fs';
 import {isDeepStrictEqual as same} from 'node:util';
 import {readEvidenceFile,sha256} from './release-plan.mjs';
-import {canonicalBrowser} from './release-delivery-browser-primitives.mjs';
+import {canonicalBrowser,verifyRetainedPreparation} from './release-delivery-browser-primitives.mjs';
 import {browserBinding} from './release-delivery-browser.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);};
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
@@ -54,6 +55,80 @@ export function verifyLinkedBrowserRecord(original){
   need(original.startedAtMs===reservation.startedAtMs&&original.deadlineAtMs===reservation.deadlineAtMs,'browser-window-reservation-clock-changed');
  }else need(!request.browserWindowRecovery,'browser-window-reservation-required');
  return original;
+}
+
+// Version 2.29 used a deterministic UUIDv5 for the returned publication browser.
+// SHA-1 is only the UUID naming rule. Evidence references still require SHA-256.
+function returnedSessionId(operationId) {
+  const namespace = Buffer.from(operationId.replaceAll('-', ''), 'hex');
+  const bytes = createHash('sha1').update(namespace).update('returned-publication-browser').digest();
+  bytes[6] = (bytes[6] & 15) | 80;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = bytes.toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-');
+}
+
+function verifyReturnedWorker(base, browser, prior, status, handoff) {
+  const {operationId} = base;
+  const {expiry, files} = status;
+  need(exact(expiry, ['active', 'originalProcessClosed', 'groupEmpty', 'noAcceptanceRequest', 'termination'])
+    && same(expiry, handoff.expiry) && expiry.termination === 'worker-deadline'
+    && expiry.originalProcessClosed === true && expiry.groupEmpty === true
+    && expiry.noAcceptanceRequest === true && files.acceptance === null, 'browser-returned-expiry-changed');
+
+  const active = expiry.active;
+  const unit = 'nova-browser-' + operationId + '.service';
+  need(ref(status.activeIdentity) && same(read(status.activeIdentity), active)
+    && active?.operationId === operationId && active.originalSha256 === browser.predecessor.sha256
+    && active.deadlineAtMs === prior.deadlineAtMs && Number.isSafeInteger(active.observedAtMs)
+    && active.observedAtMs >= prior.startedAtMs && active.observedAtMs < prior.deadlineAtMs
+    && active.unit === unit && active.controlGroup === '/system.slice/' + unit
+    && active.memberVerified === true && active.killMode === 'control-group'
+    && active.memoryMaxBytes === 2147483648 && active.memoryHighBytes === 1476395008
+    && active.runtimeMaxUsec === 1780000000 && /^[a-f0-9]{32}$/.test(active.invocationId)
+    && Number.isSafeInteger(active.processStartTicks) && active.processStartTicks > 0
+    && Number.isSafeInteger(active.mainPid) && active.mainPid > 0
+    && same(files['worker-identity'], {operationId, originalSha256: active.originalSha256, pid: active.mainPid}),
+    'browser-returned-worker-changed');
+
+  const prepared = read(handoff.prepared);
+  need(prepared.format === 1 && prepared.kind === 'nova-pre-promotion-browser'
+    && same(files.prepared, prepared) && base.windowPolicy && Number.isSafeInteger(prepared.startedAtMs)
+    && prepared.startedAtMs >= prior.startedAtMs && prepared.startedAtMs <= active.observedAtMs,
+    'browser-returned-preparation-changed');
+  verifyRetainedPreparation(base, prepared);
+}
+
+/** Read an already accepted profile only. Never issue a grant or authorize a worker here. */
+export function verifyAcceptedBrowserRecord(original, operationId) {
+  const {sessionId, browserPredecessor, publicationContinuation: grant, ...base} = original.binding;
+  if (!Object.hasOwn(grant ?? {}, 'returnedBrowser')) return verifyLinkedBrowserRecord(original);
+
+  need(uuid(operationId) && operationId === base.operationId && sessionId === returnedSessionId(operationId)
+    && base.format === 1 && base.route === 'full' && base.options?.mode === 'remote'
+    && base.options.timeoutMs === 1800000 && base.fullTarget?.version === '2.29.0'
+    && base.fullTarget.buildVersion === '1.0.424', 'browser-returned-profile-changed');
+  const handoff = grant.returnedBrowser;
+  need(exact(browserPredecessor, ['original', 'status'])
+    && exact(grant, ['request', 'issuedAtMs', 'expiresAtMs', 'returnedBrowser']) && ref(grant.request)
+    && exact(handoff, ['prepared', 'expiry']) && ref(handoff.prepared), 'browser-returned-record-invalid');
+
+  const browser = {predecessor: browserPredecessor.original, status: browserPredecessor.status, successorSessionId: sessionId};
+  const {prior, status} = verifyBrowserPredecessor(browser, base);
+  const request = read(grant.request);
+  need(request.format === 1 && request.kind === 'nova-returned-publication-inputs-request'
+    && request.operationId === operationId && same(request.browser, browser)
+    && same(request.preparedBrowser, handoff.prepared) && request.browserWindowRecovery === undefined
+    && request.browserReservation === undefined, 'browser-returned-request-changed');
+
+  const {issuedAtMs, expiresAtMs} = grant;
+  const {startedAtMs, deadlineAtMs} = original;
+  need([issuedAtMs, expiresAtMs, startedAtMs, deadlineAtMs].every(Number.isSafeInteger)
+    && issuedAtMs >= status.observedAtMs && startedAtMs >= issuedAtMs
+    && deadlineAtMs === startedAtMs + base.options.timeoutMs && deadlineAtMs <= expiresAtMs,
+    'browser-returned-clock-changed');
+  verifyReturnedWorker(base, browser, prior, status, handoff);
+  return original;
 }
 
 /** A recovery owns one fixed thirty-minute browser reservation from the grant event. */

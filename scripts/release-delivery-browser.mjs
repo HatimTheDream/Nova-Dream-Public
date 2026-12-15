@@ -12,7 +12,7 @@ import { assistantAcceptanceInput } from './release-delivery-assistant.mjs';
 import {verifyExistingReplyAcceptance,existingReplyCoverage} from './release-delivery-existing-reply.mjs';
 import {prepareRemoteBrowser,remoteBrowserAcceptance,remoteBrowserCall} from './release-delivery-browser-remote.mjs';
 import {verifyContinuationGrant} from './release-delivery-continuation.mjs';
-import {verifyPublicationBrowserContinuation,linkedBrowserBinding,verifyLinkedBrowserRecord,browserWindowRecoveryProbe,assertBrowserWindowRecoveryUnmaterialized} from './release-delivery-browser-continuation.mjs';
+import {verifyPublicationBrowserContinuation,linkedBrowserBinding,verifyLinkedBrowserRecord,verifyAcceptedBrowserRecord,browserWindowRecoveryProbe,assertBrowserWindowRecoveryUnmaterialized} from './release-delivery-browser-continuation.mjs';
 import {verifyRemoteBrowserMemory,verifyRetainedWindowPolicy,verifyRetainedPreparation} from './release-delivery-browser-primitives.mjs';
 import {ordinaryWindowQualification} from './release-delivery-browser-qualification.mjs';
 import {verifyFullBundledIdentity,verifyDocumentIdentity,verifyWindowPairEvidence,browserSelectorDiagnostics} from './release-delivery-browser-checks.mjs';
@@ -150,14 +150,18 @@ export function browserAcceptanceInput(context,options,transport) {
     ...(installed.route==='full'?{fullTarget:kept.binding.fullTarget}:{}),
     original:proofReference(kept.dir,'original.json'),prepared:proofReference(kept.dir,'prepared.json')};
 }
-export function verifyBrowserAcceptance(output,input,{requireCleanup=true}={}) {
+export function verifyBrowserAcceptance(output,input,{requireCleanup=true,acceptedPredecessorId}={}) {
   if(input.installed.existingAssistantReply)verifyExistingReplyAcceptance(input.assistant,input.installed);
   else need(input.assistant.acceptanceMode===undefined,'browser-assistant-observation-mode-changed');
   need(isDeepStrictEqual(output?.assistantAcceptanceMode,existingReplyCoverage(input.assistant).assistantAcceptanceMode)&&isDeepStrictEqual(output?.nativeRunActivityCoverage,existingReplyCoverage(input.assistant).nativeRunActivityCoverage),'browser-assistant-coverage-changed');
   if(input.installed.existingAssistantReply){const a=input.assistant,expected={connectionGeneration:a.observedConnectionGeneration,historicalConnectionGeneration:a.connectionGeneration,operationId:a.operationId,nativeRunId:a.nativeRunId,accountProfileId:a.observedAccountProfileId};need(isDeepStrictEqual(output.existingReplyObservation,{before:expected,after:expected}),'browser-existing-reply-observation-changed');}
   else need(output.existingReplyObservation===undefined,'browser-unqualified-existing-reply-proof');
   const original=JSON.parse(readEvidenceFile(input.original)),prepared=JSON.parse(readEvidenceFile(input.prepared));
-  verifyLinkedBrowserRecord(original);
+  if (acceptedPredecessorId === undefined) verifyLinkedBrowserRecord(original);
+  else {
+    need(requireCleanup === true && acceptedPredecessorId === input.operationId, 'browser-accepted-operation-changed');
+    verifyAcceptedBrowserRecord(original, acceptedPredecessorId);
+  }
   const retained=verifyRetainedWindowPolicy(original.binding.windowPolicy,original.binding);
   if(retained){
     verifyRetainedPreparation(original.binding,prepared);verifyWindowPairEvidence(original.binding,prepared,output.windowCoverage);

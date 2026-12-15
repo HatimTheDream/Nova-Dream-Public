@@ -105,7 +105,10 @@ export function validateAcceptedProfile(profile,target,{candidate=verifyCandidat
   need(input.operationId===prior.operationId&&same(input.assistant,json(prior.assistantReceipt)),'accepted-browser-original-delivery-changed');
   need(prior.twoPriorPages===output.windowCoverage?.twoPriorPages,'accepted-browser-prior-page-coverage-changed');
   if(prior.acceptanceScope){need(same(postinstallCoverage(output),postinstallCoverage(prior)),'accepted-browser-recovery-scope-changed');verifyScopedBrowserAcceptance(output,input);}
-  else{need(output.acceptanceScope===undefined,'accepted-unqualified-browser-scope-refused');verifyBrowserAcceptance(output,input);}
+  else {
+   need(output.acceptanceScope===undefined,'accepted-unqualified-browser-scope-refused');
+   verifyBrowserAcceptance(output,input,{acceptedPredecessorId:prior.operationId});
+  }
  }
  return {bases,identity,operation,pair};
 }
