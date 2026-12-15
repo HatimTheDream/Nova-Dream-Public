@@ -60,8 +60,21 @@ def old_status(data):
     def deny(*args,**kwargs):raise RuntimeError('postinstall-status-write-forbidden')
     ns['exact']=deny;status=ns['main'](data['legacy'])
     need(status['originalSha256']==data['input']['original']['sha256'] and re.search(r'ActiveState=(inactive|failed)\n',status['unitState']) and 'MainPID=0\n' in status['unitState'] and status['ownedPids']==[],'postinstall-original-unit-not-closed')
-    for key,ref in data['failure'].items():
-        name='memory-browser-closed' if key=='memory' else key;need(sha(enc(status['files'][name])+b'\n')==ref['sha256'],'postinstall-failure-evidence-changed')
+    if 'expiredOriginal' in data:
+        proof=data['expiredOriginal']
+        binding=data['legacy']['original']['binding']
+        need('sessionId' not in binding and 'response' in data['failure']
+             and status['operationId']==binding['operationId']
+             and status['observedAtMs']>=proof['observedAtMs']
+             and sha(enc(status['files']))==proof['filesSha256']
+             and status['files']['failed']['reason']=='browser-original-deadline-exhausted'
+             and status['files']['closed']['browserClosed'] is True
+             and status['files']['closed']['tunnelClosed'] is True
+             and 'ActiveState=inactive\n' in status['unitState']
+             and 'SubState=dead\n' in status['unitState'],'postinstall-expired-original-changed')
+    else:
+        for key,ref in data['failure'].items():
+            name='memory-browser-closed' if key=='memory' else key;need(sha(enc(status['files'][name])+b'\n')==ref['sha256'],'postinstall-failure-evidence-changed')
     need(not status['files']['acceptance'],'postinstall-unexpected-original-acceptance');return status
 def authority_bytes(path,maximum):
     before=path.lstat();need(path.is_absolute() and path.resolve(strict=True)==path and stat.S_ISREG(before.st_mode)
@@ -160,7 +173,11 @@ def unit_status(unit):
             except (FileNotFoundError,ProcessLookupError):pass
     return {'unitState':result.stdout,'ownedPids':owned}
 def plan(data):
-    status=old_status(data);options=data['legacy']['original']['binding']['options'];who=pwd.getpwnam(options['user']);profile=P(options['directoryRoot'])/data['legacy']['original']['binding']['sessionId']/'profile'
+    old_status(data)
+    binding=data['legacy']['original']['binding']
+    original_session=binding.get('sessionId',binding['operationId'])
+    need(original_session!=binding['operationId'] or ('sessionId' not in binding and 'expiredOriginal' in data),'postinstall-original-session-changed')
+    options=binding['options'];who=pwd.getpwnam(options['user']);profile=P(options['directoryRoot'])/original_session/'profile'
     info=inventory(profile,who.pw_uid);liveState=live(data);v=os.statvfs(profile);free=v.f_bavail*v.f_frsize
     for ref,limit in ((options['node'],134217728),(options['executable'],536870912)):verified(ref,limit)
     closure=base64.b64decode(data['legacy']['closure']);need(sha(closure)==options['playwright']['sha256'],'postinstall-playwright-closure-changed');manifest=json.loads(closure)
@@ -171,7 +188,7 @@ def plan(data):
     tmp=os.statvfs('/tmp');tmpFree=tmp.f_bavail*tmp.f_frsize;sameFs=os.stat('/tmp').st_dev==profile.stat().st_dev;tmpAllowance=134217728
     resources={'tmpAvailableBytes':tmpFree,'tmpSameFilesystem':sameFs,'tmpAllowanceBytes':tmpAllowance,'availableBytes':available,'browserMaxBytes':MEMORY_MAX,'hostReserveBytes':HOST_RESERVE,'filesystemAvailableBytes':free,'filesystemFreeInodes':v.f_favail,'cloneAllocationBytes':copyBytes,**data['capacity']}
     need(available>=MEMORY_MAX+HOST_RESERVE and free>=copyBytes+data['capacity']['workingAllowanceBytes']+data['capacity']['diskReserveBytes']+(tmpAllowance if sameFs else 0) and (sameFs or tmpFree>=tmpAllowance+data['capacity']['diskReserveBytes']) and v.f_favail>info['entryCount']+128,'postinstall-browser-capacity-insufficient')
-    sid=data['sessionId'];need(re.fullmatch('[a-f0-9-]{36}',sid) and sid!=data['legacy']['original']['binding']['sessionId'],'postinstall-session-invalid')
+    sid=data['sessionId'];need(re.fullmatch('[a-f0-9-]{36}',sid) and sid!=original_session and sid!=binding['operationId'],'postinstall-session-invalid')
     target=P(options['directoryRoot'])/('current-'+sid);need(not target.exists(),'postinstall-recovery-already-reserved')
     clean=unit_status('nova-browser-current-'+sid+'.service');need(re.search(r'ActiveState=(inactive|failed)\n',clean['unitState']) and 'MainPID=0\n' in clean['unitState'] and not clean['ownedPids'],'postinstall-recovery-unit-active')
     return {'format':1,'kind':'nova-postinstall-browser-readiness','operationId':data['input']['operationId'],'sessionId':sid,'inputSha256':sha(enc(data['input'])),'requestSha256':data['requestSha256'],'observedAtMs':int(time.time()*1000),'profile':{k:v for k,v in info.items() if k!='rows'},'resources':resources,**liveState,'originalClosed':True,'remoteRecoveryAbsent':True,'hostWrites':False}
@@ -179,6 +196,11 @@ def main(data):
     need(os.geteuid()==0 and data['mode'] in ('plan','start','status','screenshot'),'postinstall-exact-mode-required');options=data['legacy']['original']['binding']['options'];who=pwd.getpwnam(options['user']);root=P(options['directoryRoot']);sid=data['sessionId'];directory=root/('current-'+sid);unit='nova-browser-current-'+sid+'.service'
     if data['mode']=='plan':return plan(data)
     authority=data['authority'];need(authority['sessionId']==sid and authority['operationId']==data['input']['operationId'] and authority['browserInputSha256']==sha(enc(data['input'])) and authority['deadlineAtMs']==authority['startedAtMs']+data['durationMs'],'postinstall-authority-binding-changed')
+    if 'expiredOriginal' in data:
+        need(authority['acceptanceScope']=='current-installed-browser-deadline-recovery' and authority['mailActivityPolicy']=='blocked'
+             and authority['mailFunctionalityCoverage']=='unverified' and authority['installationPermitted'] is False
+             and authority['assistantDispatchPermitted'] is False and authority['automaticRenewal'] is False,
+             'postinstall-deadline-authority-changed')
     request={'input':data['input'],'original':data['legacy']['original'],'prepared':data['prepared'],'authority':authority,'authorityRef':data['authorityRef'],'plan':data['plan'],'sessions':data['plan']['sessions']}
     if data['mode']=='start' and not directory.exists():
         need(authority['startedAtMs']<=time.time()*1000<authority['deadlineAtMs'],'postinstall-authority-expired');fresh=plan(data)

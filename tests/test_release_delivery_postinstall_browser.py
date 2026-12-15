@@ -72,7 +72,8 @@ class PostinstallCapacityTests(unittest.TestCase):
         tool=p/'pinned-tool';tool.write_bytes(b'verified bytes');ref={'path':str(tool),'sha256':browser.sha(tool.read_bytes())}
         closure=browser.enc({'format':1,'entry':str(tool),'files':[ref]*11})
         options={'directoryRoot':str(p),'user':'fixture','node':ref,'executable':ref,'playwright':{'sha256':browser.sha(closure)}}
-        return {'legacy':{'original':{'binding':{'sessionId':old,'options':options}},'closure':base64.b64encode(closure).decode()},'sessionId':new,'input':{'operationId':old},'requestSha256':'a'*64,'capacity':{'diskReserveBytes':2147483648,'workingAllowanceBytes':536870912}}
+        operation='00000000-0000-4000-8000-000000000003'
+        return {'legacy':{'original':{'binding':{'operationId':operation,'sessionId':old,'options':options}},'closure':base64.b64encode(closure).decode()},'sessionId':new,'input':{'operationId':operation},'requestSha256':'a'*64,'capacity':{'diskReserveBytes':2147483648,'workingAllowanceBytes':536870912}}
     def run_plan(self,data,available=4294967296,free=40*1024**3,inodes=10000):
         original=pathlib.Path.read_text
         def read_text(p,*args,**kwargs):
@@ -80,6 +81,26 @@ class PostinstallCapacityTests(unittest.TestCase):
         v=types.SimpleNamespace(f_bavail=free//4096,f_frsize=4096,f_favail=inodes)
         with patch.object(browser,'old_status',return_value={}),patch.object(browser,'live',return_value={}),patch.object(browser.pwd,'getpwnam',return_value=types.SimpleNamespace(pw_uid=os.getuid())),patch.object(browser,'unit_status',return_value={'unitState':'ActiveState=inactive\nMainPID=0\n','ownedPids':[]}),patch.object(browser.os,'statvfs',return_value=v),patch.object(pathlib.Path,'read_text',read_text),patch.object(browser.subprocess,'run',side_effect=AssertionError('read-only plan must not launch')):
             return browser.plan(data)
+    def test_deadline_uses_only_the_original_operation_namespace(self):
+        with tempfile.TemporaryDirectory() as root:
+            data=self.make_data(pathlib.Path(root))
+            binding=data['legacy']['original']['binding']
+            operation=binding.pop('sessionId')
+            data['input']['operationId']=binding['operationId']=operation
+            with self.assertRaisesRegex(RuntimeError,'original-session-changed'):
+                self.run_plan(data)
+            data['expiredOriginal']={'filesSha256':'a'*64,'observedAtMs':1}
+            proof=self.run_plan(data)
+            self.assertEqual(proof['profile']['path'],str(pathlib.Path(root)/operation/'profile'))
+            self.assertFalse(proof['hostWrites'])
+            binding['sessionId']=operation
+            with self.assertRaisesRegex(RuntimeError,'original-session-changed'):
+                self.run_plan(data)
+            del binding['sessionId']
+            data['sessionId']=operation
+            with self.assertRaisesRegex(RuntimeError,'session-invalid'):
+                self.run_plan(data)
+
     def test_capacity_keeps_two_gib_host_reserve_and_lifecycle_disk_margin(self):
         with tempfile.TemporaryDirectory() as root:
             data=self.make_data(pathlib.Path(root));proof=self.run_plan(data)
