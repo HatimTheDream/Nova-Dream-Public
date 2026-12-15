@@ -6,7 +6,7 @@ import {sha256,qualifyApplicationPackage,planRelease} from '../scripts/release-p
 import {buildFullCoordinatorDescriptor} from '../scripts/release-delivery-full-coordinator.mjs';
 import {coordinatorFixture,now as coordinatorNow} from '../support/full-coordinator-fixture.mjs';
 import {startupCommandFixture,HOME_CAPTURE_ROLES} from '../support/startup-command-fixture.mjs';
-import {startupRetainedRequest,verifyStartupRetainedProjection,assertStartupQualifiedCandidate,createStartupRetainedCollector,buildStartupRetainedProgram,QUALIFIED_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_HELPERS,HISTORICAL_SCHEMA60_HELPERS,RETIRED_RECAPTURE_STARTUP_SOURCES,RETAINED_TARGET_STARTUP_SOURCES,RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_2_35_1_STARTUP_SOURCES,RETAINED_2_35_4_STARTUP_SOURCES,RETAINED_2_36_1_STARTUP_SOURCES,RETAINED_2_36_2_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS} from '../scripts/release-delivery-startup-retained.mjs';
+import {startupRetainedRequest,verifyStartupRetainedProjection,assertStartupQualifiedCandidate,createStartupRetainedCollector,buildStartupRetainedProgram,QUALIFIED_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_HELPERS,HISTORICAL_SCHEMA60_HELPERS,RETIRED_RECAPTURE_STARTUP_SOURCES,RETAINED_TARGET_STARTUP_SOURCES,RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_2_35_1_STARTUP_SOURCES,RETAINED_2_35_4_STARTUP_SOURCES,RETAINED_2_36_1_STARTUP_SOURCES,RETAINED_2_36_2_STARTUP_SOURCES,RETAINED_2_36_3_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS} from '../scripts/release-delivery-startup-retained.mjs';
 import {createMaintainedDependencyTransport,dependencyTransportSchema,DEPENDENCY_PARSER_SHA} from '../scripts/release-delivery-dependency-transport.mjs';
 import {createDependencyPairProducer} from '../scripts/release-delivery-dependencies.mjs';
 import {createFullBundleAdapter} from '../scripts/release-delivery-full.mjs';
@@ -477,6 +477,7 @@ const retainedReleases = [
   [RETAINED_2_35_4_STARTUP_SOURCES, '2.29.0', '2.35.4', '1.0.437'],
   [RETAINED_2_36_1_STARTUP_SOURCES, '2.29.0', '2.36.1', '1.0.442'],
   [RETAINED_2_36_2_STARTUP_SOURCES, '2.29.0', '2.36.2', '1.0.443'],
+  [RETAINED_2_36_3_STARTUP_SOURCES, '2.29.0', '2.36.3', '1.0.444'],
 ];
 for (const [sources, prior, version, buildVersion] of retainedReleases) {
   test('a retained target selects its exact source family for ' + version, () => {

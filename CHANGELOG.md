@@ -1,3 +1,8 @@
+## [2.36.3] - 2026-12-14 · Nova Dream 4.0 — Project Focus And Reliable Startup
+
+- Keep project instructions and files in reach while you chat. Review a move or removal before it changes your saved conversations.
+- Fixed an update check that could stop a valid installation when the server listed two required settings in a different order. Both settings still have to match exactly.
+
 ## [2.36.2] - 2026-12-14 · Nova Dream 4.0 — Project Focus And Safer Chat
 
 - Keep project instructions and files close at hand while you write. Review a chat move or removal before it changes your saved work.
