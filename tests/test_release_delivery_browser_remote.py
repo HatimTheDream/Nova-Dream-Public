@@ -73,5 +73,36 @@ class BrowserFixedReservationTest(unittest.TestCase):
     def test_legacy_grant_does_not_acquire_recovery_behavior(self):
         browser.verify_browser_reservation({}, {}, {'issuedAtMs':1,'expiresAtMs':2})
 
+
+class FixedWindowTest(unittest.TestCase):
+    def test_only_exact_reviewed_original_full_sessions_may_run_longer(self):
+        prior, target = 'a' * 64, 'b' * 64
+        qualification = {name + 'Sha256': 'c' * 64 for name in ('review', 'plan', 'terminal')}
+        binding = {
+            'route': 'full', 'priorCandidateId': prior,
+            'priorBundledTarget': {'candidateId': prior}, 'fullTarget': {'candidateId': target},
+            'windowPolicy': {'kind': 'one-prior-then-two-targets', 'qualification': qualification,
+                             'priorCandidateId': prior, 'targetCandidateId': target},
+        }
+
+        def verify(duration, offset=0, **changes):
+            original = {'startedAtMs': 1, 'deadlineAtMs': 1 + duration + offset}
+            options = {'timeoutMs': duration, 'mode': 'remote', 'suite': 'tasks-search-focus'}
+            browser.verify_browser_duration(original, {**binding, 'options': options, **changes})
+
+        verify(300000, windowPolicy=None)
+        verify(1800000, sessionId='existing')
+        verify(2700000)
+        for duration in (299999, 1800001, 2699999, 2700001, 2700000.0):
+            with self.assertRaises(RuntimeError):
+                verify(duration)
+        for change in ({'offset': 1}, {'sessionId': 'new'}, {'browserPredecessor': {}},
+                       {'publicationContinuation': {}}, {'route': 'frontend'},
+                       {'fullTarget': {'candidateId': prior}}, {'windowPolicy': {}},
+                       {'windowPolicy': {**binding['windowPolicy'], 'qualification': {}}}):
+            with self.assertRaises(RuntimeError):
+                verify(2700000, **change)
+
+
 if __name__ == '__main__':
     unittest.main()

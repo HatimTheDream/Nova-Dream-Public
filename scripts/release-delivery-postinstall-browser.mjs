@@ -5,6 +5,7 @@ import {isDeepStrictEqual as same} from 'node:util';
 import {readEvidenceFile,sha256} from './release-plan.mjs';
 import {runInstallTransport,releaseTransportSchema} from './release-adapters.mjs';
 import {canonicalBrowser,writeBrowserOnce} from './release-delivery-browser-primitives.mjs';
+import { DEADLINE_SCOPE, DEADLINE_CHECKS, verifyDeadlineHistory, verifyDeadlineDocuments } from './release-browser-history.mjs';
 import {verifyDocumentIdentity} from './release-delivery-browser-checks.mjs';
 import {RECOVERY_CHECKS,RECOVERY_GAPS,RECOVERY_READ_SEMANTICS,recoveryMailPolicy} from './release-delivery-postinstall-browser-worker.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);},hash=v=>sha256(canonicalBrowser(v)),read=r=>JSON.parse(readEvidenceFile(r,{maximum:8*1024**2}));
@@ -50,19 +51,31 @@ export async function verifyPostinstallBrowserRecoveryPlan(reference,context,opt
  for(const key of ['profile','sessions','sessionDatabase','health','inputSha256','requestSha256'])need(same(current[key],old[key]),'postinstall-browser-readiness-binding-changed');return fresh;
 }
 export function verifyPostinstallBrowserRecovery(output,input){
+ return verifyBrowserEvidence(output,input,null);
+}
+
+// This entry point is used only while checking a previously installed base.
+export function verifyAcceptedDeadlineProfile(profile, operation, output, input) {
+ return verifyBrowserEvidence(output,input,{profile,operation});
+}
+
+function verifyBrowserEvidence(output,input,history){
  const authority=read(output.authority),plan=read(authority.browserReadiness),policy=recoveryMailPolicy(authority);
  need(same(recoveryMailPolicy(output),policy)&&same(recoveryMailPolicy(plan),policy),'postinstall-browser-mail-coverage-changed');
- if(policy.mailActivityPolicy)need(same(requestMailPolicy(read(authority.request)),policy),'postinstall-browser-mail-authority-changed');
+ if(history)verifyDeadlineHistory(history.profile,history.operation,input,output,authority,plan);
+ else if(policy.mailActivityPolicy)need(same(requestMailPolicy(read(authority.request)),policy),'postinstall-browser-mail-authority-changed');
  need(authority.kind==='nova-postinstall-browser-observation-authority'&&authority.operationId===input.operationId&&authority.browserInputSha256===hash(input)&&authority.installationPermitted===false&&authority.assistantDispatchPermitted===false&&authority.automaticRenewal===false,'postinstall-browser-authority-changed');
- need(output.accepted===true&&output.browserUiVerified===true&&output.kind==='nova-postinstall-browser-recovery-acceptance'&&output.acceptanceScope==='current-installed-browser-crash-recovery'&&output.originalTransitionCoverage==='unverified'&&same(output.transitionCoverageGaps,RECOVERY_GAPS)&&authority.acceptanceScope===output.acceptanceScope&&authority.originalTransitionCoverage==='unverified'&&same(authority.transitionCoverageGaps,RECOVERY_GAPS),'postinstall-browser-coverage-changed');
+ need(output.accepted===true&&output.browserUiVerified===true&&output.kind==='nova-postinstall-browser-recovery-acceptance'&&output.acceptanceScope===(history?DEADLINE_SCOPE:'current-installed-browser-crash-recovery')&&output.originalTransitionCoverage==='unverified'&&same(output.transitionCoverageGaps,RECOVERY_GAPS)&&authority.acceptanceScope===output.acceptanceScope&&authority.originalTransitionCoverage==='unverified'&&same(authority.transitionCoverageGaps,RECOVERY_GAPS),'postinstall-browser-coverage-changed');
  need(output.operationId===input.operationId&&output.inputSha256===hash(input)&&output.sessionId===authority.sessionId&&output.startedAtMs===authority.startedAtMs&&Number.isSafeInteger(output.completedAtMs)&&output.completedAtMs>=output.startedAtMs&&output.completedAtMs<=authority.deadlineAtMs&&authority.deadlineAtMs-authority.startedAtMs<=1800000,'postinstall-browser-fixed-window-changed');
  need(output.savedMessageId===input.assistant.savedMessageId&&output.savedReplySha256===input.assistant.replySha256&&output.newAssistantMessages===0&&output.installationDispatched===false,'postinstall-browser-existing-reply-changed');
- need(same(output.checks.map(c=>c.name),RECOVERY_CHECKS)&&output.checkReceipts.length===RECOVERY_CHECKS.length,'postinstall-browser-required-check-missing');
+ const required=history?DEADLINE_CHECKS:RECOVERY_CHECKS;
+ need(same(output.checks.map(c=>c.name),required)&&output.checkReceipts.length===required.length,'postinstall-browser-required-check-missing');
  for(const [i,check]of output.checks.entries()){need(check.passed===true&&Number.isSafeInteger(check.atMs)&&check.atMs>=authority.startedAtMs&&check.atMs<=output.completedAtMs&&same(read(output.checkReceipts[i]),check),'postinstall-browser-check-receipt-changed');}
  const prepared=read(input.prepared),original=read(input.original),draftHash=sha256(prepared.draft),check=name=>output.checks.find(c=>c.name===name).detail;
  for(const name of ['copied-draft-before-edit','copied-draft-after-reload','copied-draft-after-client-reload'])need(check(name).draftSha256===draftHash,'postinstall-browser-draft-check-changed');
  need(same(check('existing-saved-reply-visible'),{conversationId:input.assistant.conversationId,nativeId:input.assistant.nativeId,savedMessageId:input.assistant.savedMessageId,replySha256:input.assistant.replySha256}),'postinstall-browser-saved-reply-check-changed');
  need(same(check('current-stale-client-get-rejected'),{status:409,code:'client_update',priorCandidateId:original.binding.priorCandidateId,currentCandidateId:input.installed.installedHealth.candidateId})&&check('current-ui-reload-reaction').realServerResponse===true,'postinstall-browser-stale-client-check-changed');
+ if(history)verifyDeadlineDocuments(input,output,check,draftHash);
  const session=output.checks[0].detail,accountCount=n=>Number.isSafeInteger(n)&&n>=0&&n<=256;need(session.backendObservationSemantics===RECOVERY_READ_SEMANTICS&&same(recoveryMailPolicy(session),policy)&&(policy.mailActivityPolicy?accountCount(session.connectedMailReadAccounts):session.connectedMailReadAccounts===0),'postinstall-browser-startup-read-scope-changed');need(plan.sessions.some(r=>r.digest===session.sessionDigest&&r.deviceId===session.deviceId&&r.expiresAtMs===session.expiresAtMs&&r.expiresAtMs>authority.deadlineAtMs+30000),'postinstall-browser-session-authority-changed');
  verifyDocumentIdentity(output.loadedDocument,input.installed.installedHealth,{route:'full'});readEvidenceFile(output.screenshot,{maximum:16*1024**2});readEvidenceFile(output.draftScreenshot,{maximum:16*1024**2});need(output.checks[2].detail.screenshotSha256===output.draftScreenshot.sha256,'postinstall-browser-draft-screenshot-changed');
  const closed=read(output.closed),unit=read(output.unitCloseout),copy=read(output.profileCopy),memory=read(output.memory);

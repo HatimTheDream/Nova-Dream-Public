@@ -12,6 +12,7 @@ import { runtimeAdmissionCapability } from './release-delivery-runtime-qualifica
 import { verifyRuntimeQualificationReference } from './release-delivery-runtime-retained.mjs';
 import { runtimeTransition } from './release-runtime-artifact.mjs';
 import { verificationOnce } from './release-verification-pass.mjs';
+import { retainedPriors, startupReturnProfile, verifyReturnedStartups } from './release-rehearsal-profile.mjs';
 import { awaitObservationTime } from './release-observation-clock.mjs';
 import { assertStartupQualifiedCandidate, startupQualificationMarker, qualificationMarkerFields, verifyStartupRetainedProjection, SAME_SCHEMA60_STARTUP_HELPERS, RETAINED_BINDINGS_STARTUP_HELPERS, reviewedSameSchemaHelperFamilies } from './release-delivery-startup-retained.mjs';
 import {verifyQualifiedApplicationDependencies} from './release-delivery-qualified-dependencies.mjs';
@@ -145,7 +146,10 @@ function primitive(name){
  const source=readFileSync(new URL('full-host-primitives/'+name,import.meta.url));
  if(name==='collect-completion-template.py'){
   const reader=readFileSync(new URL('full-host-primitives/collect-returned-completion.py',import.meta.url));
-  return Buffer.concat([reader,Buffer.from('\nRETAINED_CAPTURE_HELPERS = '+JSON.stringify(RETAINED_BINDINGS_STARTUP_HELPERS)+'\n'),source]);
+  const ordinary=readFileSync(new URL('full-host-primitives/collect-same-schema-return.py',import.meta.url));
+  const registry='\nRETAINED_CAPTURE_HELPERS = '+JSON.stringify(RETAINED_BINDINGS_STARTUP_HELPERS)
+    +'\nRETAINED_PRIORS = '+JSON.stringify(retainedPriors)+'\n';
+  return Buffer.concat([reader,Buffer.from(registry),ordinary,Buffer.from('\n'),source]);
  }
  if(name!=='metadata-stage.py')return source;
  // Ship the reviewed source registry inside the hashed, standalone host program.
@@ -154,7 +158,11 @@ function primitive(name){
 }
 const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
 const encoded=v=>Buffer.from(canonical(v).replace(/[\u007f-\uffff]/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))+'\n');
-export const fullHostImplementation=()=>sha256(encoded({module:sha256(readFileSync(new URL(import.meta.url))),primitives:Object.fromEntries(templates.map(n=>[n,sha256(primitive(n))]))}));
+export const fullHostImplementation=()=>sha256(encoded({
+  module:sha256(readFileSync(new URL(import.meta.url))),
+  profiles:sha256(readFileSync(new URL('release-rehearsal-profile.mjs',import.meta.url))),
+  primitives:Object.fromEntries(templates.map(n=>[n,sha256(primitive(n))])),
+}));
 const outcome=(state,reason,context,output=null,receipt=null)=>({state,reason,externalId:context.descriptor.operation.id,output,receipt});
 function record(context,store,name,value){return store(context.journal,context.intent.key,name,encoded(value));}
 function original(context,name){const p=join(context.journal.directory,'delivery-evidence',`${context.intent.key}-${name}`);return existsSync(p)?JSON.parse(readReleaseInputFile(p)):null;}
@@ -203,6 +211,8 @@ export function verifyFullFacts(value,spec,nowMs=Date.now(),fresh=true){
     &&l.workspaceEpoch===spec.workspaceEpoch&&l.id!==spec.leaseId&&hash.safeParse(l.candidateId).success,'full-host-idle-lease-required');
   need(value.health?.status==='ready'&&value.health.candidateId===r.candidateId&&value.health.version===r.novaVersion
     &&value.accessContext?.workspaceEpoch===spec.workspaceEpoch,'full-host-live-identity-changed');
+  // Resolve the expected evidence before staging or acquiring a hold.
+  startupReturnProfile(value);
   return r;
 }
 /** Fixed source only; request data is parsed as JSON. Facts are bounded by the
@@ -293,8 +303,8 @@ export function verifyFullStage(value,request){
     &&c.futureReclaimCreditBytes===0&&c.fullRehearsalCapacityAdmitted===false,'full-stage-capacity-scope-changed');
 }
 function phaseValues(request,result,key){
-  const p=request.packet,f=p.facts;
-  return {stage:p.root,leaseId:p.leaseId,files:Object.fromEntries(Object.entries(p.files).map(([n,r])=>[n,r.sha256])),stageResult:result,
+  const p=request.packet,f=p.facts,profile=startupReturnProfile(f);
+  return {...(profile ? {startupProfile:profile} : {}),stage:p.root,leaseId:p.leaseId,files:Object.fromEntries(Object.entries(p.files).map(([n,r])=>[n,r.sha256])),stageResult:result,
     stageResultSha256:sha256(encoded(result)),releasedLeaseSha256:f.operatorLeaseSha256,releasedLease:f.operatorStatus.lease,
     candidateId:f.review.candidateId,workspaceEpoch:f.review.workspaceEpoch,stateDirectory:f.stateDirectory,sourceCommit:p.sourceCommit,
     planId:fullHostIdentity(key,'plan'),unit:'nova-current-rehearsal-plan-'+fullHostIdentity(key,'plan')};
@@ -364,7 +374,15 @@ export function createFullCapacityAdapter({transport,options,storeReceipt,run=ru
   return {input:async c=>expected(c),validate,execute:advance,observe:advance,verify:async(value,context)=>{
     if(value.state!=='completed')return;need(value.externalId===context.descriptor.operation.id&&isDeepStrictEqual(JSON.parse(readEvidenceFile(value.receipt)),value.output),'full-capacity-receipt-changed');
     const o=value.output;need(o.operationId===context.descriptor.operation.id&&o.phaseKey===context.intent.key&&o.scope==='metadata-stage-only'&&o.fullRehearsalCapacityAdmitted===false,'full-capacity-scope-changed');
-    const spec=fullFactsSpec(context.descriptor,options,context.intent.key,context.intent.input.signed.runtime??null,signedTransition(context.intent.input.signed),fullHelpersForBinding(context.intent.input.signed.startupQualification?.binding));verifyFullFacts(o.facts,spec,clock(),false);verifyFullStage(o.stageResult,packetFor(context.intent.input,o.facts,context.intent.key));verifyFullPlan(o.plan,o.values);readEvidenceFile(o.review);
+    const signed=context.intent.input.signed;
+    const spec=fullFactsSpec(context.descriptor,options,context.intent.key,signed.runtime??null,
+      signedTransition(signed),fullHelpersForBinding(signed.startupQualification?.binding));
+    verifyFullFacts(o.facts,spec,clock(),false);
+    const request=packetFor(context.intent.input,o.facts,context.intent.key);
+    verifyFullStage(o.stageResult,request);
+    need(isDeepStrictEqual(o.values,phaseValues(request,o.stageResult,context.intent.key))
+      &&readEvidenceFile(o.review).equals(encoded(o.facts.review)),'full-verified-stage-values-changed');
+    verifyFullPlan(o.plan,o.values);
   }};
 }
 
@@ -450,7 +468,10 @@ export async function collectFullOnlineCapacity(context,{transport,options,store
     if(current.state==='uncertain')return current;
     const raw=verifyFullCompletion(current,completed.values);
     need(raw.proofRaw.equals(readEvidenceFile(completed.evidence.proof))&&current.rehearsalEvidenceSha256===completed.completion.rehearsalEvidenceSha256
-      &&current.completedProof.reviewSha256===completed.evidence.review.sha256,'full-original-completed-rehearsal-changed');
+      &&current.completedProof.reviewSha256===completed.evidence.review.sha256
+      &&isDeepStrictEqual(current.relatedStartupReceiptHashes,completed.completion.relatedStartupReceiptHashes)
+      &&isDeepStrictEqual(current.actualStartupCapacityReceiptRefs,completed.completion.actualStartupCapacityReceiptRefs),
+      'full-original-completed-rehearsal-changed');
     await hostObservationTime(context,storeReceipt,current,{clock,monotonic,wait});
     recoveryEvidence={...completed.evidence,observation:record(context,storeReceipt,'full-rehearsal-reobservation-'+sha256(encoded(current))+'.json',current)};
   }
@@ -503,18 +524,33 @@ export function verifyFullCompletion(value,values){
     &&detail.snapshotManifestSha256===value.completedProof.snapshotManifestSha256&&isDeepStrictEqual(detail.sourceRootIdentity,detail.returnedRootIdentity)
     &&isDeepStrictEqual(value.status.roles?.live,value.status.originalRootIdentity)&&value.status.roles?.original===null
     &&value.status.roles?.trial===null&&value.status.roles?.restore===null,'full-rehearsal-restoration-or-native-proof-changed');
+  verifyReturnedStartups(value,values,detail);
   return {proofRaw,detailRaw};
 }
-export function createFullRehearsalAdapter({transport,options,storeReceipt,run=runInstallTransport,clock=Date.now,monotonic,wait}){
+function rehearsalValues(intent) {
+  const {capacity} = intent.input;
+  const executionId = fullHostIdentity(intent.key,'execute');
+  return {...capacity.values,planUnit:capacity.values.unit,planLogSha256:capacity.plan.logSha256,
+    executionId,executionUnit:'nova-current-rehearsal-'+executionId};
+}
+
+export function createFullRehearsalAdapter({transport,options,storeReceipt,run=runInstallTransport,clock=Date.now,monotonic,wait,beforeDispatch}){
   const bridge={transport,storeReceipt,run};const expected=({descriptor,prior})=>{
     const c=prior.capacity;need(prior.route?.route==='full'&&c?.kind==='nova-delivery-full-capacity'&&c.operationId===descriptor.operation.id,'full-maintained-plan-required');
     verifyFullPlan(c.plan,c.values);need(c.plan.planPassed===true,'full-maintained-plan-not-passed');
+    if(isDeepStrictEqual(c.values.stageResult?.helperHashes,RETAINED_BINDINGS_STARTUP_HELPERS)){
+      const profile=startupReturnProfile(c.facts),binding=prior.sign.startupQualification?.binding;
+      need(profile && isDeepStrictEqual(profile,c.values.startupProfile)
+        &&isDeepStrictEqual(binding?.helpers,RETAINED_BINDINGS_STARTUP_HELPERS)
+        &&binding.prior.version===profile.version && binding.prior.candidateId===c.values.candidateId
+        &&isDeepStrictEqual(startupQualificationMarker(binding),startupQualificationMarker(c.facts.review))
+        &&c.review.sha256===c.values.files['operator-review.json'],'full-rehearsal-startup-source-changed');
+    }
     return {format:1,capacity:c,signed:prior.sign,implementationSha256:fullHostImplementation()};
   };
   const validate=context=>need(isDeepStrictEqual(context.input,expected(context)),'full-rehearsal-input-changed');
   const advance=async context=>{
-    const input=context.intent.input,c=input.capacity,v={...c.values,planUnit:c.values.unit,planLogSha256:c.plan.logSha256,
-      executionId:fullHostIdentity(context.intent.key,'execute'),executionUnit:'nova-current-rehearsal-'+fullHostIdentity(context.intent.key,'execute')};
+    const input=context.intent.input,c=input.capacity,v=rehearsalValues(context.intent);
     let dispatch=original(context,'full-rehearsal-dispatch.json');
     if(!dispatch){
       const checked=verifyFullPremaintenance(input,context.descriptor,clock());
@@ -525,7 +561,11 @@ export function createFullRehearsalAdapter({transport,options,storeReceipt,run=r
         rootReview:{conclusion:'ready-for-automatic-rehearsal',reviewedAtMilliseconds:clock(),authority:'existing-owner-hosted-update-standing-authorization',
           reviewer:'qualified-automated-full-release-policy',kind:'automated-prerequisite-evaluation',humanReviewClaimed:false,policySha256:fullHostImplementation()}};
       for(const r of Object.values(readiness.evidenceFiles))readEvidenceFile(r);
-      need(typeof context.beforeNewEffect==='function','full-fresh-prerequisites-required');await context.beforeNewEffect();verifyFullPremaintenance(input,context.descriptor,clock());
+      need(typeof context.beforeNewEffect==='function','full-fresh-prerequisites-required');await context.beforeNewEffect();
+      // A reservation can survive an interrupted client without a dispatch.
+      // Run the final time check here, never while observing a held service.
+      await beforeDispatch(context);
+      verifyFullPremaintenance(input,context.descriptor,clock());
       need(clock()-readiness.rootReview.reviewedAtMilliseconds<=600000,'full-readiness-expired-before-dispatch');
       dispatch={format:1,valuesSha256:sha256(encoded(v)),readiness,readinessSha256:sha256(encoded(readiness)),executionId:v.executionId,unit:v.executionUnit};
       record(context,storeReceipt,'full-rehearsal-dispatch.json',dispatch);
@@ -550,8 +590,11 @@ export function createFullRehearsalAdapter({transport,options,storeReceipt,run=r
   };
   return {input:async c=>expected(c),validate,execute:advance,observe:advance,verify:async(value,context)=>{
     if(value.state!=='completed')return;need(value.externalId===context.descriptor.operation.id&&isDeepStrictEqual(JSON.parse(readEvidenceFile(value.receipt)),value.output),'full-recovery-receipt-changed');
-    const o=value.output;need(o.operationId===context.descriptor.operation.id&&o.leaseId===context.intent.input.capacity.values.leaseId
-      &&o.executionId===fullHostIdentity(context.intent.key,'execute')&&isDeepStrictEqual(o.helperHashes,valueHelpers(o.values)),'full-recovery-operation-changed');
+    const o=value.output,v=rehearsalValues(context.intent);
+    need(o.operationId===context.descriptor.operation.id&&o.leaseId===v.leaseId
+      &&o.executionId===v.executionId&&o.unit===v.executionUnit&&isDeepStrictEqual(o.helperHashes,valueHelpers(v))
+      &&isDeepStrictEqual(o.values,v)&&isDeepStrictEqual(o.evidence.review,context.intent.input.capacity.review),
+      'full-recovery-operation-changed');
     const raw=verifyFullCompletion(o.completion,o.values);need(readEvidenceFile(o.evidence.proof).equals(raw.proofRaw)
       &&isDeepStrictEqual(JSON.parse(readEvidenceFile(o.evidence.observation)),o.completion),'full-recovery-evidence-changed');readEvidenceFile(o.evidence.review);
   }};

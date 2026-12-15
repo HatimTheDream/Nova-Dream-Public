@@ -6,6 +6,8 @@ import { isDeepStrictEqual as same } from 'node:util';
 import { z } from 'zod';
 import { readEvidenceFile, sha256 } from './release-plan.mjs';
 import { qualifyOperatorSources, verifyOperatorCi, verifyOriginalOwnerAbsent } from './release-delivery-continuation.mjs';
+import { verifyPostinstallAdmission } from './release-postinstall-admission.mjs';
+export { verifyPostinstallAdmission };
 import { verifyPostinstallBrowserRecovery } from './release-delivery-postinstall-browser.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);};
 const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
@@ -83,17 +85,6 @@ export function postinstallSnapshot(journal,id,raw,{now=Date.now(),assertAbsent=
   browserObservationSha256:sha256(canonical(browser.current)),prerequisitesSha256:sha256(canonical(phases)),coordinatorSha256:sha256(canonical(coordinator)),...history(journal,id)};
 }
 function pathBasename(p){return p.replaceAll('\\','/').split('/').at(-1);}
-export function verifyPostinstallAdmission(request,plan,snapshot,operator,now){
- const {admission,...core}=request;need(admission,'postinstall-separate-execution-intent-required');
- need(plan.kind==='nova-postinstall-browser-recovery-plan'&&same(plan.request,core)&&same(plan.snapshot,snapshot)&&same(plan.operator,operator)
-  &&plan.readOnly===true&&plan.hostEffects===false&&plan.journalWrites===false&&plan.plannedAtMs<=now&&now-plan.plannedAtMs<=900000,'postinstall-plan-binding-changed');
- const review=json(admission.review),intent=json(admission.intent);
- need(review.kind==='nova-postinstall-browser-plan-review'&&review.status==='passed'&&review.independentReview===true&&same(review.plan,admission.plan)
-  &&review.operationId===request.operationId&&review.operatorAdapterIdentity===operator.adapterIdentity,'postinstall-independent-plan-review-required');
- need(intent.kind==='nova-postinstall-browser-execution-intent'&&intent.operationId===request.operationId&&same(intent.plan,admission.plan)&&same(intent.review,admission.review)
-  &&intent.sessionId===request.sessionId&&intent.browserOnly===true&&intent.automaticReplayPermitted===false&&Number.isSafeInteger(intent.issuedAtMs)&&intent.issuedAtMs>=plan.plannedAtMs
-  &&intent.issuedAtMs<=now&&Number.isSafeInteger(intent.expiresAtMs)&&now<intent.expiresAtMs&&intent.expiresAtMs-intent.issuedAtMs<=900000,'postinstall-finite-execution-intent-required');
-}
 function verifyAuthorityRecord(journal,id,saved,{now=Date.now(),effect=false,currentExecutable=true}={}){
  need(saved,'postinstall-browser-authority-required');const p=postinstallAuthoritySchema.parse(saved.proof),request=postinstallRequestSchema.parse(json(p.request));
  need(p.operationId===id&&request.operationId===id&&same(p.operator.sources,request.operatorSources)&&p.sessionId===request.sessionId&&p.deadlineAtMs-p.startedAtMs===request.durationMs,'postinstall-authority-binding-changed');

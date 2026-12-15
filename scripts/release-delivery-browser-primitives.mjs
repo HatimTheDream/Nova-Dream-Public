@@ -6,6 +6,27 @@ export const canonicalBrowser=value=>JSON.stringify(value,(_key,x)=>x&&typeof x=
   ?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
 export const sha256=value=>createHash('sha256').update(value).digest('hex');
 export const retainedWindowPolicy='one-prior-then-two-targets';
+export const normalRemoteLimitMs = 30 * 60000;
+// Whole minutes from publication through the last browser observation.
+// The fixed reserve absorbs variation. It never renews on a poll or a resume.
+export const fullWindowMinutes = Object.freeze({
+  publication: 10, handoff: 2, installation: 16, reply: 4, browser: 4, reserve: 9,
+});
+export const fullRemoteWindowMs = Object.values(fullWindowMinutes).reduce((sum, n) => sum + n, 0) * 60000;
+
+export function verifyRemoteWindow(binding) {
+  const { timeoutMs, mode } = binding.options;
+  if (mode !== 'remote' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 300000) {
+    throw Error('browser-remote-input-invalid');
+  }
+  if (timeoutMs <= normalRemoteLimitMs) return;
+  if (timeoutMs !== fullRemoteWindowMs || !binding.windowPolicy?.qualification
+      || ['sessionId', 'publicationContinuation', 'browserPredecessor'].some(key => Object.hasOwn(binding, key))
+      || !verifyRetainedWindowPolicy(binding.windowPolicy, binding)) {
+    throw Error('browser-full-window-qualification-required');
+  }
+}
+
 const qualifiedBrowserBuilds = new Map([
   ['2.28.46', '1.0.419'],
   ['2.28.47', '1.0.420'],

@@ -19,7 +19,11 @@ import {verifyInstalledIdentity} from './release-delivery-installed-identity.mjs
 import {validateInstalledIdentityRequest} from './release-delivery-assistant-full.mjs';
 import {assistantAcceptanceInput,verifySavedAssistantReply} from './release-delivery-assistant.mjs';
 import {existingAssistantReplySchema,existingReplyOriginal,verifyExistingReplyAcceptance,existingReplyCoverage,EXISTING_REPLY_MODE} from './release-delivery-existing-reply.mjs';
+import {nextBrowserOptions} from './release-delivery-browser-qualification.mjs';
+import {fullRemoteWindowMs, normalRemoteLimitMs} from './release-delivery-browser-primitives.mjs';
 import {verifyBrowserAcceptance} from './release-delivery-browser.mjs';
+import {DEADLINE_SCOPE} from './release-browser-history.mjs';
+import {verifyAcceptedDeadlineProfile} from './release-delivery-postinstall-browser.mjs';
 import { postinstallCoverageSchema, postinstallCoverage, currentPostinstallRecovery, verifyScopedBrowserAcceptance, verifyPostinstallAuthority } from './release-delivery-postinstall-recovery.mjs';
 import {verifyRuntimeQualificationReference} from './release-delivery-runtime-retained.mjs';
 import {acceptedDependencyBasis, correctionForPhase} from './release-delivery-dependency-correction.mjs';
@@ -34,6 +38,13 @@ const source=z.object({root:path,repository:z.string(),branch:z.literal('main')}
 export const deliveryStartInputSchema=z.object({format:z.literal(1),operationId:z.uuid(),profile:ref,
  sourceCommits:z.object({private:commit,public:commit}).strict(),outputRoot:path,timeline:releaseTimelineSchema,
  predecessorRecovery:predecessorRecoverySchema.optional(),existingAssistantReply:existingAssistantReplySchema.optional(),observationBudgetMs:z.number().int().min(60000).max(86400000)}).strict();
+// Prior-only evidence. The active recovery request schema is deliberately unchanged.
+const priorScope=z.union([postinstallCoverageSchema.shape.acceptanceScope,z.literal(DEADLINE_SCOPE)]);
+const priorCoverageSchema=z.union([postinstallCoverageSchema,z.object({
+ acceptanceScope:z.literal(DEADLINE_SCOPE),originalTransitionCoverage:z.literal('unverified'),
+ transitionCoverageGaps:postinstallCoverageSchema.shape.transitionCoverageGaps,
+ mailActivityPolicy:z.literal('blocked'),mailFunctionalityCoverage:z.literal('unverified'),
+}).strict()]);
 export const deliveryProfileSchema=z.object({format:z.literal(1),target:ref,targetIdentity:hash,
  sources:z.object({private:source,public:source}).strict(),
  accepted:z.object({identity:ref,result:ref,pair:ref,bundle:ref,feedDependencies:z.object({archive:ref,metadata:ref}).strict().optional()}).strict(),
@@ -41,9 +52,9 @@ export const deliveryProfileSchema=z.object({format:z.literal(1),target:ref,targ
   operatorProvenance:ref.optional(),
  previousDelivery:z.object({operationId:z.uuid(),descriptorSha256:hash,assistantReceipt:ref,publicationReceipt:ref,
   sourceCandidates:z.object({private:ref,public:ref}).strict(),assistantAcceptanceMode:z.literal(EXISTING_REPLY_MODE).optional(),nativeRunActivityCoverage:z.literal('unverified-retained-history').optional(),browserAccepted:z.boolean(),browserInput:ref.optional(),browserReceipt:ref.optional(),
-  twoPriorPages:z.literal('unverified-live').optional(),acceptanceScope:postinstallCoverageSchema.shape.acceptanceScope.optional(),originalTransitionCoverage:postinstallCoverageSchema.shape.originalTransitionCoverage.optional(),transitionCoverageGaps:postinstallCoverageSchema.shape.transitionCoverageGaps.optional(),mailActivityPolicy:postinstallCoverageSchema.shape.mailActivityPolicy,mailFunctionalityCoverage:postinstallCoverageSchema.shape.mailFunctionalityCoverage}).strict()
+  twoPriorPages:z.literal('unverified-live').optional(),acceptanceScope:priorScope.optional(),originalTransitionCoverage:postinstallCoverageSchema.shape.originalTransitionCoverage.optional(),transitionCoverageGaps:postinstallCoverageSchema.shape.transitionCoverageGaps.optional(),mailActivityPolicy:postinstallCoverageSchema.shape.mailActivityPolicy,mailFunctionalityCoverage:postinstallCoverageSchema.shape.mailFunctionalityCoverage}).strict()
   .refine(value=>value.nativeRunActivityCoverage===undefined||value.assistantAcceptanceMode===EXISTING_REPLY_MODE,'Retained history activity coverage requires existing reply mode.')
-  .refine(value=>value.acceptanceScope ? value.browserAccepted&&postinstallCoverageSchema.safeParse({acceptanceScope:value.acceptanceScope,originalTransitionCoverage:value.originalTransitionCoverage,transitionCoverageGaps:value.transitionCoverageGaps,...(value.mailActivityPolicy===undefined?{}:{mailActivityPolicy:value.mailActivityPolicy}),...(value.mailFunctionalityCoverage===undefined?{}:{mailFunctionalityCoverage:value.mailFunctionalityCoverage})}).success : value.originalTransitionCoverage===undefined&&value.transitionCoverageGaps===undefined&&value.mailFunctionalityCoverage===undefined&&value.mailActivityPolicy===undefined,'Explicit browser recovery coverage required.')
+  .refine(value=>value.acceptanceScope ? value.browserAccepted&&priorCoverageSchema.safeParse({acceptanceScope:value.acceptanceScope,originalTransitionCoverage:value.originalTransitionCoverage,transitionCoverageGaps:value.transitionCoverageGaps,...(value.mailActivityPolicy===undefined?{}:{mailActivityPolicy:value.mailActivityPolicy}),...(value.mailFunctionalityCoverage===undefined?{}:{mailFunctionalityCoverage:value.mailFunctionalityCoverage})}).success : value.originalTransitionCoverage===undefined&&value.transitionCoverageGaps===undefined&&value.mailFunctionalityCoverage===undefined&&value.mailActivityPolicy===undefined,'Explicit browser recovery coverage required.')
   .refine(value=>value.browserAccepted ? Boolean(value.browserInput&&value.browserReceipt) : !value.browserInput&&!value.browserReceipt,
     'Accepted browser evidence must be complete and separate from saved Assistant evidence.').optional()}).strict();
 const need=(v,r)=>{if(!v)throw Error(r);};
@@ -69,7 +80,7 @@ function nextSequence(n){need(Number.isSafeInteger(n)&&n>=0&&n<Number.MAX_SAFE_I
 function newerVersion(next,prior){const parse=v=>/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(v)?v.split('.').map(Number):null;const a=parse(next),b=parse(prior);return a&&b&&a.some((n,i)=>n>b[i]&&a.slice(0,i).every((x,j)=>x===b[j]));}
 function signature(raw,signature,key){need(signature.length===64&&key.asymmetricKeyType==='ed25519'&&verify(null,raw,key,signature),'predecessor-signature-invalid');}
 
-export function validateAcceptedProfile(profile,target,{candidate=verifyCandidate}={}){
+function validateAcceptedBase(profile,target,{candidate=verifyCandidate}={}){
  const bases={};need(target.bases,'accepted-candidates-required');
  for(const side of ['private','public']){
   const base=target.bases[side];need(base.manifest.path===join(base.directory,'dist','candidate.json'),'accepted-manifest-path-changed');
@@ -94,6 +105,12 @@ export function validateAcceptedProfile(profile,target,{candidate=verifyCandidat
  need(target.assistantHost&&same(target.assistantHost,request.runtime),'accepted-runtime-target-changed');
  if(target.full?.host)need(same(target.full.host.hostConfiguration,request.runtime.hostConfig),'accepted-host-configuration-changed');
  for(const r of profile.qualificationEvidence)readEvidenceFile(r,{maximum:2*1024**2});
+ return {bases,identity,operation,pair};
+}
+
+export function validateAcceptedProfile(profile,target,options){
+ const accepted=validateAcceptedBase(profile,target,options);
+ const {identity,operation}=accepted;
  if(profile.previousDelivery)for(const r of [profile.previousDelivery.assistantReceipt,profile.previousDelivery.publicationReceipt,...Object.values(profile.previousDelivery.sourceCandidates)])readEvidenceFile(r,{maximum:2*1024**2});
  if(profile.previousDelivery){
   const assistant=json(profile.previousDelivery.assistantReceipt),coverage=existingReplyCoverage(assistant);
@@ -104,13 +121,14 @@ export function validateAcceptedProfile(profile,target,{candidate=verifyCandidat
   const prior=profile.previousDelivery,input=json(prior.browserInput),output=json(prior.browserReceipt);
   need(input.operationId===prior.operationId&&same(input.assistant,json(prior.assistantReceipt)),'accepted-browser-original-delivery-changed');
   need(prior.twoPriorPages===output.windowCoverage?.twoPriorPages,'accepted-browser-prior-page-coverage-changed');
-  if(prior.acceptanceScope){need(same(postinstallCoverage(output),postinstallCoverage(prior)),'accepted-browser-recovery-scope-changed');verifyScopedBrowserAcceptance(output,input);}
+  if(prior.acceptanceScope===DEADLINE_SCOPE)verifyAcceptedDeadlineProfile(profile,operation,output,input);
+  else if(prior.acceptanceScope){need(same(postinstallCoverage(output),postinstallCoverage(prior)),'accepted-browser-recovery-scope-changed');verifyScopedBrowserAcceptance(output,input);}
   else {
    need(output.acceptanceScope===undefined,'accepted-unqualified-browser-scope-refused');
    verifyBrowserAcceptance(output,input,{acceptedPredecessorId:prior.operationId});
   }
  }
- return {bases,identity,operation,pair};
+ return accepted;
 }
 
 /** Exact committed package and adapter blobs. Git calls are read-only. The
@@ -210,6 +228,7 @@ export async function deriveDeliveryConfiguration(input,profile,{command=fixedCo
  if(target.full?.dependencyTransport?.format===3){const runtime=json(target.full.dependencyTransport.runtime.metadata);need(runtime.fromVersion===agentVersion,'configured-runtime-prior-changed');agentVersion=runtime.toVersion;}
  const operation={id:input.operationId,stage:'draft',candidateId:null,publicCandidateId:null,priorCandidateId:accepted.operation.candidateId,workspaceEpoch:accepted.operation.workspaceEpoch,
   version,buildVersion,agentVersion,priorAgentVersion:accepted.operation.agentVersion,sourceCommits:input.sourceCommits,bundleSha256:null,trustedPublicKeySha256:keyRef.sha256,changeClass:agentVersion===accepted.operation.agentVersion?'application':'runtime',helperHashes:null};
+ if(target.browserTools)target.browserTools=nextBrowserOptions(target,operation,input.observationBudgetMs);
  return {target:deliveryTargetSchema.parse(target),operation,sources:qualified.sources,adapterIdentity:adapterIdentity(),targetIdentity:profile.targetIdentity,preparedAtMs:clock()};
 }
 
@@ -295,6 +314,13 @@ export async function exportSuccessorProfile(journal,id,{command=fixedCommand,fe
  const publication=phase('publication');need(publication.current.receipt&&same(json(publication.current.receipt),publication.current.output)
   &&publication.current.output.operationId===id,'successor-publication-evidence-changed');
  retainedSavedReply(journal,descriptor,accepted,{route,sign,installation:installed,publication:publication.current.output});
+ // Historical browser and Assistant receipts belong to the currently accepted
+ // installation. Check them before either side of the pair is advanced.
+ if(profile.previousDelivery){
+  const previousTarget=deliveryTargetSchema.parse(json(profile.target,256*1024));
+  need(same(previousTarget.bases,target.bases),'successor-original-bases-changed');
+  validateAcceptedProfile(profile,previousTarget);
+ }
  const repositories=phase('artifacts').current.output.repositories,actualBases={},sourceCandidates={};
  for(const side of ['private','public']){
   const actual=verifyRetainedCandidate(repositories[side],descriptor.sources[side]);
@@ -368,7 +394,9 @@ export async function exportSuccessorProfile(journal,id,{command=fixedCommand,fe
    published.assets?.some(a=>a.role===role&&a.asset?.sha256===sign[role].sha256&&a.asset.authenticatedDownloadVerified===true)),'successor-published-frontend-changed');
   target.signing.previousManifest=normalizedRef(sign.manifest);target.signing.previousSignature=normalizedRef(sign.signature);
  }
- validateAcceptedProfile(profile,target);
+ // Validate the new installation against its own inputs. Its Assistant proof
+ // has already been checked and its browser evidence is verified below.
+ validateAcceptedBase(profile,target);
  const browser=journal.deliveryPhase(id,'browser');let browserEvidence={browserAccepted:false};
  if(browser?.state==='completed'&&browser.validation?.state!=='failed'){
   need(browser.current.receipt&&same(json(browser.current.receipt),browser.current.output)
@@ -389,6 +417,9 @@ export async function exportSuccessorProfile(journal,id,{command=fixedCommand,fe
  }
  // Qualification describes the accepted pair. Future targets need their own evidence.
  delete target.browserWindowQualification;
+ // A fresh qualification is required before another full-window reservation.
+ if(target.browserTools?.mode==='remote' && target.browserTools.timeoutMs===fullRemoteWindowMs)
+  target.browserTools={...target.browserTools,timeoutMs:normalRemoteLimitMs};
  profile.target=exactFile(join(directory,'successor-target.json'),encoded(deliveryTargetSchema.parse(target)));
  // Late browser acceptance creates a new immutable successor. It does not
  // rewrite an earlier profile which accurately recorded an acceptance gap.

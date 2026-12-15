@@ -4,7 +4,7 @@ import {resolve,join} from 'node:path';
 import {existsSync,lstatSync,readdirSync} from 'node:fs';
 import {isDeepStrictEqual as same} from 'node:util';
 import {readEvidenceFile,sha256} from './release-plan.mjs';
-import {canonicalBrowser,verifyRetainedPreparation} from './release-delivery-browser-primitives.mjs';
+import {canonicalBrowser,normalRemoteLimitMs,verifyRetainedPreparation} from './release-delivery-browser-primitives.mjs';
 import {browserBinding} from './release-delivery-browser.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);};
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
@@ -12,6 +12,8 @@ const exact=(v,names)=>v&&typeof v==='object'&&!Array.isArray(v)&&same(Object.ke
 const ref=v=>exact(v,['path','sha256'])&&typeof v.path==='string'&&/^[0-9a-f]{64}$/.test(v.sha256);
 const read=r=>JSON.parse(readEvidenceFile(r,{maximum:2097152}));
 export function verifyBrowserPredecessor(browser,expectedBinding){
+ need(!(expectedBinding.options?.mode==='remote' && expectedBinding.options.timeoutMs>normalRemoteLimitMs),
+  'browser-full-window-continuation-refused');
  need(exact(browser,['predecessor','status','successorSessionId'])&&ref(browser.predecessor)&&ref(browser.status)&&uuid(browser.successorSessionId),'browser-successor-lineage-invalid');
  const prior=read(browser.predecessor),status=read(browser.status),id=expectedBinding.operationId;
  need(browser.successorSessionId!==id&&prior.binding?.sessionId===undefined&&same(prior.binding,expectedBinding),'browser-successor-prior-binding-changed');

@@ -1,6 +1,7 @@
 /** Default private storage route. This guards CLI dispatch, not library imports.
  * The reviewed private runner owns storage work and the original release request;
  * this module only verifies its exact local session before opening a journal. */
+import { checkReviewedWindowsTools } from './release-windows-tools.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -338,10 +339,12 @@ export async function routeStorageDelivery(args, entry, { env = process.env, lau
   const mode = args[0];
   need(mode === 'start' ? (args.length === 2 || (args.length === 4 && args[2] === '--storage-budget')) : reconcile?args.length===4:args.length === 3,
     'storage-required-use-release-deliver-start-input');
-  const { ref, config } = storageDefaultConfiguration({ env }), actualEntry = canonical(entry);
+  const { ref, config, sourceReview } = storageDefaultConfiguration({ env }), actualEntry = canonical(entry);
   need(config.postinstallBrowserRecovery!==true||['plan-browser-recovery','reconcile-browser-recovery'].includes(mode),'storage-postinstall-ordinary-dispatch-forbidden');
   need(!['plan-browser-recovery','reconcile-browser-recovery'].includes(mode)||config.postinstallBrowserRecovery===true,'storage-postinstall-configuration-required');
   need(config.applicationRoots.some(root => join(canonical(root), 'scripts', 'release-deliver.mjs') === actualEntry), 'storage-entry-not-configured');
+  // Never put a new check in front of restoration or an existing operation.
+  if (mode === 'start') checkReviewedWindowsTools(config.runner, sourceReview);
   const argv = ['-I', '-B', config.runner.path, '--config', ref.path, '--entry', actualEntry, '--mode', mode,
     '--launcher-pid', String(process.pid), '--launcher-cwd', canonical(process.cwd())];
   if (mode === 'start') {

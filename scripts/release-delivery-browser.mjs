@@ -11,9 +11,9 @@ import { validateJournalDirectory } from './release-coordinate.mjs';
 import { assistantAcceptanceInput } from './release-delivery-assistant.mjs';
 import {verifyExistingReplyAcceptance,existingReplyCoverage} from './release-delivery-existing-reply.mjs';
 import {prepareRemoteBrowser,remoteBrowserAcceptance,remoteBrowserCall} from './release-delivery-browser-remote.mjs';
-import {verifyContinuationGrant} from './release-delivery-continuation.mjs';
+import {operatorObservationDeadline,verifyContinuationGrant} from './release-delivery-continuation.mjs';
 import {verifyPublicationBrowserContinuation,linkedBrowserBinding,verifyLinkedBrowserRecord,verifyAcceptedBrowserRecord,browserWindowRecoveryProbe,assertBrowserWindowRecoveryUnmaterialized} from './release-delivery-browser-continuation.mjs';
-import {verifyRemoteBrowserMemory,verifyRetainedWindowPolicy,verifyRetainedPreparation} from './release-delivery-browser-primitives.mjs';
+import {fullRemoteWindowMs,normalRemoteLimitMs,verifyRemoteWindow,verifyRemoteBrowserMemory,verifyRetainedWindowPolicy,verifyRetainedPreparation} from './release-delivery-browser-primitives.mjs';
 import {ordinaryWindowQualification} from './release-delivery-browser-qualification.mjs';
 import {verifyFullBundledIdentity,verifyDocumentIdentity,verifyWindowPairEvidence,browserSelectorDiagnostics} from './release-delivery-browser-checks.mjs';
 
@@ -22,7 +22,7 @@ const localBrowserOptionsSchema = z.object({ format:z.literal(1), node:ref, exec
   baseUrl:z.literal('http://127.0.0.1:4383'), timeoutMs:z.number().int().min(300000).max(7200000),
   suite:z.enum(['tasks-search-escape','tasks-search-focus']) }).strict();
 export const browserOptionsSchema=z.union([localBrowserOptionsSchema,z.object({format:z.literal(1),mode:z.literal('remote'),node:ref,executable:ref,playwright:ref,
-  baseUrl:z.literal('http://127.0.0.1:4383'),timeoutMs:z.number().int().min(300000).max(1800000),suite:z.enum(['tasks-search-escape','tasks-search-focus']),
+  baseUrl:z.literal('http://127.0.0.1:4383'),timeoutMs:z.union([z.number().int().min(300000).max(normalRemoteLimitMs),z.literal(fullRemoteWindowMs)]),suite:z.enum(['tasks-search-escape','tasks-search-focus']),
   user:z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),directoryRoot:z.string().regex(/^\/opt\/[a-z][a-z0-9-]{1,63}$/)}).strict()]);
 export const canonicalBrowser = v => JSON.stringify(v, (_key,x) => x && typeof x==='object' && !Array.isArray(x)
   ? Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])) : x);
@@ -48,6 +48,10 @@ export function browserBinding(context,options,transport) {
     need(base?.candidateId===op.priorCandidateId,'browser-prior-bundled-binding-changed');
     const manifest=JSON.parse(readEvidenceFile(base.manifest));
     priorBundledTarget={candidateId:base.candidateId,version:manifest.version,buildVersion:manifest.buildVersion};
+    if([options,target.browserTools].some(tools=>tools?.mode==='remote' && tools.timeoutMs>normalRemoteLimitMs)){
+      need(canonicalBrowser(options)===canonicalBrowser(target.browserTools)
+        &&canonicalBrowser(transport)===canonicalBrowser(target.transport),'browser-full-window-target-changed');
+    }
     ordinaryPolicy=ordinaryWindowQualification(context.descriptor,target,context.prior.route);
   }
   const binding={format:1,operationId:context.descriptor.operation.id,descriptorSha256:hash(context.descriptor),
@@ -60,6 +64,7 @@ export function browserBinding(context,options,transport) {
     binding.windowPolicy=ordinaryPolicy;
   }else if(grant?.kind==='nova-prepackage-dependency-correction'&&verifyRetainedWindowPolicy(grant.browserWindowPolicy,binding))
     binding.windowPolicy=grant.browserWindowPolicy;
+  if(options.mode==='remote')verifyRemoteWindow(binding);
   return binding;
 }
 function directory(context) {
@@ -110,7 +115,8 @@ export async function prepareDeliveryBrowser(context,{options,transport,launch=s
       const reservation=proof.browserReservation;
       need(reservation?reservation.deadlineAtMs<=proof.expiresAtMs:kept.record?kept.record.deadlineAtMs<=proof.expiresAtMs:clock()+options.timeoutMs<=proof.expiresAtMs,'browser-successor-budget-exceeds-grant');
     }
-    return prepareRemoteBrowser(kept,context,{options,transport,inspectOnly:kept.linkedContinuation?false:inspectOnly,clock,run});
+    return prepareRemoteBrowser(kept,context,{options,transport,
+      deliveryDeadline:()=>operatorObservationDeadline(context.journal,context.descriptor.operation.id),inspectOnly:kept.linkedContinuation?false:inspectOnly,clock,run});
   }
   if(existsSync(join(kept.dir,'prepared.json'))){
     const prepared=read(join(kept.dir,'prepared.json'));
@@ -157,6 +163,11 @@ export function verifyBrowserAcceptance(output,input,{requireCleanup=true,accept
   if(input.installed.existingAssistantReply){const a=input.assistant,expected={connectionGeneration:a.observedConnectionGeneration,historicalConnectionGeneration:a.connectionGeneration,operationId:a.operationId,nativeRunId:a.nativeRunId,accountProfileId:a.observedAccountProfileId};need(isDeepStrictEqual(output.existingReplyObservation,{before:expected,after:expected}),'browser-existing-reply-observation-changed');}
   else need(output.existingReplyObservation===undefined,'browser-unqualified-existing-reply-proof');
   const original=JSON.parse(readEvidenceFile(input.original)),prepared=JSON.parse(readEvidenceFile(input.prepared));
+  if(original.binding?.options?.mode==='remote' && original.binding.options.timeoutMs>normalRemoteLimitMs){
+    verifyRemoteWindow(original.binding);
+    need(Number.isSafeInteger(original.startedAtMs)&&Number.isSafeInteger(original.deadlineAtMs)
+      &&original.deadlineAtMs-original.startedAtMs===fullRemoteWindowMs,'browser-original-clock-changed');
+  }
   if (acceptedPredecessorId === undefined) verifyLinkedBrowserRecord(original);
   else {
     need(requireCleanup === true && acceptedPredecessorId === input.operationId, 'browser-accepted-operation-changed');

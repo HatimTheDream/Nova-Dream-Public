@@ -14,6 +14,15 @@ class OperatorCiTests(unittest.TestCase):
   with patch.object(M.D,'credential',return_value='synthetic-token') as credential,patch.object(M.D.C,'api',side_effect=[(200,run),(200,jobs)]) as api:
    self.assertEqual(M.collect(request),{'run':run,'jobs':jobs,'requestedAttempt':1});credential.assert_called_once_with(request['tools'])
    self.assertEqual([c.args[0] for c in api.call_args_list],['/repos/HatimTheDream/Nova-Dream/actions/runs/123','/repos/HatimTheDream/Nova-Dream/actions/runs/123/attempts/1/jobs?per_page=100'])
+ def test_speed_branch_has_exact_readonly_quality_evidence_only(self):
+  request,run,jobs=self.fixture()
+  request['source']['branch']=run['head_branch']='operator/release-speed-4'
+  with patch.object(M.D,'credential',return_value='synthetic'),patch.object(M.D.C,'api',side_effect=[(200,run),(200,jobs)]):
+   self.assertEqual(M.collect(request)['run'],run)
+  request['source']['branch']+='-unreviewed'
+  with patch.object(M.D,'credential') as credential:
+   with self.assertRaisesRegex(RuntimeError,'operator-ci-source-invalid'):M.collect(request)
+   credential.assert_not_called()
  def test_wrong_commit_branch_workflow_event_and_conclusion_refused(self):
   for field,value in [('head_sha','b'*40),('head_branch','main'),('path','other.yml'),('event','pull_request'),('conclusion','failure'),('run_attempt',None)]:
    with self.subTest(field=field):

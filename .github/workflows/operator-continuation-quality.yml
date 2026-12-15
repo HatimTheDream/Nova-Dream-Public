@@ -1,7 +1,7 @@
 name: Operator continuation quality
 on:
   push:
-    branches: ['codex/operator-continuation-31', 'operator/prejournal-c494-r1', 'operator/prejournal-c494-r2', 'operator/publication-continuation-r1', 'operator/publication-storage-successor-r1', 'operator/browser-window-recovery-r1', 'operator/browser-postinstall-recovery-r1', 'operator/prepackage-dependency-correction']
+    branches: ['codex/operator-continuation-31', 'operator/prejournal-c494-r1', 'operator/prejournal-c494-r2', 'operator/publication-continuation-r1', 'operator/publication-storage-successor-r1', 'operator/browser-window-recovery-r1', 'operator/browser-postinstall-recovery-r1', 'operator/prepackage-dependency-correction', 'operator/release-speed-4']
 permissions:
   contents: read
 concurrency:
@@ -103,6 +103,9 @@ jobs:
           python3 -B tests/release-runtime-publication.test.py -v
           python3 -B tests/test_runtime_qualification.py -v
           python3 -B tests/release-full-runtime-capacity.test.py -v
+          python3 -I -B tests/release-returned-completion-proof.test.py -v
+          python3 -I -B tests/test_rehearsal_readers.py -v
+          python3 -I -B tests/test_startup_inventory.py -v
           python3 -B tests/release-runtime-retained-proof.test.py -v
           sudo -n "$(command -v python3)" -I -B tests/release-startup-retained-proof.test.py -v
           python3 -B tests/release-host-preflight.test.py -v

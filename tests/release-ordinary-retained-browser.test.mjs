@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {sha256} from '../scripts/release-plan.mjs';
-import {browserBinding} from '../scripts/release-delivery-browser.mjs';
+import {verifyBrowserPredecessor} from '../scripts/release-delivery-browser-continuation.mjs';
+import {minimumFullHoldBudgetMs,nextBrowserOptions,checkFullWindowBudget} from '../scripts/release-delivery-browser-qualification.mjs';
+import {fullRemoteWindowMs,normalRemoteLimitMs,verifyRemoteWindow} from '../scripts/release-delivery-browser-primitives.mjs';
+import {prepareRemoteBrowser,verifyRemoteToolsBeforeHold} from '../scripts/release-delivery-browser-remote.mjs';
+import {browserBinding,browserOptionsSchema,canonicalBrowser} from '../scripts/release-delivery-browser.mjs';
 import {qualifiedBrowserBuild,retainedWindowPolicy,verifyRetainedWindowPolicy} from '../scripts/release-delivery-browser-primitives.mjs';
 import {createDeliveryRegistry} from '../scripts/release-delivery-adapters.mjs';
 
@@ -198,4 +202,131 @@ test('normal release rejects changed evidence, wrong candidates, bad geometry, o
     const original=obj[key];obj[key]=value;f.freeze();assert.throws(f.bind);obj[key]=original;
   }
   f.freeze();f.save('terminal',{});assert.throws(f.bind);
+});
+
+function qualifiedFull(t) {
+  const f=fixture(t,'2.36.4','1.0.445');
+  const before={...f.target.browserTools,timeoutMs:normalRemoteLimitMs};
+  f.target.browserTools=nextBrowserOptions({...f.target,full:{},browserTools:before},f.descriptor.operation,3*3600000);
+  assert.equal(before.timeoutMs,1800000);
+  assert.equal(f.target.browserTools.timeoutMs,2700000);
+  f.freeze();
+  return f;
+}
+
+test('only a newly derived full reviewed remote target receives the fixed longer window',t=>{
+  const f=qualifiedFull(t),op=f.descriptor.operation,tools=f.target.browserTools;
+  const base={...f.target,full:{},browserTools:{...tools,timeoutMs:normalRemoteLimitMs}};
+  const next=(target,operation=op,budget=minimumFullHoldBudgetMs)=>nextBrowserOptions(target,operation,budget);
+  for(const change of [{full:undefined},{browserWindowQualification:undefined},{browserCapability:'unavailable'},
+    {browserTools:{...base.browserTools,suite:'tasks-search-escape'}},
+    {browserTools:{...base.browserTools,timeoutMs:normalRemoteLimitMs-1}},
+    {browserTools:{...base.browserTools,mode:undefined}}]){
+    const target={...base,...change};
+    assert.equal(next(target),target.browserTools);
+  }
+  assert.equal(next(base,{...op,buildVersion:'1.0.0'}),base.browserTools);
+  assert.equal(next(base,{...op,version:'0.0.0'}),base.browserTools);
+  assert.throws(()=>next(base,op,minimumFullHoldBudgetMs-1),/exceeds-delivery-budget/);
+  assert.throws(()=>next({...f.target,browserWindowQualification:undefined}),/qualification-required/);
+  for (const timeoutMs of [normalRemoteLimitMs+1,fullRemoteWindowMs-1,fullRemoteWindowMs+1]) {
+    assert.equal(browserOptionsSchema.safeParse({...tools,timeoutMs}).success,false);
+  }
+  const binding=f.bind();
+  verifyRemoteWindow(binding);
+  assert.throws(()=>verifyBrowserPredecessor({},binding),/full-window-continuation-refused/);
+  for (const change of [{sessionId:randomUUID()},{browserPredecessor:{}},{publicationContinuation:{}},
+    {route:'frontend'},{windowPolicy:undefined},{windowPolicy:{...binding.windowPolicy,qualification:null}},
+    {options:{...tools,timeoutMs:fullRemoteWindowMs+1}}]){
+    assert.throws(()=>verifyRemoteWindow({...binding,...change}),/browser-(full|retained)-window/);
+  }
+  f.target.browserTools={...tools,timeoutMs:normalRemoteLimitMs};
+  assert.throws(f.bind,/browser-full-window-target-changed/);
+  f.freeze();
+  const old=f.bind();
+  assert.equal(old.options.timeoutMs,normalRemoteLimitMs);
+  assert.throws(()=>browserBinding(f,tools,f.target.transport),/browser-full-window-target-changed/);
+});
+
+test('check the whole window before a new hold, preserve the clock for an existing operation',async t=>{
+  const f=qualifiedFull(t),now=5000000;
+  const registry=createDeliveryRegistry({clock:()=>now});
+  assert.equal(minimumFullHoldBudgetMs,3600000+fullRemoteWindowMs);
+  let remaining=minimumFullHoldBudgetMs,existing=null;
+  const journal={deliveryPhase:()=>existing,deliveryOperatorContinuation:()=>null,
+    loadDelivery:()=>({created_at:now-60000,descriptor:{observationBudgetMs:60000+remaining}})};
+  const preflight=()=>registry.phasePreflight('recovery',f.descriptor,f.prior,{journal});
+  await preflight();
+  remaining--;
+  await assert.rejects(preflight,/exceeds-delivery-budget/);
+  existing={state:'reserved'};
+  await preflight();
+  checkFullWindowBudget(normalRemoteLimitMs,now,now);
+  for(const end of [undefined,NaN,now,now+fullRemoteWindowMs-1]){
+    assert.throws(()=>checkFullWindowBudget(fullRemoteWindowMs,now,end),/exceeds-delivery-budget/);
+  }
+});
+
+function remotePlan(program,change=()=>{}) {
+  const data=JSON.parse(Buffer.from(program.match(/b64decode\('([^']+)'\)/)[1],'base64'));
+  const {original}=data,{binding}=original,{options,operationId}=binding;
+  assert.equal(data.mode,'plan');
+  assert.equal(Object.hasOwn(data,'intent'),false);
+  const workers=Object.fromEntries(Object.entries(data.sources).map(([name,file])=>[name,sha256(Buffer.from(file.base64,'base64'))]));
+  const plan={format:1,kind:'nova-remote-browser-plan',operationId,node:options.node,executable:options.executable,
+    directory:options.directoryRoot+'/'+operationId,unit:'nova-browser-'+operationId,uid:1001,gid:1001,
+    workerSha256:sha256(canonicalBrowser(workers)),originalSha256:sha256(canonicalBrowser(original)+'\n'),
+    playwrightSha256:options.playwright.sha256,memoryMaxBytes:2147483648,hostReserveBytes:2147483648,windowPolicy:binding.windowPolicy};
+  const response={state:'planned',existingOperation:false,plan,memoryAdmission:{availableBytes:4294967296,requiredBytes:4294967296}};
+  change(response);
+  return {exitCode:0,stdout:JSON.stringify({...response,planSha256:sha256(canonicalBrowser(plan))})};
+}
+
+test('pre-hold tool check uses only the exact read-only plan, rejects drift and creates no session',async t=>{
+  const f=qualifiedFull(t),binding=f.bind(),now=5000000;
+  const verify=change=>verifyRemoteToolsBeforeHold(binding,now,async(_,program)=>remotePlan(program,change));
+  assert.equal(await verify(),undefined);
+  for(const change of [r=>r.existingOperation=true,r=>r.plan.workerSha256=sha256('other'),
+    r=>r.plan.node={...r.plan.node,sha256:sha256('other')},r=>r.plan.directory+='/extra',
+    r=>r.plan.unit+='-other',r=>r.plan.uid=0,r=>r.memoryAdmission.availableBytes--]){
+    await assert.rejects(verify(change),/browser-remote-(worker|plan|memory)/);
+  }
+  assert.throws(()=>readFileSync(join(dirname(f.descriptor.target.path),'original.json')),{code:'ENOENT'});
+});
+
+test('a late launch stops before writing intent, and cannot renew a retained clock',async t=>{
+  const f=qualifiedFull(t),binding=f.bind(),{options,transport}=binding;
+  const dir=dirname(f.descriptor.target.path),path=join(dir,'original.json');
+  const kept={binding,dir,path},now=5000000,deadline=now+fullRemoteWindowMs;
+  let limit=deadline-1,checks=0;
+  const calls=[];
+  const run=async(_config,program)=>{
+    calls.push('plan');
+    return remotePlan(program,r=>assert.equal(r.plan.originalSha256,sha256(readFileSync(path))));
+  };
+  const prepare=()=>prepareRemoteBrowser(kept,{beforeNewEffect:async()=>{if(++checks===3)limit--;}},
+    {options,transport,clock:()=>now,deliveryDeadline:()=>limit,run});
+  await assert.rejects(prepare,/exceeds-delivery-budget/);
+  assert.throws(()=>readFileSync(path),{code:'ENOENT'});
+  limit=deadline;
+  await assert.rejects(prepare,/exceeds-delivery-budget/);
+  assert.throws(()=>readFileSync(join(dir,'remote-launch-intent.json')),{code:'ENOENT'});
+  kept.record=JSON.parse(readFileSync(path));
+  assert.equal(kept.record.deadlineAtMs,deadline);
+  await assert.rejects(prepareRemoteBrowser(kept,{beforeNewEffect:async()=>assert.fail()},
+    {options,transport,clock:()=>deadline,deliveryDeadline:()=>deadline*2,run}),/original-deadline-exhausted/);
+  assert.deepEqual(calls,['plan']);
+  assert.deepEqual(JSON.parse(readFileSync(path)),kept.record);
+});
+
+test('an unregistered full update from the current base requires a new reviewed proof',async t=>{
+  const f=fixture(t);
+  const prior={candidateId:f.descriptor.operation.priorCandidateId,version:'2.36.4',buildVersion:'1.0.445'};
+  f.target.bases.private.manifest=f.save('installed',prior);
+  Object.assign(f.descriptor.operation,{version:'9.99.99',buildVersion:'1.9.999'});
+  delete f.target.browserWindowQualification;
+  f.descriptor.target=f.save('target',f.target);
+  const registry=createDeliveryRegistry();
+  await assert.rejects(registry.phasePreflight('package',f.descriptor,f.prior),/ordinary-window-qualification-required/);
+  assert.throws(f.bind,/ordinary-window-qualification-required/);
 });

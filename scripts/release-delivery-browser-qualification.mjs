@@ -2,7 +2,7 @@
 import {isDeepStrictEqual as same} from 'node:util';
 import {z} from 'zod';
 import {readEvidenceFile} from './release-plan.mjs';
-import {qualifiedBrowserBuild, qualifiedBrowserPrior, retainedWindowPolicy, verifyRemoteBrowserMemory} from './release-delivery-browser-primitives.mjs';
+import {fullRemoteWindowMs, normalRemoteLimitMs, qualifiedBrowserBuild, qualifiedBrowserPrior, retainedWindowPolicy, verifyRemoteBrowserMemory} from './release-delivery-browser-primitives.mjs';
 
 const digest=z.string().regex(/^[a-f0-9]{64}$/);
 const reference=z.object({path:z.string().min(1),sha256:digest}).strict();
@@ -15,12 +15,57 @@ const need=(ok,reason)=>{if(!ok)throw Error(reason);};
 const read=(ref,maximum)=>JSON.parse(readEvidenceFile(ref,{maximum}));
 const document=({candidateId,version,buildVersion})=>({candidateId,frontendId:candidateId,assets:`/__bundled/${candidateId}/`,version,buildVersion});
 
+// The maintained oneshot rehearsal service has TimeoutStartSec=3600.
+// Reserve it once before dispatch. It is never added to a browser deadline.
+export const minimumFullHoldBudgetMs = 3600000 + fullRemoteWindowMs;
+
+export function checkFullHoldBudget(now, deadline) {
+  need(Number.isSafeInteger(now) && Number.isSafeInteger(deadline) && now <= deadline - minimumFullHoldBudgetMs,
+    'browser-full-hold-exceeds-delivery-budget');
+}
+
+/** Called only while deriving a new target, before it is hashed. Historical
+ * targets, local previews, short custom windows and frontend-only work retain
+ * their own limits. A new candidate must still pass ordinaryWindowQualification. */
+export function nextBrowserOptions(target, operation, observationBudgetMs) {
+  const tools = target.browserTools;
+  if (!tools || tools.mode !== 'remote') return tools;
+  const qualified = target.full && target.browserWindowQualification
+    && target.browserCapability === 'available' && tools.suite === 'tasks-search-focus'
+    && operation.buildVersion != null && qualifiedBrowserBuild(operation.version) === operation.buildVersion;
+  if (!qualified || tools.timeoutMs < normalRemoteLimitMs) {
+    need(tools.timeoutMs <= normalRemoteLimitMs, 'browser-full-window-qualification-required');
+    return tools;
+  }
+  need([normalRemoteLimitMs, fullRemoteWindowMs].includes(tools.timeoutMs), 'browser-full-window-duration-invalid');
+  need(Number.isSafeInteger(observationBudgetMs) && observationBudgetMs >= minimumFullHoldBudgetMs,
+    'browser-full-window-exceeds-delivery-budget');
+  return { ...tools, timeoutMs: fullRemoteWindowMs };
+}
+
+export function checkFullWindowBudget(timeoutMs, now, deadline) {
+  if (timeoutMs <= normalRemoteLimitMs) return;
+  need(timeoutMs === fullRemoteWindowMs && Number.isSafeInteger(now) && Number.isSafeInteger(deadline)
+    && now <= deadline - timeoutMs, 'browser-full-window-exceeds-delivery-budget');
+}
+
 /** The release's frozen target pins the independent review. The private fixture
  * demonstrates the transition geometry; a real saved Assistant reply is still
  * required by the separate live browser acceptance. */
 export function ordinaryWindowQualification(descriptor,target,route) {
   const op=descriptor.operation,ref=target.browserWindowQualification;
   const expectedBuild = qualifiedBrowserBuild(op.version);
+  if (target.browserTools?.mode === 'remote' && target.browserTools.timeoutMs > normalRemoteLimitMs) {
+    need(ref && route?.route === 'full' && target.browserTools.timeoutMs === fullRemoteWindowMs,
+      'browser-full-window-qualification-required');
+  }
+  // New full deliveries from the installed generation must have their own
+  // tested transition. Unknown builds cannot use the legacy unreviewed path.
+  if (route?.route === 'full' && !ref && target.bases?.private?.manifest) {
+    const prior = read(target.bases.private.manifest, 2*1024**2);
+    need(prior.version !== '2.36.4' && prior.buildVersion !== '1.0.445',
+      'browser-ordinary-window-qualification-required');
+  }
   if(!ref&&(expectedBuild===undefined||route?.route!=='full'))return null;
   need(ref&&expectedBuild!==undefined&&op.buildVersion===expectedBuild&&route?.route==='full'
     &&target.browserCapability==='available'&&target.browserTools?.mode==='remote'&&target.browserTools.suite==='tasks-search-focus',

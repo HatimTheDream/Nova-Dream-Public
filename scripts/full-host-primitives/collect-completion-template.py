@@ -128,7 +128,7 @@ def main():
  final=json.loads(phases[-1].read_bytes());need(final['phase']=='complete' and final['leaseId']==V['leaseId'],'Actual final phase differs.')
  failure=output/'operator-request-failure.json';need(not os.path.lexists(failure),'Automatic request failure needs separate review.')
  if V['stageResult']['helperHashes']==RETAINED_CAPTURE_HELPERS:
-  rows=returned_roster(output,V,detail)
+  rows=read_retained_startups(output,V,detail)
   related={name:row['sha256'] for name,row in rows.items()}
  else:
   related={}

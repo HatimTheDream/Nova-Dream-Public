@@ -2,15 +2,16 @@
 import {existsSync,readFileSync,writeFileSync,renameSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {canonicalBrowser,sha256,verifyBrowserTool,verifyRemoteBrowserMemory,verifyRetainedWindowPolicy,verifyRetainedPreparation,writeBrowserOnce} from './release-delivery-browser-primitives.mjs';
+import {canonicalBrowser,sha256,verifyRemoteWindow,verifyBrowserTool,verifyRemoteBrowserMemory,verifyRetainedWindowPolicy,verifyRetainedPreparation,writeBrowserOnce} from './release-delivery-browser-primitives.mjs';
 import {verifyPlaywrightClosure,verifyInitialBrowserIdentity,verifySecondPage,ready,tasks,draft,documentWindow,ownedDraftCleanup,accept,untilOriginalDeadline} from './release-delivery-browser-checks.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);},sleep=ms=>new Promise(r=>setTimeout(r,ms)),read=p=>JSON.parse(readFileSync(p,'utf8'));
 const safe=e=>/^[a-z][a-z0-9-]{0,99}$/.test(e?.message??'')?e.message:'browser-dom-or-transport-check-failed';
 export async function remoteBrowserWorker(originalPath){
   const dir=dirname(resolve(originalPath)),original=read(originalPath),binding=original.binding,options=binding.options;
+  verifyRemoteWindow(binding);
   need(options.mode==='remote'&&options.baseUrl==='http://127.0.0.1:4383'&&['tasks-search-escape','tasks-search-focus'].includes(options.suite)
     &&Number.isSafeInteger(original.deadlineAtMs)&&original.deadlineAtMs===original.startedAtMs+options.timeoutMs
-    &&options.timeoutMs>=300000&&options.timeoutMs<=1800000&&Date.now()<original.deadlineAtMs&&process.getuid()!==0,'browser-remote-input-invalid');
+    &&Number.isSafeInteger(original.startedAtMs)&&Date.now()<original.deadlineAtMs&&process.getuid()!==0,'browser-remote-input-invalid');
   verifyBrowserTool(options.node,{maximum:128*1024**2});verifyBrowserTool(options.executable,{maximum:512*1024**2});
   const closurePath=join(dir,'playwright-closure.json'),entry=verifyPlaywrightClosure({path:closurePath,sha256:options.playwright.sha256});
   writeBrowserOnce(join(dir,'worker-identity.json'),{pid:process.pid,operationId:binding.operationId,originalSha256:sha256(readFileSync(originalPath))});

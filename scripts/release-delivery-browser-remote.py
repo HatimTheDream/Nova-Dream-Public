@@ -50,6 +50,25 @@ def browser_session_scope(root,binding):
     need(str(uuid.UUID(session))==session and ('sessionId' not in binding or session!=operation),'browser-successor-session-invalid')
     return session,pathlib.Path(root)/session,'nova-browser-'+session
 
+def verify_browser_duration(original, binding):
+    options = binding['options']
+    duration = options['timeoutMs']
+    start, end = original['startedAtMs'], original['deadlineAtMs']
+    need(all(type(n) is int for n in (start, end, duration)) and 0 < start < end <= 2**53 - 1
+         and end - start == duration and duration >= 300000, 'browser-original-clock-changed')
+    if duration <= 1800000:
+        return
+    policy = binding.get('windowPolicy', {})
+    qualification = policy.get('qualification', {})
+    need(duration == 2700000 and binding.get('route') == 'full' and options.get('suite') == 'tasks-search-focus'
+         and not any(k in binding for k in ('sessionId', 'publicationContinuation', 'browserPredecessor'))
+         and policy.get('kind') == 'one-prior-then-two-targets'
+         and policy['priorCandidateId'] == binding['priorCandidateId'] == binding['priorBundledTarget']['candidateId']
+         and policy['targetCandidateId'] == binding['fullTarget']['candidateId'] != binding['priorCandidateId']
+         and all(re.fullmatch('[a-f0-9]{64}', qualification.get(k, '')) for k in
+                 ('reviewSha256', 'planSha256', 'terminalSha256')), 'browser-full-window-qualification-required')
+
+
 def verify_browser_reservation(original,binding,grant):
     reservation=grant.get('browserReservation')
     if reservation is None:return
@@ -104,7 +123,8 @@ def main(data):
     if session!=operation:plan['sessionId']=session
     if 'windowPolicy' in binding:plan['windowPolicy']=binding['windowPolicy']
     if mode in ('readiness','plan','start'):
-        need((mode=='readiness' or time.time()*1000<original['deadlineAtMs']) and original['deadlineAtMs']==original['startedAtMs']+options['timeoutMs'] and 300000<=options['timeoutMs']<=1800000,'browser-original-deadline-exhausted')
+        verify_browser_duration(original, binding)
+        need(mode=='readiness' or time.time()*1000<original['deadlineAtMs'],'browser-original-deadline-exhausted')
         bytes_ref(options['node']);bytes_ref(options['executable'],536870912)
         closure=base64.b64decode(data['closure'],validate=True);need(digest(closure)==options['playwright']['sha256'],'browser-remote-closure-changed')
         manifest=json.loads(closure)

@@ -32,11 +32,13 @@ import {createRuntimeRetainedCollector} from './release-delivery-runtime-retaine
 import {createStartupRetainedCollector} from './release-delivery-startup-retained.mjs';
 import {fullHostPrerequisiteGaps} from './release-delivery-host-preflight.mjs';
 import {awaitObservationTime} from './release-observation-clock.mjs';
-import {browserOptionsSchema, prepareDeliveryBrowser, createBrowserAcceptanceAdapter, inspectBrowserWindowRecoveryReadiness} from './release-delivery-browser.mjs';
-import {ordinaryWindowQualification} from './release-delivery-browser-qualification.mjs';
+import {verifyRemoteToolsBeforeHold} from './release-delivery-browser-remote.mjs';
+import {browserBinding,browserOptionsSchema, prepareDeliveryBrowser, createBrowserAcceptanceAdapter, inspectBrowserWindowRecoveryReadiness} from './release-delivery-browser.mjs';
+import {normalRemoteLimitMs} from './release-delivery-browser-primitives.mjs';
+import {checkFullHoldBudget,ordinaryWindowQualification} from './release-delivery-browser-qualification.mjs';
 
 import {verifyBrowserWindowRecoveryReadiness} from './release-delivery-browser-continuation.mjs';
-import {verifyContinuationStorageAuthority} from './release-delivery-continuation.mjs';
+import {operatorObservationDeadline,verifyContinuationStorageAuthority} from './release-delivery-continuation.mjs';
 
 const need = (v, code) => { if (!v) throw Error(code); };
 const canonical = v => JSON.stringify(v, (_k, x) => x && typeof x === 'object' && !Array.isArray(x)
@@ -95,7 +97,7 @@ export function deliveryAdapterSourceFiles() {
     'release-delivery-frontend.mjs', 'release-delivery-frontend.py', 'release-frontend-publication-primitives.py', 'release-frontend-github-primitives.py',
     'release-delivery-frontend-stage.mjs', 'release-frontend-stage.py', 'release-delivery-frontend-plan.mjs', 'release-frontend-plan.py', 'release-delivery-frontend-executor.mjs', 'release-frontend-executor.py', 'release-delivery-frontend-refresh.mjs', 'release-frontend-refresh.py',
     'release-delivery-frontend-readiness.mjs', 'release-frontend-readiness.py',
-    'release-delivery-postinstall-recovery.mjs', 'release-delivery-postinstall-browser.mjs', 'release-delivery-postinstall-browser-worker.mjs', 'release-delivery-postinstall-browser.py',
+    'release-postinstall-admission.mjs', 'release-browser-history.mjs', 'release-delivery-postinstall-recovery.mjs', 'release-delivery-postinstall-browser.mjs', 'release-delivery-postinstall-browser-worker.mjs', 'release-delivery-postinstall-browser.py',
     'release-delivery-browser.mjs', 'release-delivery-browser-qualification.mjs', 'release-delivery-browser-continuation.mjs', 'release-delivery-browser-driver.mjs',
     'release-delivery-browser-checks.mjs', 'release-delivery-browser-primitives.mjs',
     'release-delivery-browser-remote.mjs', 'release-delivery-browser-remote-worker.mjs', 'release-delivery-browser-remote.py',
@@ -103,12 +105,13 @@ export function deliveryAdapterSourceFiles() {
     'release-delivery-existing-reply.mjs', 'release-assistant-existing-reply.py', 'release-delivery-assistant-full.mjs', 'release-delivery-installed-identity.mjs', 'release-delivery-full-coordinator.mjs', 'release-installed-identity.py', '../deploy/update-runner/request_install.py',
     'release-delivery-install-admission.mjs', 'release-delivery-full-host.mjs',
     'full-host-primitives/collect-facts.py', 'full-host-primitives/metadata-stage.py', 'full-host-primitives/launch-plan-template.py', 'full-host-primitives/observe-plan-template.py',
-    'full-host-primitives/launch-execute-template-r2.py', 'full-host-primitives/observe-execute-template.py', 'full-host-primitives/collect-completion-template.py', 'full-host-primitives/collect-returned-completion.py', 'full-host-primitives/online-capacity.py',
+    'full-host-primitives/launch-execute-template-r2.py', 'full-host-primitives/observe-execute-template.py', 'full-host-primitives/collect-completion-template.py', 'full-host-primitives/collect-returned-completion.py',
+    'full-host-primitives/collect-same-schema-return.py', 'release-rehearsal-profile.mjs', 'full-host-primitives/online-capacity.py',
     'release-delivery-full-publication.mjs', 'release-delivery-full-publication.py', 'release-full-publication-primitives.py', 'release-full-feed-publication.py',
     'release-delivery-full-prestage.mjs', 'release-delivery-full-prestage.py', 'full-host-primitives/asset-stage.py', 'full-host-primitives/install-facts.py',
     'release-retained-feed-dependencies.mjs', 'release-retained-feed-dependencies.py',
     'release-delivery-startup-retained.mjs', 'release-delivery-qualified-dependencies.mjs', 'release-startup-retained-proof.py', 'release-delivery-capability-disposition.mjs',
-    'release-deliver.mjs', 'release-storage-default.mjs', 'release-delivery-initialize.mjs', 'release-delivery-journal.mjs', 'release-delivery-disposition.mjs', 'release-coordinate.mjs', 'release-plan.mjs', 'release-adapters.mjs', 'release-delivery-continuation.mjs', 'release-operator-ci.py'];
+    'release-deliver.mjs', 'release-storage-default.mjs', 'release-windows-tools.mjs', 'release-delivery-initialize.mjs', 'release-delivery-journal.mjs', 'release-delivery-disposition.mjs', 'release-coordinate.mjs', 'release-plan.mjs', 'release-adapters.mjs', 'release-delivery-continuation.mjs', 'release-operator-ci.py'];
   return files;
 }
 export function deliveryAdapterIdentity() {
@@ -216,6 +219,18 @@ export async function collectStartupWithDiagnostics(context,{transport,options,r
   }
 }
 export function createDeliveryRegistry({ command = fixedCommand, run = runInstallTransport, receiptStore = storeReceipt, clock = Date.now, monotonic, wait } = {}) {
+  const checkNewHold = (target, {descriptor, journal}) => {
+    if (target.browserTools?.mode !== 'remote' || target.browserTools.timeoutMs <= normalRemoteLimitMs) return;
+    checkFullHoldBudget(clock(),operatorObservationDeadline(journal,descriptor.operation.id));
+  };
+  const beforeFullDispatch = async (target,context) => {
+    if(target.browserTools?.mode!=='remote'||target.browserTools.timeoutMs<=normalRemoteLimitMs)return;
+    checkNewHold(target,context);
+    const binding=browserBinding(context,target.browserTools,target.transport);
+    await verifyRemoteToolsBeforeHold(binding,clock(),run);
+    // Waiting for the read-only host result counts toward the same deadline.
+    checkNewHold(target,context);
+  };
   // Keep the old document alive before publication. This is an owned browser
   // effect, never an input/admission callback or a manually asserted receipt.
   const publicationBrowser = (adapter, target) => {
@@ -319,6 +334,12 @@ export function createDeliveryRegistry({ command = fixedCommand, run = runInstal
     phasePreflight: async (phase,descriptor,prior,context={}) => {
       const {target}=targetInput(descriptor),gaps=deliveryPhaseIntegrationGaps(phase,target,prior);
       if(phase==='package')ordinaryWindowQualification(descriptor,target,prior.route);
+      // Do this before a new hold, never during observation of a reserved one.
+      if(phase==='recovery' && target.browserTools?.mode==='remote' && target.browserTools.timeoutMs>normalRemoteLimitMs
+          && context.journal && !context.journal.deliveryPhase(descriptor.operation.id,phase)){
+        ordinaryWindowQualification(descriptor,target,prior.route);
+        checkNewHold(target,{descriptor,journal:context.journal});
+      }
       if(gaps.length||phase!=='package'||prior.route?.route!=='full')return gaps;
       const correction=context.dependencyCorrection??correctionForPhase(context.journal,descriptor.operation.id);
       const effective=correctedDependencyTarget(target,descriptor,prior,correction);
@@ -369,7 +390,11 @@ export function createDeliveryRegistry({ command = fixedCommand, run = runInstal
       }
       if (phase === 'sign' && prior.route?.route === 'full') { const { target } = targetInput(descriptor); return target.full && target.bases ? createFullSignAdapter({ signing: target.full.signing, feed: target.full.feed, base: target.bases.private, storeReceipt:receiptStore }) : null; }
       if (phase === 'capacity' && prior.route?.route === 'full') { const {target}=targetInput(descriptor);return target.full?.host ? createFullCapacityAdapter({transport:target.transport,options:target.full.host,storeReceipt:receiptStore,run,clock}) : null; }
-      if (phase === 'recovery' && prior.route?.route === 'full') { const {target}=targetInput(descriptor);return target.full?.host ? createFullRehearsalAdapter({transport:target.transport,options:target.full.host,storeReceipt:receiptStore,run,clock}) : null; }
+      if (phase === 'recovery' && prior.route?.route === 'full') {
+        const {target}=targetInput(descriptor);
+        return target.full?.host ? createFullRehearsalAdapter({transport:target.transport,options:target.full.host,
+          storeReceipt:receiptStore,run,clock,beforeDispatch:context=>beforeFullDispatch(target,context)}) : null;
+      }
       if (phase === 'publication' && prior.route?.route === 'full') {
         const {target}=targetInput(descriptor),releaseIds=Object.fromEntries(['private','public'].map(side=>[side,prior[side+'-ci']?.release?.id]));
         return target.full?.host && target.sourceTools && target.artifactTools && target.bases && Object.values(releaseIds).every(id=>Number.isSafeInteger(id)&&id>0)

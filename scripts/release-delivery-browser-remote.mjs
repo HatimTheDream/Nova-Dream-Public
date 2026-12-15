@@ -4,7 +4,8 @@ import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {readEvidenceFile,sha256} from './release-plan.mjs';
 import {runInstallTransport,releaseTransportSchema} from './release-adapters.mjs';
-import {canonicalBrowser,verifyRetainedPreparation,writeBrowserOnce} from './release-delivery-browser-primitives.mjs';
+import {checkFullWindowBudget} from './release-delivery-browser-qualification.mjs';
+import {normalRemoteLimitMs,verifyRemoteWindow,canonicalBrowser,verifyRetainedPreparation,writeBrowserOnce} from './release-delivery-browser-primitives.mjs';
 import {verifyLinkedBrowserRecord} from './release-delivery-browser-continuation.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);},sleep=ms=>new Promise(r=>setTimeout(r,ms)),hash=v=>sha256(canonicalBrowser(v));
 const read=p=>JSON.parse(readFileSync(p,'utf8'));
@@ -46,10 +47,39 @@ function verifyRemoteLaunchPlan(response,original){
     &&plan.playwrightSha256===options.playwright.sha256&&canonicalBrowser(plan.windowPolicy)===canonicalBrowser(original.binding.windowPolicy)
     &&(!original.binding.windowPolicy || (plan.memoryMaxBytes===2147483648&&plan.hostReserveBytes===2147483648))
     &&(!original.binding.sessionId||(plan.sessionId===original.binding.sessionId&&plan.directory===options.directoryRoot+'/'+plan.sessionId&&plan.unit==='nova-browser-'+plan.sessionId)),'browser-remote-plan-binding-changed');
+  if(options.timeoutMs>normalRemoteLimitMs){
+    const id=original.binding.operationId;
+    const worker=Object.fromEntries(names.map(name=>[name,sha256(readFileSync(new URL(name,import.meta.url)))]));
+    need(plan.format===1&&plan.kind==='nova-remote-browser-plan'&&plan.workerSha256===hash(worker)
+      &&plan.directory===options.directoryRoot+'/'+id&&plan.unit==='nova-browser-'+id
+      &&Number.isSafeInteger(plan.uid)&&plan.uid>0&&Number.isSafeInteger(plan.gid)&&plan.gid>=0
+      &&!Object.hasOwn(plan,'sessionId'),'browser-remote-worker-binding-changed');
+  }
   return {operationId:original.binding.operationId,planSha256:response.planSha256,originalSha256:plan.originalSha256};
 }
-export async function prepareRemoteBrowser(kept,context,{options,transport,inspectOnly=false,clock=Date.now,run}={}){
+/** Use the launcher's read-only plan with the real operation and tool closure.
+ * This projection never creates a directory, starts a timer or yields an intent.
+ * The live launch must still produce and bind its own fresh plan and clock. */
+export async function verifyRemoteToolsBeforeHold(binding,now,run){
+  verifyRemoteWindow(binding);
+  need(binding.options.timeoutMs>normalRemoteLimitMs && Number.isSafeInteger(now) && now>0,
+    'browser-full-window-qualification-required');
+  const projection={binding,startedAtMs:now,deadlineAtMs:now+binding.options.timeoutMs};
+  const response=await remoteBrowserCall(projection,binding.transport,'plan',{},run);
+  verifyRemoteLaunchPlan(response,projection);
+  const memory=response.memoryAdmission;
+  need(memory?.requiredBytes===4294967296&&Number.isSafeInteger(memory.availableBytes)
+    && memory.availableBytes>=memory.requiredBytes,'browser-remote-memory-headroom-insufficient');
+}
+
+export async function prepareRemoteBrowser(kept,context,{options,transport,deliveryDeadline,inspectOnly=false,clock=Date.now,run}={}){
   const {dir}=kept,reservation=kept.binding.publicationContinuation?.browserReservation;
+  const full=options.timeoutMs>normalRemoteLimitMs || kept.binding.options.timeoutMs>normalRemoteLimitMs;
+  if(full){
+    need(canonicalBrowser(options)===canonicalBrowser(kept.binding.options)
+      &&canonicalBrowser(transport)===canonicalBrowser(kept.binding.transport),'browser-full-window-target-changed');
+    verifyRemoteWindow(kept.binding);
+  }
   // A fixed reservation may be materialized after a crash, but never restarted.
   if(reservation){
     const fixed={binding:kept.binding,startedAtMs:reservation.startedAtMs,deadlineAtMs:reservation.deadlineAtMs};
@@ -58,6 +88,7 @@ export async function prepareRemoteBrowser(kept,context,{options,transport,inspe
   }
   if(!kept.record){need(!inspectOnly,'browser-original-preparation-not-dispatched');await context.beforeNewEffect();
     const now=clock(),startedAtMs=reservation?.startedAtMs??now,deadlineAtMs=reservation?.deadlineAtMs??now+options.timeoutMs;
+    if(full)checkFullWindowBudget(options.timeoutMs,now,deliveryDeadline?.());
     need(now>=startedAtMs&&now<deadlineAtMs,'browser-original-deadline-exhausted');
     if(kept.binding.publicationContinuation)need(deadlineAtMs<=kept.binding.publicationContinuation.expiresAtMs,'browser-successor-budget-exceeds-grant');
     writeBrowserOnce(kept.path,{binding:kept.binding,startedAtMs,deadlineAtMs});}
@@ -72,13 +103,14 @@ export async function prepareRemoteBrowser(kept,context,{options,transport,inspe
     if(reservation&&existsSync(planPath))plan=read(planPath);
     else{
       plan=await remoteBrowserCall(original,transport,'plan',{},run);need(plan.state==='planned'&&!plan.existingOperation,'browser-remote-operation-already-exists');
-      if(reservation)verifyRemoteLaunchPlan(plan,original);
+      if(reservation||full)verifyRemoteLaunchPlan(plan,original);
       writeBrowserOnce(planPath,plan);
     }
-    const intent=reservation?verifyRemoteLaunchPlan(plan,original):{operationId:original.binding.operationId,planSha256:plan.planSha256,originalSha256:plan.plan.originalSha256};
+    const intent=reservation||full?verifyRemoteLaunchPlan(plan,original):{operationId:original.binding.operationId,planSha256:plan.planSha256,originalSha256:plan.plan.originalSha256};
     await context.beforeNewEffect();need(clock()<original.deadlineAtMs,'browser-original-deadline-exhausted');
+    if(full)checkFullWindowBudget(options.timeoutMs,original.startedAtMs,deliveryDeadline?.());
     writeBrowserOnce(launch,intent);await remoteBrowserCall(original,transport,'start',{intent},run);
-  }else if(reservation){
+  }else if(reservation||full){
     need(existsSync(planPath)&&canonicalBrowser(read(launch))===canonicalBrowser(verifyRemoteLaunchPlan(read(planPath),original)),'browser-remote-launch-intent-changed');
   }
   if(clock()>=original.deadlineAtMs){

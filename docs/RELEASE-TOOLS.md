@@ -475,3 +475,40 @@ a target duration does not permit removing recovery or startup checks.
 ## Compatible interface delivery
 
 The new signed interface route and its precise eligibility, root worker, interrupted-operation reconciliation and assets-only rollback are described in [FRONTEND-DELIVERY.md](FRONTEND-DELIVERY.md). It separates browser assets from the service identity and preserves open windows without an automatic reload. Bootstrap uses full delivery; a narrower route becomes qualified only after its actual checks and acceptance pass. The roughly30second final switch remains a measured target.
+
+## Before The Next Full Release
+
+These operator checks run as part of the existing delivery process. Keep the
+storage guard, original operation ID and all installation and recovery gates.
+
+* A fresh Windows start checks the reviewed PowerShell pin when the private
+  runner includes the pinned authority helper. If the check fails, compare
+  the active component, catalog signature and hard link against the reviewed
+  source. Keep the old evidence. A servicing change needs independent review.
+* After an expired original browser, a verified historical observation can
+  describe the accepted installation. Original transition and Mail coverage
+  remain unverified. This evidence cannot launch a browser or supply new
+  acceptance. Check the predecessor before updating either accepted base.
+* For a new full target, register the exact prior, target build, helper hashes
+  and independently reviewed startup and two-page browser proofs. The running
+  build determines which return evidence to expect before any hold. The capture
+  path requires all 24 records. The ordinary path requires 17 records and the
+  two retired owners. Mixed sets, missing records and changed hashes stop delivery.
+* When preparing a new startup producer, embed the reviewed function from
+  `scripts/release-startup-inventory.py` before source hashing. Use the retained
+  view reader for workspace and home. Its two manifests and copy budgets replace
+  only adjacent duplicate reads during inspection. Keep separate verification
+  before inspection and after startup, independent copies and filesystem checks.
+  A changed producer requires a fresh source identity, independent review,
+  isolated startup, restart and restore qualification before freezing.
+* A reviewed full remote browser can use a fixed 45-minute window, including
+  publication, installation, a saved reply and browser checks. Allow at least
+  105 minutes before dispatch for the one-hour rehearsal limit and that window.
+  This is headroom. Neither timer adds a wait. The early read-only browser plan
+  reserves nothing. Launch checks the tools and remaining time again. Existing
+  sessions and shorter custom windows keep their original deadlines.
+
+Keep timings for isolated preparation, the actual maintenance hold, installation,
+acceptance and closeout separate. A change to an operator branch does not
+publish an installer. Carry these tools into both exact candidate trees before
+the next release and refresh their source reviews.

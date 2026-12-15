@@ -92,7 +92,11 @@ test('metadata stage generated same schema60 packet reaches the exact Python adm
  assert.deepEqual(fullHelpersForBinding(binding),helpers);
  assert.throws(()=>fullHelpersForBinding({sameSchemaQualification:marker}),/bound-helpers-required/);
  assert.throws(()=>fullHelpersForBinding({...binding,helpers:{...helpers,'recovery.py':'0'.repeat(64)}}),/helper-qualification-capability-required/);
+ // The installed helper family requires a known, matching source build before staging.
+ Object.assign(f.options,{priorVersion:'2.36.4',priorBuildVersion:'1.0.445'});
  const spec=fullFactsSpec(f.descriptor,f.options,f.key,null,marker,helpers),facts=copy(f.facts);
+ Object.assign(facts.review,{format:1,kind:'operator-rehearsal-review',novaVersion:f.options.priorVersion});
+ facts.health.version=f.options.priorVersion;
  facts.observedAtMilliseconds=now;facts.base=spec.base;facts.review.leaseId=spec.leaseId;facts.review.helperHashes=copy(spec.helperHashes);facts.review.sameSchemaQualification=marker;
  const input={options:f.options,sourceCommit:f.descriptor.sources.private.commit,helperHashes:copy(spec.helperHashes),
   signed:{startupQualification:{binding}},
