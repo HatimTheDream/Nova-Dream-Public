@@ -89,6 +89,7 @@ class RetainedTargetBinding(unittest.TestCase):
         "2.35.1": (subject.RETAINED_2_35_1_SOURCES, '2.35.1', '1.0.434'),
         "2.35.4": (subject.RETAINED_2_35_4_SOURCES, '2.35.4', '1.0.437'),
         "2.36.1": (subject.RETAINED_2_36_1_SOURCES, '2.36.1', '1.0.442'),
+        "2.36.2": (subject.RETAINED_2_36_2_SOURCES, '2.36.2', '1.0.443'),
     }
 
     def successor(self, patch):

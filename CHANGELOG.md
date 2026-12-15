@@ -1,3 +1,8 @@
+## [2.36.2] - 2026-12-14 · Nova Dream 4.0 — Project Focus And Safer Chat
+
+- Keep project instructions and files close at hand while you write. Review a chat move or removal before it changes your saved work.
+- A security fix limits memory use when the chat connection receives a burst of network checks.
+
 ## [2.36.1] - 2026-12-14 · Nova Dream 4.0 — Project Focus
 
 - Choose a project from the conversation header. Search by name or purpose and see which instructions and files can inform your next message.
