@@ -82,7 +82,14 @@ test('hidden-story Undo is available inside the reader and setup never displays 
   assert.deepEqual(f.mutations[0],{type:'unhide',expectedRevision:1,storyId:f.story.id});
   f.controller.reading.value.reader=null;f.state.interpretation.status='unconfigured';tree=f.render();
   assert.equal(nodes(tree).filter(node=>node.props.className==='news-story-card').length,0);
-  assert.ok(nodes(tree).some(node=>node.props.title==='Make This Feed Yours'));
+  const welcome = nodes(tree).find(node => node.type === 'section' && node.props.className === 'news-welcome');
+  assert.ok(welcome);
+  assert.ok(nodes(welcome).some(node => node.type === 'h2' && text(node) === 'Make This Feed Yours'));
+  const personalize = nodes(welcome).find(node => node.type === 'button' && text(node) === 'Personalize Feed');
+  assert.ok(personalize && !personalize.props.disabled);
+  personalize.props.onClick({currentTarget: personalize});
+  const settings = nodes(f.render()).find(node => node.props.controller === f.controller && node.props.state === f.controller.settingsState);
+  assert.ok(settings, 'Personalize Feed opens the current settings');
  }finally{f.close();}
 });
 test('opening reading records an exact event only with current explicit consent and no competing original request',()=>{
