@@ -167,6 +167,47 @@ const outcome=(state,reason,context,output=null,receipt=null)=>({state,reason,ex
 function record(context,store,name,value){return store(context.journal,context.intent.key,name,encoded(value));}
 function original(context,name){const p=join(context.journal.directory,'delivery-evidence',`${context.intent.key}-${name}`);return existsSync(p)?JSON.parse(readReleaseInputFile(p)):null;}
 
+async function beforeDispatchEffect(context, child) {
+  need(typeof context.beforeNewEffect === 'function', 'full-fresh-prerequisites-required');
+  // Never reconstruct permission to launch from a missing dispatch file.
+  // This also covers a transport crash before the first status response.
+  const receipts = child === 'stage' ? ['full-stage-result.json', 'full-plan-dispatch.json', 'full-plan-launch.json']
+    : child === 'plan' ? ['full-plan-launch.json'] : ['full-rehearsal-launch.json'];
+  for (const name of receipts) {
+    need(!existsSync(join(context.journal.directory, 'delivery-evidence', context.intent.key + '-' + name)),
+      'running-job-cannot-redispatch');
+  }
+  await context.beforeNewEffect(child);
+}
+
+// Only an acknowledged, original dispatch may share a completed package
+// preflight during a read-only poll. A reservation alone cannot identify a job.
+export function fullPollIdentity({ journal, descriptor, intent }) {
+  if (intent?.state !== 'running' || !intent.externalId || !intent.key) return null;
+  const operationId = descriptor.operation.id;
+  if (intent.phase === 'installation') {
+    const child = journal.intent(operationId);
+    if (child?.state !== 'running' || !child.idempotencyKey || child.externalJobId !== intent.externalId) return null;
+    return sha256(encoded([child.id, child.idempotencyKey, child.externalJobId, child.inputSha256]));
+  }
+  if (intent.externalId !== operationId) return null;
+  const context = { journal, intent };
+  if (intent.phase === 'capacity') {
+    const stage = original(context, 'full-stage-dispatch.json');
+    const plan = original(context, 'full-plan-dispatch.json');
+    if (stage?.leaseId !== fullHostIdentity(intent.key, 'lease') || stage.automaticReplayPermitted !== false
+        || plan?.planId !== fullHostIdentity(intent.key, 'plan') || !hash.safeParse(plan.valuesSha256).success) return null;
+    return sha256(encoded([stage, plan]));
+  }
+  if (intent.phase === 'recovery') {
+    const dispatch = original(context, 'full-rehearsal-dispatch.json');
+    if (dispatch?.executionId !== fullHostIdentity(intent.key, 'execute') || !hash.safeParse(dispatch.valuesSha256).success
+        || !dispatch.readiness || dispatch.readinessSha256 !== sha256(encoded(dispatch.readiness))) return null;
+    return sha256(encoded(dispatch));
+  }
+  return null;
+}
+
 /** Identity is deterministic inside the original phase. A new caller cannot
  * acquire a new lease by resuming the same parent reservation. */
 export function fullHostIdentity(key,role){
@@ -349,7 +390,7 @@ export function createFullCapacityAdapter({transport,options,storeReceipt,run=ru
         need(plan.readOnly===true&&plan.identity?.packetSha256===request.packetSha256&&plan.identity?.runnerSha256===request.runnerSha256
           &&plan.capacityScope==='metadata-stage-only'&&plan.fullRehearsalCapacityAdmitted===false,'full-stage-readonly-plan-required');
         const intent={format:1,kind:'execute-current-rehearsal-metadata-stage',leaseId:spec.leaseId,planSha256:sha256(encoded(plan)),packetSha256:request.packetSha256,runnerSha256:request.runnerSha256,automaticReplayPermitted:false};
-        need(typeof context.beforeNewEffect==='function','full-fresh-prerequisites-required');await context.beforeNewEffect();
+        await beforeDispatchEffect(context, 'stage');
         record(context,storeReceipt,'full-stage-dispatch.json',intent);
         staged=await invoke(context,bridge,'metadata-stage.py',{...request,mode:'stage',planRawBase64:encoded(plan).toString('base64'),intent});
         if(staged.state==='uncertain')return outcome('uncertain','full-original-stage-unsettled',context,{diagnostic:staged.diagnostic});
@@ -358,7 +399,7 @@ export function createFullCapacityAdapter({transport,options,storeReceipt,run=ru
     }
     verifyFullStage(staged,request);const values=phaseValues(request,staged,context.intent.key);
     if(!original(context,'full-plan-dispatch.json')){
-      await context.beforeNewEffect();record(context,storeReceipt,'full-plan-dispatch.json',{format:1,valuesSha256:sha256(encoded(values)),planId:values.planId,unit:values.unit});
+      await beforeDispatchEffect(context, 'plan');record(context,storeReceipt,'full-plan-dispatch.json',{format:1,valuesSha256:sha256(encoded(values)),planId:values.planId,unit:values.unit});
       const launched=await invoke(context,bridge,'launch-plan-template.py',{values});
       if(launched.state==='uncertain')return outcome('uncertain','full-original-plan-dispatch-unsettled',context,{diagnostic:launched.diagnostic});
       need(launched.launched===true&&launched.planId===values.planId&&launched.unit===values.unit,'full-plan-launch-changed');record(context,storeReceipt,'full-plan-launch.json',launched);
@@ -561,7 +602,7 @@ export function createFullRehearsalAdapter({transport,options,storeReceipt,run=r
         rootReview:{conclusion:'ready-for-automatic-rehearsal',reviewedAtMilliseconds:clock(),authority:'existing-owner-hosted-update-standing-authorization',
           reviewer:'qualified-automated-full-release-policy',kind:'automated-prerequisite-evaluation',humanReviewClaimed:false,policySha256:fullHostImplementation()}};
       for(const r of Object.values(readiness.evidenceFiles))readEvidenceFile(r);
-      need(typeof context.beforeNewEffect==='function','full-fresh-prerequisites-required');await context.beforeNewEffect();
+      await beforeDispatchEffect(context, 'rehearsal');
       // A reservation can survive an interrupted client without a dispatch.
       // Run the final time check here, never while observing a held service.
       await beforeDispatch(context);

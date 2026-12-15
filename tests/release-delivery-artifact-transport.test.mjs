@@ -34,7 +34,7 @@ async function fixture(t){
   const output={kind:'nova-delivery-authenticated-artifacts',key:context.intent.key,operationId:descriptor.operation.id,inputSha256:context.intent.inputSha256,
     authenticatedGithubCollection:true,rebuilt:false,repositories};
   const result=value=>({state:'completed',output:value,receipt:put(value)});
-  return{adapter,descriptor,input,context,output,result,manifest,put};
+  return{adapter,descriptor,input,context,output,result,manifest,put,prior};
 }
 
 test('artifact input selects private release explicitly and refuses route downgrade or public redirection',async t=>{
@@ -72,4 +72,17 @@ test('a replaced transport receipt cannot recertify another source or CI produce
     const changed=structuredClone(f.output);changed.repositories.private.transport.receipt=f.put(manifest);
     await assert.rejects(f.adapter.verify(f.result(changed),f.context),/artifact-release-transport-changed/);
   }
+});
+
+test('a prepared archive reference stays bound to the exact descriptor, input and receipt',async t=>{
+  const f=await fixture(t);
+  const prepared=f.put({inert:'fixture'});
+  f.descriptor.preparedArtifacts=prepared;
+  const input=await f.adapter.input({descriptor:f.descriptor,prior:f.prior});
+  assert.deepEqual(input.preparedArtifacts,prepared);
+  f.adapter.validate({descriptor:f.descriptor,input});
+  assert.throws(()=>f.adapter.validate({descriptor:f.descriptor,input:f.input}),/preparation-reference-changed/);
+  f.context.intent.input=input;
+  await assert.rejects(f.adapter.verify(f.result(f.output),f.context),/preparation-origin-changed/);
+  await f.adapter.verify(f.result({...f.output,preparedArtifactsSha256:prepared.sha256}),f.context);
 });

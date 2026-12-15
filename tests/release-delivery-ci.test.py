@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import subprocess
 import sys
+import threading
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -71,6 +72,31 @@ class CiTests(unittest.TestCase):
         self.assertEqual(result['output']['release']['id'],456)
         self.assertEqual(json.loads(M.read_ref(result['receipt']))['repositories'][0]['runs'][0]['jobs'][1]['id'],1000)
         self.assertEqual(M.read_ref(result['receipt']), Path(result['receipt']['path']).read_bytes())
+
+    def test_log_and_release_reads_overlap_but_the_exact_tag_remains_mandatory(self):
+        barrier = threading.Barrier(2, timeout=5)
+        order = []
+
+        def api(path, token):
+            if '/releases/tags/' in path:
+                order.append('release')
+                barrier.wait()
+            if '/git/ref/tags/' in path:
+                order.append('tag')
+            return self.api(path, token)
+
+        def fetch_log(*args):
+            barrier.wait()
+            return b'quality passed\n'
+
+        with patch.object(M.C, 'api', side_effect=api), patch.object(M.C, 'log_bytes', side_effect=fetch_log):
+            captured = M.collect(self.request, lambda _: 'mock-token')
+            self.assertEqual(order, [])
+            self.request['externalId'] = captured['externalId']
+            result = M.collect(self.request, lambda _: 'mock-token')
+            self.assertEqual(result['state'], 'completed')
+            self.assertEqual(order, ['release', 'tag'])
+            self.assertEqual(M.read_ref(result['output']['log']), b'quality passed\n')
 
     def test_successful_workflow_cannot_mask_wrong_existing_release_or_tag_or_failed_release_job(self):
         with patch.object(M.C, 'api', side_effect=self.api), patch.object(M.C, 'log_bytes', return_value=b'quality passed\n'):

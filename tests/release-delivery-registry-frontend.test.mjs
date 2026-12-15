@@ -22,7 +22,7 @@ function fixture(){
   const root=fileURLToPath(new URL(`../support/fixtures/frontend-stage-${randomUUID()}/`,import.meta.url));mkdirSync(root,{recursive:true});mkdirSync(join(root,'delivery-evidence'));
   const put=(name,bytes)=>{const path=join(root,name);if(existsSync(path))assert.deepEqual(readFileSync(path),bytes);else writeFileSync(path,bytes,{flag:'wx'});return {path,sha256:sha256(bytes)};};
   const op={id:randomUUID(),priorCandidateId:'a'.repeat(64),workspaceEpoch:randomUUID(),version:'2.3.1',buildVersion:'1.0.288'},source='d'.repeat(40),archive=Buffer.from('archive');
-  const manifest={frontendId:'c'.repeat(64),sourceRevision:source,frontendVersion:op.version,frontendBuildVersion:op.buildVersion,base:{candidateId:op.priorCandidateId,serviceInputsSha256:'b'.repeat(64)},artifact:{sha256:sha256(archive),bytes:archive.length}};
+  const manifest={frontendId:'c'.repeat(64),sourceRevision:source,frontendVersion:op.version,frontendBuildVersion:op.buildVersion,base:{candidateId:op.priorCandidateId,serviceInputsSha256:'b'.repeat(64),apiVersion:1,schemaVersion:60},artifact:{sha256:sha256(archive),bytes:archive.length}};
   const assets={manifest:put('manifest.json',enc(manifest)),signature:put('signature.sig',Buffer.alloc(64)),archive:put('archive.tgz',archive)};
   const options={baseVersion:'2.3.0',worker:{path:'/opt/nova-updater-2.3.0-aaaaaaaaaaaa/deploy/update-runner/frontend.py',sha256:'73ca5399f703f20512a925b0cdb10dde1dfa9b733966d47b5cbdd1f20c34b171'},config:{path:'/etc/nova-update/frontend.json',sha256:'e'.repeat(64)}};
   const descriptor={operation:op,sources:{private:{commit:source}}},prior={route:{route:'frontend',serviceInputsSha256:'b'.repeat(64)},sign:{frontendId:'c'.repeat(64),...assets}};
@@ -53,10 +53,10 @@ async function assembly(t,{route='frontend',host=true,installStub=false,independ
       assert.equal(b.operationId,f.descriptor.operation.id);assert.equal(b.baseCandidateId,f.descriptor.operation.priorCandidateId);
       assert.equal(b.workspaceEpoch,f.descriptor.operation.workspaceEpoch);assert.deepEqual(b.worker,f.options.worker);assert.deepEqual(b.config,f.options.config);
       const plan={format:1,kind:'frontend-readiness-plan',operationId:b.operationId,runId:b.runId,binding:b,sourceSha256:frontendReadinessIdentity(),readOnly:true,ready:true,retirementRequired:false,
-        health:{base:{candidateId:b.baseCandidateId,serviceInputsSha256:b.serviceInputsSha256},epoch:b.workspaceEpoch,frontend:{source:'bundled',id:b.baseCandidateId}}};
+        health:{base:{candidateId:b.baseCandidateId,serviceInputsSha256:b.serviceInputsSha256,apiVersion:b.apiVersion,schemaVersion:b.schemaVersion},epoch:b.workspaceEpoch,frontend:{source:'bundled',id:b.baseCandidateId}}};
       return {exitCode:0,stdout:JSON.stringify(plan)};
     }
-    if(wire.input){modes.push('native-plan');const i=facts.receipt.identity.planInput,base={candidateId:i.baseCandidateId,serviceInputsSha256:i.serviceInputsSha256,apiVersion:1,schemaVersion:55};
+    if(wire.input){modes.push('native-plan');const i=facts.receipt.identity.planInput,base={candidateId:i.baseCandidateId,serviceInputsSha256:i.serviceInputsSha256,apiVersion:1,schemaVersion:60};
       const plan={format:1,operationId:i.operationId,operationSha256:i.operation.sha256,configSha256:i.config.sha256,manifestSha256:i.assets.manifest.sha256,signatureSha256:i.assets.signature.sha256,archiveSha256:i.assets.archive.sha256,frontendId:i.frontendId,live:{...base,epoch:i.workspaceEpoch,active:false},health:{...base,epoch:i.workspaceEpoch,processIdentity:i.processIdentity},priorRecovery:{base}};
       const raw=enc(plan);recovery={format:1,kind:'nova-maintained-frontend-plan',operationId:i.operationId,workerSha256:i.worker.sha256,plan,planRawBase64:raw.toString('base64'),planSha256:sha256(raw),readOnly:true,capacityQualified:false,effectDispatchQualified:false};return {exitCode:0,stdout:JSON.stringify(recovery)};
     }

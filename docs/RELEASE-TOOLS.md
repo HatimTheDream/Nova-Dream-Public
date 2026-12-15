@@ -512,3 +512,75 @@ Keep timings for isolated preparation, the actual maintenance hold, installation
 acceptance and closeout separate. A change to an operator branch does not
 publish an installer. Carry these tools into both exact candidate trees before
 the next release and refresh their source reviews.
+
+### Preview A Browser Update
+
+From a matching operator checkout, compare the exact private and public commits
+to the accepted service before spending time on builds. Use the local accepted
+profile and trusted pinned tools. Keep the profile and report private.
+
+```sh
+npm run release:deliver -- preview PROFILE_PATH PRIVATE_COMMIT PUBLIC_COMMIT
+```
+
+* `status: version-required` means the application and build numbers must
+  advance beyond both the installed service and any earlier signed interface.
+  The source recommendation is still useful during development.
+* `recommendation: frontend-candidate` means that both source comparisons
+  passed. Nova can consider a browser change such as CSS, artwork or a view.
+  Read the counts for each edition. A change confined to notes or the published
+  feed does not need a new interface.
+* `recommendation: full-required` lists the reasons by edition. Client API and
+  identity code, service or dependency changes, build tools, release scripts,
+  workflows and unrecognized application inputs require full delivery.
+
+Preview never publishes, signs, installs, reserves a journal or authorizes a
+route. Include the reviewed operator source in both sides of a full release
+before using it for later browser-only changes. Keep each repository's own
+history. Changing these tools changes the service input digest.
+
+For a browser-only request, set `"interfaceOnly": true` in the normal
+`release:deliver -- start` input. This restricts delivery to the signed
+interface route. An incompatible source stops before publication. Unexpected
+compiled differences stop at route verification. Nova compares the complete
+client inventories across editions and validates each build against its own
+accepted service. A full update requires its own preparation. Use a new
+Assistant reply for this route. Keep the normal storage budget, signing,
+capacity, previous-interface recovery, live identity, saved reply and browser
+checks. A blocked prior selector requires the protected readiness procedure.
+Service, controller and recovery plan must match the signed API and schema.
+
+### Reuse Verified Downloads
+
+When a preparatory collection already downloaded both archives for the same
+commits and workflow attempts, include an optional `preparedArtifacts` file
+reference in the start input. Set its `path` to the absolute
+`delivery-artifacts-<key>/result.json` and its `sha256` to the digest of the
+original receipt. Keep the two sibling `private/artifact.zip` and
+`public/artifact.zip` files intact until collection completes. Never check
+these files into either source tree.
+
+The collector obtains current authenticated GitHub records and checks the
+source, run, attempt, frozen files, asset identity, size and digest. It copies
+matching ZIP bytes into the new operation, then checks the contents and
+candidates there. A mismatch stops collection. Omit the optional reference
+for ordinary downloads. Resume the original journal after an interruption.
+Its completed import is independent of the preparatory directory.
+
+### Coordination And Recovery
+
+Independent source reads overlap. Once the exact builds are recorded, the
+coordinator checks those run IDs immediately once. It can fetch a verified
+job's log while resolving the release and tag. Only repeated read-only polls
+of the same acknowledged full plan, rehearsal or installation can avoid
+duplicate package probes. Lost dispatch evidence never permits a replay.
+New effects, restarts, uncertain results and changed evidence require fresh
+checks. Publication, signing and host effects keep their original order.
+
+A newly reviewed startup producer can pass both original roots to
+`measure_startup_replicas` at the end of seed verification. Finish storage
+and SQLite checks on both copies first. Keep fresh process-closure checks
+around this comparison. Each original is read independently and each replica
+read supplies both exact equality and copy allocation. Never carry this
+measurement into a later inspection or across startup. A new producer still
+requires exact isolated startup, restart and restoration qualification.

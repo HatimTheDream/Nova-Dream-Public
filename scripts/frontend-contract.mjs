@@ -91,7 +91,15 @@ const documentation = path => /^(?:docs|tests)\//.test(path) || ['README.md', 'C
 // This signed publication output is read by the update client, never by the build.
 // The provisioned updates/release-public.pem and unknown update files remain inputs.
 const publicationOutput = path => path === 'updates/stable.json';
-const normalized = (path, bytes, pkg) => {
+// The pre-build preview and the canonical builder must classify the same inputs.
+export function frontendSourceRole(path) {
+  if (clientInput(path)) return 'browser';
+  if (documentation(path) || publicationOutput(path)) return 'excluded';
+  if (['package.json', 'package-lock.json', 'release.json'].includes(path)) return 'metadata';
+  return 'service';
+}
+
+export const normalizedFrontendInput = (path, bytes, pkg) => {
   if (!['package.json', 'package-lock.json', 'release.json'].includes(path)) return bytes;
   const value = JSON.parse(bytes.toString('utf8'));
   need(value.version === pkg.version, `Official version metadata differs: ${path}`);
@@ -131,9 +139,9 @@ export function computeFrontendCompatibility(workspace, { gitBinary = process.en
       if (repoPath.startsWith('.github/')) sources.push({ path: '@repository/' + repoPath, sha256: sha256(frontendRegular(join(repository, repoPath))) });
       continue;
     }
-    if (documentation(path) || clientInput(path) || publicationOutput(path)) continue;
+    if (['browser', 'excluded'].includes(frontendSourceRole(path))) continue;
     need(!path.startsWith('dist/') && !path.startsWith('node_modules/'), 'Tracked generated/dependency contents require a full delivery route.');
-    sources.push({ path, sha256: sha256(normalized(path, frontendRegular(join(root, path)), pkg)) });
+    sources.push({ path, sha256: sha256(normalizedFrontendInput(path, frontendRegular(join(root, path)), pkg)) });
   }
   for (const required of ['package.json', 'package-lock.json', 'release.json', 'vite.config.ts', 'scripts/budget.mjs']) need(sources.some(file => file.path === required), `Missing frontend compatibility input: ${required}`);
   const compiled = [];

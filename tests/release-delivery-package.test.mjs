@@ -9,7 +9,7 @@ import { sha256 } from '../scripts/release-plan.mjs';
 import { createRouteAdapter, createFrontendPackageAdapter, createFrontendSignAdapter } from '../scripts/release-delivery-package.mjs';
 
 const json = x => Buffer.from(JSON.stringify(x) + '\n');
-function fixture() {
+function fixture({ publicScript, publicServiceHash } = {}) {
   const root = fileURLToPath(new URL(`../support/fixtures/package-${randomUUID()}/`, import.meta.url)); mkdirSync(root, { recursive: true });
   const put = (path, bytes) => { mkdirSync(dirname(path), { recursive: true }); const raw = Buffer.isBuffer(bytes) ? bytes : json(bytes); writeFileSync(path, raw); return { path, sha256: sha256(raw) }; };
   const source = (side, base = false) => {
@@ -18,8 +18,9 @@ function fixture() {
     put(join(path, 'package.json'), pkg); put(join(path, 'package-lock.json'), { version: pkg.version, packages: { '': { name: pkg.name, version: pkg.version } } });
     put(join(path, 'scripts/candidate.mjs'), Buffer.from('synthetic immutable verifier bytes'));
     const files = { 'dist/client/index.html': '<html/>', 'dist/client/.vite/manifest.json': '{}', 'dist/client/assets/app.js': base ? 'oldBehavior()' : 'laterAction()', 'dist/service/apps/service/main.js': 'sameService()', 'dist/desktop/main.cjs': 'sameDesktop()' };
+    if (publicScript && side === 'public' && !base) files['dist/client/assets/app.js'] = publicScript;
     const artifacts = Object.entries(files).map(([name, text]) => ({ path: name, sha256: put(join(path, name), Buffer.from(text)).sha256 }));
-    const manifest = put(join(path, 'dist/candidate.json'), { version: pkg.version, ...pkg.edition3, artifacts, frontendCompatibility: { format: 2, eligibility: 'client-behavior', sourceRevision: commit, serviceInputsSha256: 'c'.repeat(64), sourceFiles: 10, compiledFiles: 2 } });
+    const manifest = put(join(path, 'dist/candidate.json'), { version: pkg.version, ...pkg.edition3, artifacts, frontendCompatibility: { format: 2, eligibility: 'client-behavior', sourceRevision: commit, serviceInputsSha256: (!base && side === 'public' && publicServiceHash) || 'c'.repeat(64), sourceFiles: 10, compiledFiles: 2 } });
     const candidate = verifyCandidate(path), archive = put(join(root, `${side}-${base ? 'base' : 'target'}.tgz`), Buffer.from('synthetic retained CI archive fixture'));
     const metadata = { format: 1, candidateId: candidate.id, archiveSha256: archive.sha256, archiveBytes: readFileSync(archive.path).length, expandedBytes: 512, fileCount: 10,
       packageLockSha256: sha256(readFileSync(join(path, 'package-lock.json'))), version: pkg.version, buildVersion: pkg.edition3.buildVersion, schemaVersion: 1, apiVersion: 1 };
@@ -63,4 +64,15 @@ test('invalid signature and a different trusted signing key are rejected without
   f.descriptor.operation.trustedPublicKeySha256 = publicRef.sha256; await adapter.validate({ descriptor: f.descriptor, input });
   const key = randomUUID(); writeFileSync(join(f.root, `delivery-signature-${key}.sig`), Buffer.alloc(64));
   await assert.rejects(adapter.observe({ descriptor: f.descriptor, intent: { key, input }, journal: { directory: f.root } }), /signature-invalid/);
+});
+
+test('distinct verified client bytes cannot become a shared public interface archive', async () => {
+  await assert.rejects(route(fixture({ publicScript: 'differentAction()' })), /frontend-public-assets-differ/);
+});
+test('interface-only delivery cannot escalate to full delivery on a one-sided compiled mismatch', async () => {
+  const f = fixture({ publicServiceHash: 'f'.repeat(64) });
+  f.descriptor.interfaceOnly = true;
+  await assert.rejects(route(f), /interface-only-service-compatibility-required/);
+  delete f.descriptor.interfaceOnly;
+  assert.equal((await route(f)).route, 'full');
 });

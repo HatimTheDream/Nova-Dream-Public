@@ -4,6 +4,7 @@ No dispatch/push/publication. Original selection is fsynced before returning;
 lost responses rediscover that selection locally, never a replacement attempt.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -94,6 +95,22 @@ def running_failure(jobs):
     return failed
 
 
+def source_release(prefix, token, repo, version, source):
+    # The maintained main-push workflow creates the release after quality.
+    # Its success alone cannot certify an existing tag: github-release.mjs may
+    # return early for one, so independently resolve both exact identities.
+    tag = ('nova-v' if repo == 'Nova-Dream' else 'v') + version
+    status, release = C.api(prefix + '/releases/tags/' + tag, token)
+    need(status == 200 and type(release.get('id')) is int and release['id'] > 0
+         and release.get('tag_name') == tag and release.get('target_commitish') == source['commit']
+         and release.get('draft') is False and release.get('prerelease') is False, 'ci-source-release-changed')
+    status, gitref = C.api(prefix + '/git/ref/tags/' + tag, token)
+    need(status == 200 and gitref.get('object', {}).get('type') == 'commit'
+         and gitref['object'].get('sha') == source['commit'], 'ci-source-tag-changed')
+    return {'id': release['id'], 'tag': tag, 'sourceCommit': source['commit'], 'repository': source['repository'],
+                        'targetCommitish': release['target_commitish'], 'draft': False, 'prerelease': False, 'tagObjectType': 'commit'}
+
+
 def collect(request, token_provider=credential):
     need(set(request) == {'format', 'key', 'version', 'source', 'tools', 'externalId', 'outputDirectory', 'helperHashes'}, 'ci-request-fields')
     need(request['format'] == 1 and re.fullmatch('[0-9a-f-]{36}', request['key']), 'ci-request-identity')
@@ -161,23 +178,16 @@ def collect(request, token_provider=credential):
          and len(job.get('steps', [])) <= 100, 'ci-quality-job-invalid')
     for name in ('Run npm run quality', 'Verify Linux update recovery'):
         need(any(step.get('name') == name and step.get('conclusion') == 'success' for step in job['steps']), 'ci-required-step-missing')
-    log_path = root / 'quality.log'
-    raw = log_path.read_bytes() if log_path.exists() else C.log_bytes(prefix, job['id'], token)
-    need(0 < len(raw) <= C.MAX_LOG, 'ci-log-invalid')
-    log = store(log_path, raw)
-    # The maintained main-push workflow creates the release after quality.
-    # Its success alone cannot certify an existing tag: github-release.mjs may
-    # return early for one, so independently resolve both exact identities.
-    tag = ('nova-v' if repo == 'Nova-Dream' else 'v') + request['version']
-    status, release = C.api(prefix + '/releases/tags/' + tag, token)
-    need(status == 200 and type(release.get('id')) is int and release['id'] > 0
-         and release.get('tag_name') == tag and release.get('target_commitish') == source['commit']
-         and release.get('draft') is False and release.get('prerelease') is False, 'ci-source-release-changed')
-    status, gitref = C.api(prefix + '/git/ref/tags/' + tag, token)
-    need(status == 200 and gitref.get('object', {}).get('type') == 'commit'
-         and gitref['object'].get('sha') == source['commit'], 'ci-source-tag-changed')
-    release_identity = {'id': release['id'], 'tag': tag, 'sourceCommit': source['commit'], 'repository': source['repository'],
-                        'targetCommitish': release['target_commitish'], 'draft': False, 'prerelease': False, 'tagObjectType': 'commit'}
+    # The job log and release identity are independent authenticated reads.
+    # Keep the release and its tag in order. No CI acceptance is written until
+    # both branches close, even if one request fails.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix='nova-ci-release') as reader:
+        identity = reader.submit(source_release, prefix, token, repo, request['version'], source)
+        log_path = root / 'quality.log'
+        raw = log_path.read_bytes() if log_path.exists() else C.log_bytes(prefix, job['id'], token)
+        need(0 < len(raw) <= C.MAX_LOG, 'ci-log-invalid')
+        log = store(log_path, raw)
+        release_identity = identity.result()
     release_job = {k: release_jobs[0][k] for k in ('id', 'name', 'status', 'conclusion')}
     receipt = {'format': 1, 'readOnly': True, 'sourceVersion': request['version'], 'repositories': [{'repository': repo, 'sha': source['commit'], 'runs': [{
         'id': run['id'], 'runAttempt': run['run_attempt'], 'name': run['name'], 'status': run['status'], 'conclusion': run['conclusion'], 'jobs': [{

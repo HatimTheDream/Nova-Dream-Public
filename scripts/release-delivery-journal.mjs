@@ -22,7 +22,9 @@ export const closedDeliveryState = state => ['reconciled-failed','reconciled-gap
 const dispositionSchema = z.discriminatedUnion('kind',[failedDispositionSchema,capabilityDispositionSchema]);
 export const deliveryDescriptorSchema = z.object({ format: z.literal(1), operation: releaseOperationSchema,
   sources: z.object({ private: source, public: source }).strict(), target: reference, targetIdentity: hash,
-  timeline: releaseTimelineSchema, adapterIdentity: hash, predecessorRecovery:predecessorRecoverySchema.optional(), existingAssistantReply:existingAssistantReplySchema.optional(), observationBudgetMs: z.number().int().min(60000).max(86400000).default(14400000) }).strict().superRefine((v, ctx) => {
+  timeline: releaseTimelineSchema, adapterIdentity: hash, interfaceOnly: z.literal(true).optional(), preparedArtifacts: reference.optional(), predecessorRecovery:predecessorRecoverySchema.optional(), existingAssistantReply:existingAssistantReplySchema.optional(), observationBudgetMs: z.number().int().min(60000).max(86400000).default(14400000) }).strict().superRefine((v, ctx) => {
+  if (v.interfaceOnly && v.existingAssistantReply)
+    ctx.addIssue({ code: 'custom', message: 'Interface-only delivery requires a new Assistant reply.' });
   if (v.sources.private.repository === v.sources.public.repository || v.sources.private.root === v.sources.public.root)
     ctx.addIssue({ code: 'custom', message: 'Independent source histories required.' });
   for (const side of ['private', 'public']) if (v.operation.sourceCommits[side] !== v.sources[side].commit)
@@ -335,6 +337,18 @@ export const deliveryJournalMethods = {
       .map(item => decoded(item.payload_json, item.payload_hash)).find(item => item.phase === phase) ?? null;
     return { phase, key: row.key, createdAtMs: row.created_at, input: decoded(row.input_json, row.input_hash), inputSha256: row.input_hash,
       state: current?.state ?? 'reserved', externalId, current, validation };
+  },
+  // Consult immutable history only at a possible child dispatch. A later
+  // uncertain observation does not erase a previous running job.
+  acknowledgedDeliveryJob(id, phase, key, reason, uncertainReasons = []) {
+    const rows = this.db.prepare('SELECT observation_json,observation_hash FROM delivery_observations WHERE operation_id=? AND phase=? ORDER BY id').iterate(id, phase);
+    for (const row of rows) {
+      const value = deliveryObservationSchema.parse(decoded(row.observation_json, row.observation_hash));
+      need(value.key === key, 'stored-phase-key-changed');
+      if (value.state === 'running' && value.externalId && value.reason === reason) return true;
+      if (value.state === 'uncertain' && uncertainReasons.includes(value.reason)) return true;
+    }
+    return false;
   },
   reserveDeliveryPhase(id, phase, input, now = Date.now()) {
     const substep = phase.startsWith('package/') ? phase.slice(8) : null;

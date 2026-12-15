@@ -9,6 +9,7 @@ const helperHashes = () => Object.fromEntries(helperNames.map(name => [name, sha
 
 export function createArtifactAdapter({ tools, command, storeReceipt }) {
   const validate = ({ descriptor, input }) => {
+    need(isDeepStrictEqual(input.preparedArtifacts, descriptor.preparedArtifacts), 'artifact-preparation-reference-changed');
     need(input.operationId === descriptor.operation.id && input.version === descriptor.operation.version && input.buildVersion === descriptor.operation.buildVersion, 'artifact-operation-changed');
     for (const side of ['private', 'public']) need(input.sources[side].commit === descriptor.sources[side].commit && input.ci[side].sourceCommit === descriptor.sources[side].commit
       && Number.isSafeInteger(input.ci[side].runId) && Number.isSafeInteger(input.ci[side].runAttempt)
@@ -31,12 +32,14 @@ export function createArtifactAdapter({ tools, command, storeReceipt }) {
     return JSON.parse(raw);
   };
   return { input: async ({ descriptor, prior }) => ({ operationId: descriptor.operation.id, version: descriptor.operation.version, buildVersion: descriptor.operation.buildVersion,
+    ...(descriptor.preparedArtifacts ? {preparedArtifacts:descriptor.preparedArtifacts} : {}),
     sources: descriptor.sources, ci: Object.fromEntries(['private', 'public'].map(side => { const ci = prior[`${side}-ci`]; need(ci, 'canonical-ci-result-required');
       return [side, { sourceCommit: ci.sourceCommit, runId: ci.runId, runAttempt: ci.runAttempt,
         transport: side === 'private' ? 'private-release-asset' : 'actions-artifact', ...(side === 'private' ? { releaseId: ci.release?.id } : {}) }]; })), tools, helperHashes: helperHashes() }),
     validate, execute: invoke('execute'), observe: invoke('observe'),
     verify: async (result, context) => {
       if (result.state !== 'completed') return;
+      need(result.output?.preparedArtifactsSha256 === context.intent.input.preparedArtifacts?.sha256, 'artifact-preparation-origin-changed');
       need(result.output?.kind === 'nova-delivery-authenticated-artifacts' && result.output.key === context.intent.key && result.output.operationId === context.descriptor.operation.id
         && result.output.inputSha256 === context.intent.inputSha256 && result.output.authenticatedGithubCollection === true && result.output.rebuilt === false, 'artifact-producer-result-changed');
       const raw = JSON.parse(readEvidenceFile(result.receipt)); need(isDeepStrictEqual(raw, result.output), 'artifact-result-receipt-changed');

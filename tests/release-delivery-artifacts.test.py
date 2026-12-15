@@ -46,7 +46,7 @@ class ArtifactProducerTests(unittest.TestCase):
                     archive_file.writestr(name, raw)
             zips[repo] = stream.getvalue()
         def frozen(repo, commit, git, **kwargs):
-            path = root / ('frozen-source-' + repo + '-' + commit)
+            path = kwargs['output_root'] / ('frozen-source-' + repo + '-' + commit)
             if not path.exists(): path.mkdir()
             return path, bound
         def exact(repo, selected, token):
@@ -106,6 +106,102 @@ class ArtifactProducerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'private-ci-retained-transport-corrupt'):
                 D.collect(request, observe=True, token_provider=lambda _: self.fail('No observation credentials'))
             self.assertEqual(release_download.call_count, 2)
+
+    def test_prepared_pair_reuses_only_zip_bytes_after_fresh_github_checks(self):
+        first, zips, frozen, exact, verify, snapshot, transport = self.private_fixture()
+        second, *_ = self.private_fixture()
+        runtime = types.SimpleNamespace(returncode=0, stdout=json.dumps(first['tools']['nodeToolchain']).encode())
+        token = lambda _: 'synthetic-token-never-external'
+
+        def fetch(asset, *_):
+            return transport if asset['id'] == 82 else zips['Nova-Dream']
+
+        with patch.object(D.subprocess, 'run', return_value=runtime), \
+                patch.object(D.C, 'frozen_source', side_effect=frozen), \
+                patch.object(D.C, 'exact_run', side_effect=exact) as public, \
+                patch.object(D.C, 'exact_private_release', return_value=snapshot) as private, \
+                patch.object(D.C, 'download_release_asset', side_effect=fetch) as assets, \
+                patch.object(D.C, 'download_zip', return_value=zips['Nova-Dream-Public']) as downloads, \
+                patch.object(D.C, 'verify_application', side_effect=verify) as checks:
+            prior = D.collect(first, token_provider=token)
+            second['preparedArtifacts'] = prior['receipt']
+            fresh = D.collect(second, token_provider=token)
+            self.assertEqual(fresh['state'], 'completed')
+            self.assertEqual(fresh['output']['preparedArtifactsSha256'], prior['receipt']['sha256'])
+            self.assertEqual([public.call_count, private.call_count, checks.call_count], [2, 2, 4])
+            self.assertEqual([row.args[0]['id'] for row in assets.call_args_list], [82, 81, 82])
+            self.assertEqual(downloads.call_count, 1)
+            for side in ('private', 'public'):
+                original = prior['output']['repositories'][side]['zip']
+                owned = fresh['output']['repositories'][side]['zip']
+                self.assertNotEqual(original['path'], owned['path'])
+                self.assertEqual(original['sha256'], owned['sha256'])
+                self.assertFalse(os.path.samefile(original['path'], owned['path']))
+                pathlib.Path(original['path']).write_bytes(b'changed after handoff')
+            self.assertEqual(fresh, D.collect(second, observe=True, token_provider=lambda _: self.fail('no reconnect')))
+            self.assertEqual([public.call_count, private.call_count, checks.call_count], [2, 2, 6])
+            self.assertEqual(downloads.call_count, 1)
+            self.assertEqual(assets.call_count, 3)
+
+            output = pathlib.Path(second['outputDirectory'])
+            intent_path = output / 'public' / 'collection-intent.json'
+            original_intent = intent_path.read_bytes()
+            intent = json.loads(original_intent)
+            del intent['artifact']['digest']
+            intent_path.write_text(json.dumps(intent))
+            with self.assertRaisesRegex(RuntimeError, 'artifact-retained-zip-corrupt'):
+                D.collect(second, observe=True, token_provider=lambda _: self.fail('no reconnect'))
+            intent_path.write_bytes(original_intent)
+            changed = json.loads((output / 'result.json').read_bytes())
+            changed['repositories']['public']['zip'] = prior['output']['repositories']['public']['zip']
+            (output / 'result.json').write_text(json.dumps(changed))
+            with self.assertRaisesRegex(RuntimeError, 'original-artifact-zip-path-changed'):
+                D.collect(second, observe=True, token_provider=lambda _: self.fail('no reconnect'))
+            self.assertEqual([public.call_count, private.call_count, downloads.call_count], [2, 2, 1])
+
+    def test_incompatible_missing_or_changed_preparation_is_refused(self):
+        import copy
+        first, zips, frozen, exact, verify, snapshot, transport = self.private_fixture()
+        second, *_ = self.private_fixture()
+        runtime = types.SimpleNamespace(returncode=0, stdout=json.dumps(first['tools']['nodeToolchain']).encode())
+        token = lambda _: 'synthetic-token-never-external'
+        with patch.object(D.subprocess, 'run', return_value=runtime), \
+                patch.object(D.C, 'frozen_source', side_effect=frozen), \
+                patch.object(D.C, 'exact_run', side_effect=exact), \
+                patch.object(D.C, 'exact_private_release', return_value=snapshot), \
+                patch.object(D.C, 'download_release_asset', side_effect=lambda asset, *_: transport if asset['id'] == 82 else zips['Nova-Dream']), \
+                patch.object(D.C, 'download_zip', return_value=zips['Nova-Dream-Public']), \
+                patch.object(D.C, 'verify_application', side_effect=verify):
+            prior = D.collect(first, token_provider=token)
+        second['preparedArtifacts'] = prior['receipt']
+        published = D.prepared_pair(second)
+        for side in ('private', 'public'):
+            for key, value in [('sourceCommit', '0' * 40), ('runId', 999), ('runAttempt', 2)]:
+                wrong = copy.deepcopy(second)
+                wrong['ci'][side][key] = value
+                with self.assertRaisesRegex(RuntimeError, 'prepared-artifact-source'):
+                    D.prepared_pair(wrong)
+            item = published[side]
+            repo = item['repository'].split('/')[-1]
+            release = snapshot if side == 'private' else None
+            artifact = snapshot['assets']['archive'] if release else exact(repo, second['ci'][side], token(None))[-1]
+            for field, value in [('id', 999), ('digest', None), ('digest', 'sha256:' + 'a' * 64),
+                                 ('size' if release else 'size_in_bytes', 10)]:
+                with self.assertRaisesRegex(RuntimeError, 'prepared-'):
+                    D.prepared_archive(item, item['sourceHashes'], {**artifact, field: value}, release=release)
+            with self.assertRaisesRegex(RuntimeError, 'digest-or-tools'):
+                D.prepared_archive(item, {}, artifact, release=release)
+            path = pathlib.Path(item['zip']['path'])
+            original = path.read_bytes()
+            path.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+            with self.assertRaisesRegex(RuntimeError, 'reference-hash-changed'):
+                D.prepared_archive(item, item['sourceHashes'], artifact, release=release)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                D.prepared_archive(item, item['sourceHashes'], artifact, release=release)
+        second['preparedArtifacts'] = {**prior['receipt'], 'sha256': '0' * 64}
+        with self.assertRaisesRegex(RuntimeError, 'reference-hash-changed'):
+            D.prepared_pair(second)
 
     def test_wrong_private_manifest_preserves_partial_and_never_fetches_archive_or_replays(self):
         request, zips, frozen, exact, verify, snapshot, transport_raw = self.private_fixture()
@@ -273,6 +369,39 @@ class ArtifactProducerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'exactly the three'):
             D.C.extract_zip(raw.getvalue(), root)
         self.assertEqual(list(root.iterdir()), [])
+
+    def test_git_batch_preserves_binary_data_and_binds_path_mode_length_and_oid(self):
+        import hashlib
+        files = {'scripts/file with spaces': b'\x00raw\r\n\xff', 'workflow.yml': b'a line\n'}
+        commit = 'c' * 40
+        names = list(files)
+        headers, objects, ids = [], [], []
+        for name, raw in files.items():
+            header = b'blob ' + str(len(raw)).encode()
+            oid = hashlib.sha1(header + b'\0' + raw, usedforsecurity=False).hexdigest().encode()
+            ids.append(oid)
+            headers.append(b'100644 blob ' + oid + b'   ' + str(len(raw)).encode() + b'\t' + name.encode() + b'\0')
+            objects.append(oid + b' ' + header + b'\n' + raw + b'\n')
+        # Git lists by tree order, which need not be the requested order.
+        listing, body = b''.join(reversed(headers)), b''.join(objects)
+        def run(data, stream):
+            def command(*args, input_bytes=None):
+                if args[0] == 'ls-tree':
+                    self.assertEqual(args[-4:], (commit, '--', *names))
+                    return data
+                self.assertEqual(args, ('cat-file', '--batch'))
+                self.assertEqual(input_bytes, b''.join(oid + b'\n' for oid in ids))
+                return stream
+            return D.C.committed_blobs(command, commit, names)
+        self.assertEqual(run(listing, body), files)
+        for wrong in (headers[0], headers[0] * 2, listing[:-1], listing.replace(b'100644', b'120000'),
+                      listing.replace(b'workflow.yml', b'unknown'), listing.replace(b'blob', b'tree')):
+            with self.subTest(listing=wrong), self.assertRaises(RuntimeError):
+                run(wrong, body)
+        for wrong in (body[:-1], body + b'\n', b''.join(reversed(objects)),
+                      body.replace(b'raw', b'RAW'), body.replace(b'blob', b'tree')):
+            with self.subTest(batch=wrong), self.assertRaises(RuntimeError):
+                run(listing, wrong)
 
     def test_positive_integrity_refusal_is_distinct_from_an_unavailable_response(self):
         failure = D.failure_result(RuntimeError('retained-archive-corrupt'))

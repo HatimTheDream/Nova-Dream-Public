@@ -82,7 +82,7 @@ def load_worker(reference):
 
 class Retirement:
     def __init__(self, worker, binding, source_sha, io=None, clock=None, wait_clock=None, sleeper=None):
-        require(set(binding) == {'operationId', 'runId', 'baseCandidateId', 'serviceInputsSha256', 'workspaceEpoch', 'baseVersion', 'worker', 'config'}, 'readiness-binding-fields')
+        require(set(binding) == {'operationId', 'runId', 'baseCandidateId', 'serviceInputsSha256', 'apiVersion', 'schemaVersion', 'workspaceEpoch', 'baseVersion', 'worker', 'config'}, 'readiness-binding-fields')
         for key in ('operationId', 'runId', 'workspaceEpoch'):
             require(str(uuid.UUID(binding[key])) == binding[key], 'readiness-binding-uuid')
         require(all(worker.is_hash(binding[key]) for key in ('baseCandidateId', 'serviceInputsSha256'))
@@ -93,7 +93,11 @@ class Retirement:
         self.source_sha = source_sha
         self.repair_id = str(uuid.uuid5(uuid.UUID(binding['operationId']), 'frontend-readiness-' + binding['runId']))
         self.record_path = STATE / ('readiness-' + self.repair_id + '.json')
-        self.base = {'candidateId': binding['baseCandidateId'], 'serviceInputsSha256': binding['serviceInputsSha256'], 'apiVersion': 1, 'schemaVersion': 55}
+        require(type(binding['apiVersion']) is int and binding['apiVersion'] == 1
+                and type(binding['schemaVersion']) is int and 0 < binding['schemaVersion'] <= 100000,
+                'readiness-service-contract')
+        self.base = {'candidateId': binding['baseCandidateId'], 'serviceInputsSha256': binding['serviceInputsSha256'],
+                     'apiVersion': binding['apiVersion'], 'schemaVersion': binding['schemaVersion']}
         self.worker = worker
         self.io = io or worker.FileIO()
         self.clock = clock or (lambda: int(time.time() * 1000))
@@ -201,7 +205,7 @@ class Retirement:
     def health(self, retired=None):
         value, context = self.io.get('health'), self.io.get('access/context')
         require(value.get('application') == 'nova-dream-edition-3' and value.get('status') == 'ready'
-                and all(value.get(k) == v for k, v in self.base.items())
+                and all(type(value.get(k)) is type(v) and value[k] == v for k, v in self.base.items())
                 and value.get('version') == self.binding['baseVersion'] and self.worker.VERSION.fullmatch(value.get('buildVersion', ''))
                 and self.worker.is_uuid(value.get('processIdentity'))
                 and context.get('recovery') is False and context.get('recoveryLocal') is False
@@ -221,7 +225,7 @@ class Retirement:
         fields = {'format', 'operationId', 'leaseId', 'leaseProcessIdentity', 'active', 'candidateId',
                   'serviceInputsSha256', 'apiVersion', 'schemaVersion', 'epoch', 'processIdentity'}
         require(set(value) == fields and value['format'] == 1 and value['operationId'] == self.repair_id
-                and type(value['active']) is bool and all(value[k] == v for k, v in self.base.items())
+                and type(value['active']) is bool and all(type(value[k]) is type(v) and value[k] == v for k, v in self.base.items())
                 and self.worker.is_uuid(value['epoch']) and self.worker.is_uuid(value['processIdentity'])
                 and (value['leaseId'] is None or self.worker.is_uuid(value['leaseId']))
                 and (value['leaseProcessIdentity'] is None or self.worker.is_uuid(value['leaseProcessIdentity'])),

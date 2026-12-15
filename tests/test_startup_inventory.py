@@ -63,6 +63,44 @@ class StartupInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'changed'):
             measure(recovery, self.changed, self.roots)
 
+    def test_source_manifest_equality_also_produces_copy_budget(self):
+        sources = {role: 'original-' + role for role in self.roots}
+        rows = []
+        closed = []
+        generation = 1
+
+        def read(source, root, *, allocation=None):
+            rows.append((root, allocation is not None))
+            if allocation is not None:
+                self.assertFalse(allocation)
+                allocation.update(device=1, directoryCopyBytes=4096, symlinkCopyBytes=0)
+            return {'.': {'kind': 'directory', 'role': root.split('-')[-1], 'generation': generation}}, {}
+
+        for generation in (1, 2):
+            manifests, budgets = measure(recovery, read, self.roots, originals=sources,
+                                        checkpoint=lambda: closed.append(len(rows)))
+            self.assertEqual([entry['.']['generation'] for entry in manifests.values()], [generation] * 2)
+            self.assertEqual([entry['copyBytes'] for entry in budgets.values()], [4096] * 2)
+        self.assertEqual(rows, [('original-workspace', False), ('fixture-workspace', True),
+                                ('original-home', False), ('fixture-home', True)] * 2)
+        self.assertEqual(closed, [0, 2, 4, 6])
+
+    def test_unverified_originals_and_partial_results_cannot_supply_layouts(self):
+        originals = {role: 'original-' + role for role in self.roots}
+
+        def read(source, root, *, allocation=None):
+            if allocation is not None:
+                allocation.update(device=1, directoryCopyBytes=4096, symlinkCopyBytes=0)
+            return {'.': {'sha256': 'b' if root == originals['home'] else 'a'}}, {}
+
+        for bad in [{}, {'home': 'x'}, self.roots, dict.fromkeys(self.roots, 'same')]:
+            with self.assertRaisesRegex(RuntimeError, 'independent-startup'):
+                measure(recovery, read, self.roots, originals=bad)
+        with self.assertRaisesRegex(RuntimeError, 'original-replica-equality'):
+            measure(recovery, read, self.roots, originals=originals)
+        with self.assertRaisesRegex(RuntimeError, 'source changed'):
+            measure(recovery, read, self.roots, originals=originals, checkpoint=self.changed)
+
     @staticmethod
     def changed(*args, **kwargs):
         raise RuntimeError('source changed during verification')
@@ -95,6 +133,34 @@ class StartupInventoryTest(unittest.TestCase):
                 self.assertEqual(digest.call_count, before // 2)
             (roots['home'] / 'payload').write_bytes(b'changed')
             self.assertNotEqual(observed[0], measure(recovery, read, roots)[0])
+
+    @unittest.skipUnless(sys.platform == 'linux', 'requires Linux file metadata')
+    def test_verified_layouts_read_every_original_and_independent_copy_once(self):
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            originals = {role: Path(tmp) / ('original-' + role) for role in self.roots}
+            replicas = {role: Path(tmp) / name for role, name in self.roots.items()}
+            for role, source in originals.items():
+                source.mkdir()
+                (source / 'item').write_bytes((role * 4096).encode())
+                (source / 'link').symlink_to('item')
+                shutil.copytree(source, replicas[role], symlinks=True)
+
+            def read(module, root, **kwargs):
+                return module.inventory(root, **kwargs)
+
+            with patch.object(recovery, 'digest', wraps=recovery.digest) as digest:
+                for role in originals:
+                    self.assertEqual(read(recovery, originals[role])[0], read(recovery, replicas[role])[0])
+                expected = measure(recovery, read, replicas)
+                self.assertEqual(digest.call_count, 6)
+                digest.reset_mock()
+                self.assertEqual(measure(recovery, read, replicas, originals=originals), expected)
+                self.assertEqual(digest.call_count, 4)
+            (replicas['workspace'] / 'item').write_bytes(b'new data')
+            with self.assertRaisesRegex(RuntimeError, 'original-replica-equality'):
+                measure(recovery, read, replicas, originals=originals)
 
     @unittest.skipUnless(sys.platform == 'linux', 'requires Linux file metadata')
     def test_change_during_a_read_is_still_refused(self):

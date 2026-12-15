@@ -36,13 +36,26 @@ export function classifyVerifiedCandidates({ base, target, publicBase, publicTar
   };
   return compatible(base, target) && compatible(publicBase, publicTarget) ? 'frontend' : 'full';
 }
+// The private build supplies the signed archive served at a public URL. Check
+// the two verified byte maps directly, independent of their inventory ordering.
+export function requireMatchingBrowserAssets(left, right) {
+  const client = path => path.startsWith('dist/client/');
+  const paths = [...left.bytes.keys()].filter(client);
+  need(paths.includes('dist/client/index.html') && paths.length === [...right.bytes.keys()].filter(client).length
+    && paths.every(path => right.bytes.has(path) && left.bytes.get(path).equals(right.bytes.get(path))),
+    'frontend-public-assets-differ');
+}
+
 export function createRouteAdapter(bases) {
   const check = ({ descriptor, input }) => {
     const target = verifyRetainedCandidate(input.artifacts.private, descriptor.sources.private), publicTarget = verifyRetainedCandidate(input.artifacts.public, descriptor.sources.public);
     const base = baseCandidate(input.bases.private), publicBase = baseCandidate(input.bases.public);
     need(base.id === descriptor.operation.priorCandidateId, 'selected-service-candidate-changed');
     for (const value of [target, publicTarget]) need(value.manifest.version === descriptor.operation.version && value.manifest.buildVersion === descriptor.operation.buildVersion, 'target-version-changed');
-    return { route: classifyVerifiedCandidates({ base, target, publicBase, publicTarget }), baseCandidateId: base.id, targetCandidateId: target.id,
+    const route = classifyVerifiedCandidates({ base, target, publicBase, publicTarget });
+    need(!descriptor.interfaceOnly || route === 'frontend', 'interface-only-service-compatibility-required');
+    if (route === 'frontend') requireMatchingBrowserAssets(target, publicTarget);
+    return { route, baseCandidateId: base.id, targetCandidateId: target.id,
       publicCandidateId: publicTarget.id, serviceInputsSha256: target.manifest.frontendCompatibility?.serviceInputsSha256 ?? null };
   };
   const observe = async context => result('verified-candidate-route', check({ descriptor: context.descriptor, input: context.intent.input }));

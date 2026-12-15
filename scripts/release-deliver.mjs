@@ -18,7 +18,27 @@ const verificationReason = error => /^[a-z][a-z0-9-]{0,99}$/.test(error?.message
 const producerErrorCode = error => typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code
   : typeof error?.message === 'string' && /^[a-z][a-z0-9-]{0,99}$/.test(error.message) ? error.message : 'producer-response-unavailable';
 const groups = [['private-source'], ['public-source'], ['private-ci', 'public-ci'], ...DELIVERY_PHASES.slice(4).map(p => [p])];
+// Consumed at most once, in the same invocation. No journal entry, CI
+// result or process restart can recreate a previous poll's in-memory hint.
+const lastFullPoll = Symbol('last-full-poll');
+const runningJobs = new Map([
+  ['capacity', 'full-maintained-plan-running'],
+  ['recovery', 'full-original-rehearsal-running'],
+  ['installation', 'original-controller-operation-observed'],
+]);
+// Stage and plan have distinct dispatches inside one capacity reservation.
+// An uncertain stage may still finish and authorize the first plan.
+const planUncertainty = ['full-original-plan-dispatch-unsettled', 'full-original-plan-unsettled'];
+const uncertainDispatches = new Map([
+  ['stage', ['full-original-stage-unsettled', ...planUncertainty]],
+  ['plan', planUncertainty],
+  ['rehearsal', ['full-original-rehearsal-dispatch-unsettled', 'full-original-rehearsal-unsettled', 'full-original-completion-unavailable']],
+]);
+const observingFullJob = row => row?.state === 'running' && row.externalId
+  && runningJobs.has(row.phase) && runningJobs.get(row.phase) === row.current?.reason;
 export async function stepDelivery(journal, operationId, registry, { clock = Date.now, progress = () => {}, verificationScope = new Map() } = {}) {
+  const previousPoll = verificationScope.get(lastFullPoll);
+  verificationScope.delete(lastFullPoll);
   if (journal.deliveryDisposition(operationId)) return journal.deliveryStatus(operationId,clock());
   const descriptor = journal.loadDelivery(operationId).descriptor;
   readEvidenceFile(descriptor.target, { maximum: 256 * 1024 });
@@ -29,6 +49,17 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
   if (integrationGaps.length) return { ...journal.deliveryStatus(operationId, clock()), integrationGaps, capabilityGaps, acceptanceGap: integrationGaps[0] };
   const fingerprint = intent => sha256(JSON.stringify({ operationId, phase: intent.phase, key: intent.key, inputSha256: intent.inputSha256,
     current: intent.current, validation: intent.validation }));
+  const sameFullPoll = rows => {
+    if (!previousPoll || previousPoll.operationId !== operationId || !registry.fullPollIdentity) return false;
+    const active = rows.find(row => row?.state !== 'completed');
+    if (!observingFullJob(active) || fingerprint(active) !== previousPoll.observation) return false;
+    for (const row of rows) {
+      if (row === active) break;
+      if (row.validation?.state === 'failed' || verificationScope.get(row.phase) !== previousPoll.validated.get(row.phase)
+          || verificationScope.get(row.phase) !== fingerprint(row)) return false;
+    }
+    return registry.fullPollIdentity({ journal, descriptor, intent: active }) === previousPoll.dispatch;
+  };
   const verifyPrerequisites = phase => withVerificationPass({}, async scope => {
     for (const dependency of DELIVERY_PHASES.filter(p => p !== phase && journal.deliveryPhase(operationId, p)?.state === 'completed')) {
       const verified = await advance(dependency, true, scope);
@@ -41,8 +72,12 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
     if (existing?.state === 'failed') return existing;
     const grant=journal.deliveryOperatorContinuation(operationId);
     if(!existing&&grant&&clock()>=operatorObservationDeadline(journal,operationId))return {state:'gap',reason:'operator-continuation-window-expired'};
-    const prior = Object.fromEntries(DELIVERY_PHASES.filter(p => p !== phase).map(p => [p, journal.deliveryPhase(operationId, p)]).filter(([, p]) => p?.state === 'completed').map(([p, v]) => [p, v.current.output]));
-    const phaseGaps = await registry.phasePreflight?.(phase,descriptor,prior,{journal}) ?? [];
+    const rows = DELIVERY_PHASES.map(p => p === phase ? existing : journal.deliveryPhase(operationId, p));
+    const prior = Object.fromEntries(rows.filter(row => row?.state === 'completed' && row.phase !== phase)
+      .map(row => [row.phase, row.current.output]));
+    const repeatedFullPoll = !forceVerification && !grant && phase === 'package' && existing?.state === 'completed'
+      && prior.route?.route === 'full' && sameFullPoll(rows);
+    const phaseGaps = await registry.phasePreflight?.(phase,descriptor,prior,{journal,repeatedFullPoll}) ?? [];
     if (phaseGaps.length) return { state:'gap',reason:phaseGaps[0],integrationGaps:phaseGaps };
     const adapter = registry.adapter(phase, descriptor, prior, {journal});
     if (!adapter) return { state: 'gap', reason: `missing-${phase}-adapter` };
@@ -89,7 +124,12 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
     const context = { descriptor, prior, intent: reservation.intent, journal,
       // An existing parent may advance a never-started child after interruption.
       // Child effects must reverify outer dependencies, even on an observe call.
-      beforeNewEffect: async () => {
+      beforeNewEffect: async child => {
+        // A lost local dispatch receipt must never relaunch an acknowledged job.
+        if (!reservation.newlyReserved && prior.route?.route === 'full' && runningJobs.has(phase)) {
+          need(!journal.acknowledgedDeliveryJob(operationId, phase, reservation.intent.key,
+            runningJobs.get(phase), uncertainDispatches.get(child)), 'running-job-cannot-redispatch');
+        }
         readEvidenceFile(descriptor.target, { maximum: 256 * 1024 });
         await assertDeliveryOperator(journal,operationId,registry,{clock,effect:true});
         need(await registry.targetIdentity(descriptor) === descriptor.targetIdentity, 'delivery-target-changed');
@@ -100,6 +140,7 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
     try {
       result = await (reservation.newlyReserved ? adapter.execute(context) : adapter.observe(context));
     } catch (error) {
+      if (error?.message === 'running-job-cannot-redispatch') return { state: 'gap', reason: error.message };
       result = { state: 'uncertain', externalId: reservation.intent.externalId, reason: 'producer-response-unavailable', receipt: null,
         output: { producerErrorCode: producerErrorCode(error), originalKey: reservation.intent.key, originalOutcomeUncertain: true } };
     }
@@ -111,6 +152,10 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
     }
     const recorded = journal.recordDeliveryObservation(operationId, phase, { ...result, key: reservation.intent.key }, clock(), { rejectedObservation });
     if (recorded.state === 'completed') verificationScope.set(phase, fingerprint(recorded));
+    if (!grant && prior.route?.route === 'full' && observingFullJob(recorded) && registry.fullPollIdentity) {
+      const dispatch = registry.fullPollIdentity({ journal, descriptor, intent: recorded });
+      if (dispatch) verificationScope.set(lastFullPoll, { operationId, observation: fingerprint(recorded), dispatch, validated: new Map(verificationScope) });
+    }
     progress(journal.deliveryStatus(operationId, clock()));
     return recorded;
   };
@@ -123,18 +168,38 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
   }
   return journal.completeDelivery(operationId, clock());
 }
+// Capturing an exact workflow and attempt is a durable transition, not a
+// running build. Observe those original IDs immediately once. All other
+// running, ambiguous and unacknowledged outcomes keep the normal poll delay.
+function newlyPinnedBuilds(phases, seen) {
+  const builds = phases.filter(row => ['private-ci', 'public-ci'].includes(row.phase));
+  if (builds.length !== 2 || phases.some(row => row.state === 'uncertain')) return false;
+  const active = builds.filter(row => row.state !== 'completed');
+  if (!active.length || !active.every(row => row.state === 'running' && row.key
+    && row.reason === 'canonical-ci-original-run-captured' && /^[1-9]\d*:[1-9]\d*$/.test(row.externalId))) return false;
+  if (active.every(row => seen.has(row.key))) return false;
+  for (const row of active) seen.add(row.key);
+  return true;
+}
+
 export async function deliver(journal, operationId, registry, { clock = Date.now, wait = ms => new Promise(r => setTimeout(r, ms)), progress = () => {}, invocationMs = 60_000, pollMs = 5000 } = {}) {
   need(Number.isSafeInteger(invocationMs) && invocationMs >= 1 && invocationMs <= 86400000 && Number.isSafeInteger(pollMs) && pollMs >= 1 && pollMs <= 30000, 'invalid-delivery-observation-budget');
-  const deadline = clock() + invocationMs, verificationScope = new Map();
+  const deadline = clock() + invocationMs, verificationScope = new Map(), observedPins = new Set();
   while (true) {
     const result = await stepDelivery(journal, operationId, registry, { clock, progress, verificationScope });
     if (result.complete || result.closed || result.acceptanceGap || result.phases.some(p => ['failed', 'gap'].includes(p.state)) || clock() >= deadline) return result;
+    if (newlyPinnedBuilds(result.phases, observedPins)) continue;
     await wait(Math.min(pollMs, Math.max(0, deadline - clock())));
   }
 }
 export async function deliveryMain(args) {
   const storage = await routeStorageDelivery(args, fileURLToPath(import.meta.url));
   if (storage.handled) return storage.result;
+  if (args[0] === 'preview') {
+    need(args.length === 4, 'preview-requires-profile-and-two-commits');
+    const { previewDelivery } = await import('./release-delivery-initialize.mjs');
+    return previewDelivery(args[1], { private: args[2], public: args[3] });
+  }
   const [mode, directory, value, extra] = args;
   need(['start', 'resume', 'status', 'checkpoint', 'reconcile-failure','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-browser-recovery','reconcile-browser-recovery'].includes(mode) && (['checkpoint','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-browser-recovery','reconcile-browser-recovery'].includes(mode) ? args.length === 4 : args.length === 3), 'invalid-delivery-command');
   const journal = new ReleaseJournal(directory, { create: mode === 'start', readOnly: mode === 'status' || mode === 'plan-publication-continuation' || mode === 'plan-browser-recovery' });

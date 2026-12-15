@@ -7,7 +7,7 @@ import { readEvidenceFile,readReleaseInputFile,sha256 } from './release-plan.mjs
 import { releaseTransportSchema,runInstallTransport } from './release-adapters.mjs';
 import { frontendPlanInputSchema,verifyFrontendPlanResult,requestFrontendPlan,verifyFrontendWorkerInstallation } from './release-delivery-frontend-plan.mjs';
 import { frontendExecutionRequest,frontendExecutionRequestSchema } from './release-delivery-frontend-executor.mjs';
-import { ensureFrontendReadiness,frontendReadinessIdentity } from './release-delivery-frontend-readiness.mjs';
+import { ensureFrontendReadiness,frontendReadinessIdentity,frontendReadinessBinding } from './release-delivery-frontend-readiness.mjs';
 const need=(v,why)=>{if(!v)throw Error(why);};
 const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
 const encoded=v=>Buffer.from(canonical(v)+'\n');
@@ -120,7 +120,7 @@ export function createFrontendBoundRecoveryAdapter({transport,storeReceipt,run=r
     const v=context.intent.input,packet=frontendStagePacket(v.packetInput,v.runId);let recovery=original(context,'frontend-original-plan.json');
     if(!recovery){let diagnostic=null;const observedRun=async(target,program)=>{const raw=await run(target,program,{captureDiagnostics:true});let parseFailure=false;try{JSON.parse(raw.stdout);}catch{parseFailure=true;}if(raw.uncertain||raw.exitCode!==0||parseFailure)diagnostic=saveDiagnostic(context,storeReceipt,'native-plan',raw,parseFailure);return raw;};
       const result=await requestFrontendPlan({transport,input:v.input},{run:observedRun});if(result.state!=='completed')return {...result,output:diagnostic?{privateDiagnostic:diagnostic}:null};recovery=result.output;record(storeReceipt,context,'frontend-original-plan.json',recovery);}
-    verifyFrontendPlanResult(recovery,v.input);
+    verifyFrontendPlanResult(recovery,v.input,frontendReadinessBinding(packet));
     const intent={format:1,operationId:packet.operationId,planSha256:recovery.planSha256,operationSha256:v.input.operation.sha256};
     const request=frontendExecutionRequest({operationId:packet.operationId,runId:packet.runId,planInput:v.input,planSha256:recovery.planSha256,intentSha256:sha256(encoded(intent))}),requestBytes=Buffer.from(JSON.stringify(request)+'\n'),requestBase64=requestBytes.toString('base64');
     const dispatched=original(context,'frontend-bind-dispatch.json');let binding;
@@ -137,8 +137,9 @@ export function createFrontendBoundRecoveryAdapter({transport,storeReceipt,run=r
   };
   return {input:async c=>expected(c),validate,execute:advance,observe:advance,verify:async(value,context)=>{
     if(value.state!=='completed'){if(value.output?.privateDiagnostic)readEvidenceFile(value.output.privateDiagnostic);return;}
-    need(isDeepStrictEqual(JSON.parse(readEvidenceFile(value.receipt)),value.output),'frontend-bound-recovery-receipt-changed');verifyFrontendPlanResult(value.output,context.intent.input.input);
+    need(isDeepStrictEqual(JSON.parse(readEvidenceFile(value.receipt)),value.output),'frontend-bound-recovery-receipt-changed');
     const request=frontendExecutionRequestSchema.parse(value.output.stagedExecution.request),packet=frontendStagePacket(context.intent.input.packetInput,context.intent.input.runId),requestBytes=Buffer.from(JSON.stringify(request)+'\n');
+    verifyFrontendPlanResult(value.output,context.intent.input.input,frontendReadinessBinding(packet));
     need(value.output.stagedExecution.complete===true&&value.output.stagedExecution.requestSha256===sha256(requestBytes),'frontend-bound-execution-request-changed');
     const current=await invoke(transport,{mode:'bind-observe',packet,requestBase64:requestBytes.toString('base64')},run,context,storeReceipt);need(isDeepStrictEqual(current,value.output.binding),'frontend-original-binding-unavailable');
   }};

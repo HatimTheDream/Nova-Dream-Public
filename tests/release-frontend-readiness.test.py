@@ -30,8 +30,8 @@ m.OLD_OPERATION = '66666666-6666-4666-8666-666666666666'
 m.UI_OPERATION = '77777777-7777-4777-8777-777777777777'
 m.FRONTEND_ID = 'f' * 64
 m.MANIFEST_SHA = m.sha(b'fixture-manifest')
-m.BASE = {'candidateId': 'a' * 64, 'serviceInputsSha256': 'b' * 64, 'apiVersion': 1, 'schemaVersion': 55}
-m.OLD_BASE = {**m.BASE, 'candidateId': 'c' * 64, 'serviceInputsSha256': 'd' * 64}
+m.BASE = {'candidateId': 'a' * 64, 'serviceInputsSha256': 'b' * 64, 'apiVersion': 1, 'schemaVersion': 60}
+m.OLD_BASE = {**m.BASE, 'schemaVersion': 55, 'candidateId': 'c' * 64, 'serviceInputsSha256': 'd' * 64}
 m.BUNDLED = {'id': m.BASE['candidateId'], 'version': '2.7.5', 'buildVersion': '1.0.302', 'source': 'bundled'}
 
 
@@ -177,6 +177,7 @@ class RetirementTests(unittest.TestCase):
                         str(m.STATE / (m.OLD_OPERATION + '.json')): m.encoded(original)}
         self.binding = {'operationId': m.UI_OPERATION, 'runId': '88888888-8888-4888-8888-888888888888',
                         'baseCandidateId': m.BASE['candidateId'], 'serviceInputsSha256': m.BASE['serviceInputsSha256'],
+                        'apiVersion': m.BASE['apiVersion'], 'schemaVersion': m.BASE['schemaVersion'],
                         'workspaceEpoch': self.io.epoch, 'baseVersion': '2.7.5',
                         'worker': {'path': m.WORKER_PATH, 'sha256': m.WORKER_SHA},
                         'config': {'path': m.CONFIG_PATH, 'sha256': m.CONFIG_SHA}}
@@ -374,6 +375,27 @@ class RetirementTests(unittest.TestCase):
             self.adapter.run(plan, intent)
         self.assertEqual(self.count('begin'), 0)
         self.assertIn(str(m.SELECTOR), self.io.files)
+
+    def test_contract_matches_legacy_or_current_service_without_a_default(self):
+        before = dict(self.io.files)
+        for schema in (55, 60):
+            with self.subTest(schema=schema), patch.dict(m.BASE, schemaVersion=schema):
+                operation = m.Retirement(w, {**self.binding, 'schemaVersion': schema},
+                                         self.adapter.source_sha, self.io)
+                result = operation.plan()
+                self.assertTrue(result['retirementRequired'])
+                self.assertEqual(result['health']['base']['schemaVersion'], schema)
+                self.assertEqual(result['controller']['schemaVersion'], schema)
+        for field, invalid in [('schemaVersion', 55), ('schemaVersion', 0), ('schemaVersion', 100001),
+                               ('schemaVersion', True), ('apiVersion', True), ('apiVersion', 2)]:
+            with self.subTest(field=field, invalid=invalid), self.assertRaises(RuntimeError):
+                m.Retirement(w, {**self.binding, field: invalid}, self.adapter.source_sha, self.io).plan()
+        control = self.io.control
+        self.io.control = lambda *args: {**control(*args), 'schemaVersion': 55}
+        with self.assertRaisesRegex(RuntimeError, 'invalid-current-controller-identity'):
+            self.adapter.plan()
+        self.assertEqual(self.io.files, before)
+        self.assertEqual(self.count('begin'), 0)
 
     def test_absent_selector_ready_is_readonly_and_never_admits_lease(self):
         del self.io.files[str(m.SELECTOR)]

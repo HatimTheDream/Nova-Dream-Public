@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { fullHostIdentity, fullPollIdentity } from '../scripts/release-delivery-full-host.mjs';
+import { rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { ReleaseJournal } from '../scripts/release-coordinate.mjs';
 import { ensureDeliverySchema, DELIVERY_PHASES } from '../scripts/release-delivery-journal.mjs';
@@ -391,8 +393,8 @@ test('fixed transport accepts only bounded structured producer refusals on its d
   await assert.rejects(fixedCommand(process.execPath, ['-e', "process.stdout.write('private unstructured details');process.exit(2)"], { acceptJsonFailure: true, maximum: 8192 }), /producer-response-unavailable/);
 });
 test('fixed transport carries configured Git execution directory into the local child process', async () => {
-  const value = await fixedCommand(process.execPath, ['-e', "process.stdout.write(JSON.stringify({git:process.env.GIT_EXEC_PATH,prompt:process.env.GIT_TERMINAL_PROMPT}))"], { gitExecPath: root });
-  assert.deepEqual(JSON.parse(value), { git: root, prompt: '0' });
+  const value = await fixedCommand(process.execPath, ['-e', "process.stdout.write(JSON.stringify({git:process.env.GIT_EXEC_PATH,prompt:process.env.GIT_TERMINAL_PROMPT,noReplace:process.env.GIT_NO_REPLACE_OBJECTS}))"], { gitExecPath: root });
+  assert.deepEqual(JSON.parse(value), { git: root, prompt: '0', noReplace: '1' });
 });
 test('one invocation skips repeated completed hashing during polls but rechecks before the next effect', async t => {
   const f = fixture(t), path = join(root, `poll-retained-${randomUUID()}.json`); writeFileSync(path, 'original');
@@ -454,4 +456,182 @@ test('an explicit publication producer failure remains terminal without complete
   await stepDelivery(f.journal,f.id,g.registry,{clock:()=>f.now+2});
   assert.deepEqual(f.journal.deliveryPhase(f.id,'publication'),originalFailure);
   assert.equal(g.counts['publication:execute'],1);assert.equal(g.counts['publication:observe'],undefined);assert.equal(g.counts['installation:execute'],undefined);
+});
+
+test('already selected CI runs advance immediately once, both original attempts are preserved', async t => {
+  const f = fixture(t);
+  let now = f.now;
+  const waits = [], seen = [];
+  const ci = externalId => ({
+    execute: async () => ({ state: 'running', externalId, reason: 'canonical-ci-original-run-captured', receipt: null, output: null }),
+    observe: async ({intent}) => {
+      assert.equal(intent.externalId, externalId);
+      seen.push(externalId);
+      return {state:'completed',externalId,reason:'canonical-ci-passed',receipt:null,output:{ok:true}};
+    },
+  });
+  const g = syntheticRegistry(f, { 'private-ci':ci('11:1'), 'public-ci':ci('22:2') });
+  const status = await deliver(f.journal, f.id, g.registry, {clock:()=>now,wait:async ms=>{waits.push(ms);now+=ms;}});
+  assert.equal(status.complete,true);
+  assert.deepEqual(waits,[]);
+  assert.deepEqual(seen.sort(),['11:1','22:2']);
+  assert.equal(g.counts['installation:execute'],1);
+});
+
+test('a stalled CI capture or uncertain peer never starts a spin loop', async t => {
+  for (const first of ['running', 'uncertain']) {
+    const f = fixture(t);
+    let now = f.now, count = 0;
+    const waits = [];
+    const pending = state => ({state,externalId:'21:1',reason:'canonical-ci-original-run-captured',receipt:null,output:null});
+    const g = syntheticRegistry(f, { 'public-ci':{
+      execute:async()=>pending(first),
+      observe:async()=> ++count < 3 ? pending('running') :
+        { state:'completed', externalId:'21:1', reason:'canonical-ci-passed', receipt:null, output:{ok:true} }
+    }});
+    const result = await deliver(f.journal, f.id, g.registry, {clock:()=>now, wait:async ms=>{waits.push(ms);now+=ms;}});
+    assert.equal(result.complete,true);
+    assert.deepEqual(waits,[5000,5000]);
+    assert.equal(g.counts['public-ci:execute'],1);
+    assert.equal(g.counts['public-ci:observe'],3);
+    assert.equal(g.counts['publication:execute'],1);
+  }
+});
+
+function fullPollFixture(t) {
+  const f = fixture(t), directory = join(f.journal.directory, 'delivery-evidence');
+  mkdirSync(directory, { recursive: true });
+  const seen = [], active = { state: 'running', launch: false, launches: 0 };
+  const result = () => ({ state: active.state, externalId: f.id, receipt: null,
+    reason: active.state === 'running' ? 'full-maintained-plan-running' : 'fixture-observed',
+    output: active.state === 'completed' ? { done: true } : null });
+  const { registry, counts } = syntheticRegistry(f, {
+    route: { execute: async () => ({ state: 'completed', externalId: f.id, reason: 'fixture-full-route', receipt: null, output: { route: 'full' } }) },
+    capacity: {
+      execute: async ({ intent }) => {
+        active.key = intent.key;
+        const stage = join(directory, intent.key + '-full-stage-dispatch.json');
+        const plan = join(directory, intent.key + '-full-plan-dispatch.json');
+        active.plan = plan;
+        writeFileSync(stage, JSON.stringify({ leaseId: fullHostIdentity(intent.key, 'lease'), automaticReplayPermitted: false }));
+        writeFileSync(plan, JSON.stringify({ planId: fullHostIdentity(intent.key, 'plan'), valuesSha256: digest('values') }));
+        t.after(() => { for (const path of [stage, plan]) rmSync(path, { force: true }); });
+        return result();
+      },
+      observe: async context => {
+        if (active.launch) { await context.beforeNewEffect(); active.launches++; }
+        return result();
+      },
+    },
+    recovery: { execute: async () => { seen.push('effect'); return { state: 'uncertain', receipt: null, externalId: f.id, reason: 'fixture-hold', output: null }; } },
+  });
+  registry.fullPollIdentity = fullPollIdentity;
+  registry.phasePreflight = async (phase, _descriptor, _prior, options) => {
+    if (phase === 'package') seen.push(options.repeatedFullPoll ? 'poll' : 'fresh');
+    return [];
+  };
+  const scope = new Map();
+  let now = f.now;
+  const step = (verificationScope = scope) => stepDelivery(f.journal, f.id, registry, { verificationScope, clock: () => ++now });
+  return { ...f, seen, active, counts, step, tick: () => ++now };
+}
+
+test('a repeated full poll avoids duplicate package probes only for that job and rechecks before the next effect', async t => {
+  const f = fullPollFixture(t);
+  await f.step();
+  f.seen.length = 0;
+  await f.step();
+  await f.step();
+  f.active.state = 'completed';
+  await f.step();
+  assert.deepEqual(f.seen, ['poll', 'poll', 'poll', 'fresh', 'effect']);
+  assert.equal(f.counts['capacity:execute'], 1);
+  assert.equal(f.counts['capacity:observe'], 3);
+});
+
+test('a new invocation, changed validation, changed dispatch or uncertainty require fresh package probes', async t => {
+  const f = fullPollFixture(t);
+  await f.step();
+  f.seen.length = 0;
+  f.journal.recordDeliveryRevalidation(f.id, 'package', { state: 'passed', reason: 'fixture-reverified' }, f.tick());
+  await f.step();
+  writeFileSync(f.active.plan, JSON.stringify({ planId: fullHostIdentity(f.active.key, 'plan'), valuesSha256: digest('other') }));
+  await f.step();
+  f.active.state = 'uncertain';
+  await f.step();
+  f.active.state = 'running';
+  await f.step();
+  await f.step(new Map());
+  assert.deepEqual(f.seen, ['fresh', 'fresh', 'poll', 'fresh', 'fresh']);
+});
+
+test('lost original dispatch after running and an uncertain poll cannot authorize another launch', async t => {
+  const f = fullPollFixture(t);
+  await f.step();
+  f.active.state = 'uncertain';
+  await f.step();
+  rmSync(f.active.plan);
+  f.active.launch = true;
+  assert.equal((await f.step()).acceptanceGap, 'running-job-cannot-redispatch');
+  assert.equal((await f.step(new Map())).acceptanceGap, 'running-job-cannot-redispatch');
+  assert.equal(f.active.launches, 0);
+  assert.equal(f.counts['recovery:execute'], undefined);
+});
+
+test('full rehearsal and installation poll identities require an exact running original job', t => {
+  const f = fixture(t);
+  const intent = { key: randomUUID(), phase: 'recovery', state: 'running', externalId: f.id };
+  const read = () => fullPollIdentity({ ...f, intent });
+  assert.equal(read(), null);
+  const directory = join(f.journal.directory, 'delivery-evidence');
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, intent.key + '-full-rehearsal-dispatch.json');
+  t.after(() => rmSync(path, { force: true }));
+  const receipt = { executionId: fullHostIdentity(intent.key, 'execute'), valuesSha256: digest('bytes'),
+    readiness: { ok: true }, readinessSha256: digest('{"ok":true}\n') };
+  writeFileSync(path, JSON.stringify(receipt));
+  assert.match(read(), /^[a-f0-9]{64}$/);
+  writeFileSync(path, JSON.stringify({ ...receipt, readiness: { ok: false } }));
+  assert.equal(read(), null);
+  intent.phase = 'installation';
+  const child = { id: randomUUID(), idempotencyKey: randomUUID(), externalJobId: f.id, state: 'running', inputSha256: digest('install') };
+  f.journal.intent = () => child;
+  const original = read();
+  assert.match(original, /^[a-f0-9]{64}$/);
+  child.idempotencyKey = randomUUID();
+  assert.notEqual(read(), original);
+  child.externalJobId = randomUUID();
+  assert.equal(read(), null);
+  child.externalJobId = f.id;
+  child.state = 'uncertain';
+  assert.equal(read(), null);
+});
+
+test('an uncertain first dispatch blocks repeating its child, without blocking the next distinct child', async t => {
+  for (const [phase, reason, child, refused] of [
+    ['capacity', 'full-original-stage-unsettled', 'stage', true],
+    ['capacity', 'full-original-stage-unsettled', 'plan', false],
+    ['capacity', 'full-original-plan-unsettled', 'plan', true],
+    ['capacity', 'full-original-plan-dispatch-unsettled', 'plan', true],
+    ['recovery', 'full-original-rehearsal-unsettled', 'rehearsal', true],
+    ['recovery', 'full-original-rehearsal-dispatch-unsettled', 'rehearsal', true],
+    ['recovery', 'full-original-completion-unavailable', 'rehearsal', true],
+  ]) {
+    const f = fixture(t);
+    const uncertain = () => ({ state: 'uncertain', externalId: f.id, receipt: null, reason, output: null });
+    let dispatched = 0;
+    const { registry } = syntheticRegistry(f, {
+      route: { execute: async () => ({ state: 'completed', externalId: f.id, reason: 'fixture-full-route', receipt: null, output: { route: 'full' } }) },
+      [phase]: { execute: uncertain, observe: async context => {
+        await context.beforeNewEffect(child);
+        dispatched++;
+        return uncertain();
+      } },
+    });
+    const step = () => stepDelivery(f.journal, f.id, registry, { clock: () => f.now });
+    await step();
+    const result = await step();
+    assert.equal(result.acceptanceGap, refused ? 'running-job-cannot-redispatch' : null, reason + ' ' + child);
+    assert.equal(dispatched, refused ? 0 : 1);
+  }
 });

@@ -9,7 +9,22 @@ const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArr
 const encoded=v=>Buffer.from(canonical(v)+'\n');
 const source=()=>readFileSync(new URL('release-frontend-readiness.py',import.meta.url));
 export const frontendReadinessIdentity=()=>sha256(source());
-export function frontendReadinessBinding(packet){return Object.fromEntries(['operationId','runId','baseCandidateId','serviceInputsSha256','workspaceEpoch','baseVersion','worker','config'].map(k=>[k,packet[k]]));}
+// The signed package supplies the expected service contract. Health and the
+// controller must both corroborate it, even when replacing an obsolete selector.
+export function frontendReadinessBinding(packet) {
+  const file = packet.files?.['frontend.json'];
+  need(typeof file?.base64 === 'string' && file.base64.length <= 175000, 'frontend-readiness-manifest-required');
+  const raw = Buffer.from(file.base64, 'base64');
+  need(raw.length === file.bytes && raw.length <= 128 * 1024 && raw.toString('base64') === file.base64
+    && sha256(raw) === file.sha256, 'frontend-readiness-manifest-changed');
+  const { base } = JSON.parse(raw);
+  const { operationId, runId, baseCandidateId, serviceInputsSha256, workspaceEpoch, baseVersion, worker, config } = packet;
+  need(base?.candidateId === baseCandidateId && base.serviceInputsSha256 === serviceInputsSha256
+    && base.apiVersion === 1 && Number.isSafeInteger(base.schemaVersion) && base.schemaVersion > 0 && base.schemaVersion <= 100000,
+    'frontend-readiness-signed-base-changed');
+  return { operationId, runId, baseCandidateId, serviceInputsSha256, apiVersion: base.apiVersion,
+    schemaVersion: base.schemaVersion, workspaceEpoch, baseVersion, worker, config };
+}
 export function buildFrontendReadinessProgram(value){
   need(['readiness-plan','readiness-execute','readiness-observe'].includes(value.mode),'frontend-readiness-mode-invalid');
   const bytes=source(),wire=Buffer.from(JSON.stringify({sourceBase64:bytes.toString('base64'),sourceSha256:sha256(bytes),value})).toString('base64');
@@ -17,10 +32,17 @@ export function buildFrontendReadinessProgram(value){
 }
 export function verifyFrontendReadinessPlan(plan,binding){
   need(plan?.format===1&&plan.readOnly===true&&isDeepStrictEqual(plan.binding,binding),'frontend-readiness-plan-binding-changed');
-  need(plan.health?.base?.candidateId===binding.baseCandidateId&&plan.health.base.serviceInputsSha256===binding.serviceInputsSha256&&plan.health.epoch===binding.workspaceEpoch,'frontend-readiness-service-changed');
+  const { baseCandidateId: candidateId, serviceInputsSha256, apiVersion, schemaVersion } = binding;
+  const base = { candidateId, serviceInputsSha256, apiVersion, schemaVersion };
+  need(apiVersion === 1 && Number.isSafeInteger(schemaVersion) && schemaVersion > 0 && schemaVersion <= 100000
+    && isDeepStrictEqual(plan.health?.base, base) && plan.health.epoch === binding.workspaceEpoch,
+    'frontend-readiness-service-changed');
   if(plan.retirementRequired===false){
     need(plan.kind==='frontend-readiness-plan'&&plan.ready===true&&plan.operationId===binding.operationId&&plan.runId===binding.runId&&plan.sourceSha256===frontendReadinessIdentity()&&plan.health.frontend?.blocked!==true,'frontend-ready-proof-changed');
   }else{
+    need(Object.entries(base).every(([key, value]) => plan.controller?.[key] === value)
+      && plan.controller.epoch === binding.workspaceEpoch && plan.controller.active === false,
+      'frontend-readiness-controller-changed');
     need(Array.isArray(plan.selectorIdentity)&&plan.selectorIdentity.length===8
       &&plan.selectorIdentity.every(value=>typeof value==='string'&&/^(?:0|-?[1-9]\d{0,19})$/.test(value)),
       'frontend-retirement-selector-identity-not-lossless');

@@ -24,7 +24,7 @@ import { createAssistantHostTransport } from './release-delivery-assistant-trans
 import { createFullAssistantHostTransport } from './release-delivery-assistant-full.mjs';
 import { createFullInstalledIdentityObserver } from './release-delivery-installed-identity.mjs';
 import { createFullInstallationAdmission } from './release-delivery-install-admission.mjs';
-import { fullHostOptionsSchema, FULL_HELPERS, fullHelpersForBinding, createFullCapacityAdapter, createFullRehearsalAdapter, collectFullOnlineCapacity, fullFactsSpec, buildFullHostProgram, verifyFullFacts } from './release-delivery-full-host.mjs';
+import { fullPollIdentity, fullHostOptionsSchema, FULL_HELPERS, fullHelpersForBinding, createFullCapacityAdapter, createFullRehearsalAdapter, collectFullOnlineCapacity, fullFactsSpec, buildFullHostProgram, verifyFullFacts } from './release-delivery-full-host.mjs';
 import { createFullPublicationAdapter,planFullPublicationContinuation,verifyFullPublicationContinuationPlan } from './release-delivery-full-publication.mjs';
 import { verifyFullProtectedAssets } from './release-delivery-full-prestage.mjs';
 import { runtimeAdmissionCapability } from './release-delivery-runtime-qualification.mjs';
@@ -71,7 +71,7 @@ export async function fixedCommand(executable, args, { cwd, maximum = 8 * 1024 *
   need(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600000, 'invalid-producer-timeout');
   try {
     const result = await executeFile(executable, args, { cwd, encoding: binary ? 'buffer' : 'utf8', shell: false, windowsHide: true,
-      timeout: timeoutMs, maxBuffer: maximum, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...(gitExecPath ? { GIT_EXEC_PATH: gitExecPath } : {}) } });
+      timeout: timeoutMs, maxBuffer: maximum, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1', GCM_INTERACTIVE: 'never', ...(gitExecPath ? { GIT_EXEC_PATH: gitExecPath } : {}) } });
     return result.stdout;
   } catch (error) {
     if (acceptJsonFailure && !error.killed && error.code === 2 && typeof error.stdout === 'string' && Buffer.byteLength(error.stdout) <= maximum) {
@@ -92,7 +92,7 @@ function targetInput(descriptor) {
 }
 export function deliveryAdapterSourceFiles() {
   // Include implementation and all directly delegated authority/validation code.
-  const files = ['release-delivery-adapters.mjs', 'release-delivery-ci-adapter.mjs', 'release-delivery-ci.py', 'release-ci-primitives.py', 'release-delivery-install.mjs', 'release-delivery-artifact-adapter.mjs', 'release-delivery-artifacts.py', 'release-artifact-primitives.py',
+  const files = ['release-delivery-adapters.mjs', 'release-source-comparison.mjs', 'release-delivery-ci-adapter.mjs', 'release-delivery-ci.py', 'release-ci-primitives.py', 'release-delivery-install.mjs', 'release-delivery-artifact-adapter.mjs', 'release-delivery-artifacts.py', 'release-artifact-primitives.py',
     'release-delivery-package.mjs', 'release-delivery-full.mjs', 'release-delivery-dependencies.mjs', 'release-verification-pass.mjs', 'release-observation-clock.mjs', 'release-delivery-dependency-transport.mjs', 'release-delivery-dependency-correction.mjs', 'release-dependency-local-worker.py', 'release-dependency-metadata-successor.py', 'release-delivery-runtime-qualification.mjs', 'release-runtime-qualification.py', 'release-delivery-runtime-retained.mjs', 'release-runtime-retained-proof.py', 'release-delivery-host-preflight.mjs', 'full-host-primitives/preflight.py', 'release-runtime-artifact.mjs', 'update-bundle.mjs', 'update-manifest.mjs', 'frontend-package.mjs', 'frontend-contract.mjs', 'candidate.mjs',
     'release-delivery-frontend.mjs', 'release-delivery-frontend.py', 'release-frontend-publication-primitives.py', 'release-frontend-github-primitives.py',
     'release-delivery-frontend-stage.mjs', 'release-frontend-stage.py', 'release-delivery-frontend-plan.mjs', 'release-frontend-plan.py', 'release-delivery-frontend-executor.mjs', 'release-frontend-executor.py', 'release-delivery-frontend-refresh.mjs', 'release-frontend-refresh.py',
@@ -331,6 +331,7 @@ export function createDeliveryRegistry({ command = fixedCommand, run = runInstal
     },
     preflight: async descriptor => { const { target } = targetInput(descriptor); return [...(target.sourceTools ? [] : ['source-toolchain-not-configured']), ...(target.artifactTools ? [] : ['artifact-toolchain-not-configured']),
       ...(target.bases ? [] : ['verified-base-candidates-not-configured']),...await runtimeGaps(descriptor,target)]; },
+    fullPollIdentity,
     phasePreflight: async (phase,descriptor,prior,context={}) => {
       const {target}=targetInput(descriptor),gaps=deliveryPhaseIntegrationGaps(phase,target,prior);
       if(phase==='package')ordinaryWindowQualification(descriptor,target,prior.route);
@@ -343,6 +344,9 @@ export function createDeliveryRegistry({ command = fixedCommand, run = runInstal
       if(gaps.length||phase!=='package'||prior.route?.route!=='full')return gaps;
       const correction=context.dependencyCorrection??correctionForPhase(context.journal,descriptor.operation.id);
       const effective=correctedDependencyTarget(target,descriptor,prior,correction);
+      // Duplicate startup and directory probes are read-only. The observer
+      // still verifies the active host job, with a fresh sweep before effects.
+      if (context.repeatedFullPoll === true) return [];
       const sourceGaps=await sourceCapabilityGaps(descriptor,effective,prior,context);
       return sourceGaps.length?sourceGaps:fullHostPrerequisiteGaps({transport:target.transport,options:target.full.host,run});
     },

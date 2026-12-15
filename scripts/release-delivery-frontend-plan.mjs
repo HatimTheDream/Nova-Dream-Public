@@ -43,7 +43,7 @@ export function buildFrontendPlanProgram(raw) {
   const helper=source(),payload=Buffer.from(JSON.stringify({input,helper:helper.toString('base64'),sha256:sha256(helper)})).toString('base64');
   return `import base64,hashlib,json\nv=json.loads(base64.b64decode('${payload}',validate=True))\ns=base64.b64decode(v['helper'],validate=True)\nassert hashlib.sha256(s).hexdigest()==v['sha256']\nn={'__name__':'nova_frontend_plan'}\nexec(compile(s,'verified-frontend-plan','exec'),n)\nprint(json.dumps(n['plan'](v['input']),separators=(',',':')))\n`;
 }
-export function verifyFrontendPlanResult(value,input) {
+export function verifyFrontendPlanResult(value,input,expectedBase) {
   frontendPlanInputSchema.parse(input);verifyFrontendWorkerInstallation(input);
   need(value?.format===1&&value.kind==='nova-maintained-frontend-plan'&&value.operationId===input.operationId
     &&value.workerSha256===input.worker.sha256&&value.readOnly===true&&value.capacityQualified===false&&value.effectDispatchQualified===false,'frontend-plan-producer-changed');
@@ -53,6 +53,10 @@ export function verifyFrontendPlanResult(value,input) {
   need(p.format===1&&p.operationId===input.operationId&&p.operationSha256===input.operation.sha256&&p.configSha256===input.config.sha256
     &&p.manifestSha256===input.assets.manifest.sha256&&p.signatureSha256===input.assets.signature.sha256&&p.archiveSha256===input.assets.archive.sha256&&p.frontendId===input.frontendId,'frontend-plan-binding-changed');
   for(const name of ['live','health'])need(p[name]?.candidateId===input.baseCandidateId&&p[name].serviceInputsSha256===input.serviceInputsSha256&&p[name].epoch===input.workspaceEpoch,'frontend-plan-service-changed');
+  need(p.live.apiVersion === 1 && p.health.apiVersion === 1 && Number.isSafeInteger(p.live.schemaVersion)
+    && p.live.schemaVersion > 0 && p.live.schemaVersion <= 100000 && p.health.schemaVersion === p.live.schemaVersion
+    && (!expectedBase || (p.live.apiVersion === expectedBase.apiVersion && p.live.schemaVersion === expectedBase.schemaVersion)),
+    'frontend-plan-compatibility-changed');
   need(p.health.processIdentity===input.processIdentity&&p.live.active===false&&isDeepStrictEqual(p.priorRecovery?.base,{candidateId:input.baseCandidateId,serviceInputsSha256:input.serviceInputsSha256,apiVersion:p.health.apiVersion,schemaVersion:p.health.schemaVersion}),'frontend-plan-process-or-recovery-changed');
   return bytes;
 }

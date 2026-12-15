@@ -137,12 +137,52 @@ def download_zip(prefix, artifact_id, token):
         raise RuntimeError('Unauthenticated artifact byte download failed.') from None
 
 
+def committed_blobs(command, commit, names):
+    """Fetch raw Git blobs together, binding every path, size and object ID.
+
+    A batch must have exactly the entries in the frozen tree. No checkout
+    filters, platform newline conversion or mutable working files are used.
+    """
+    require(re.fullmatch('[a-f0-9]{40}', commit) and names and len(set(names)) == len(names),
+            'invalid-frozen-source-list')
+    listed = command('ls-tree', '--full-tree', '-r', '-z', '-l', commit, '--', *names).split(b'\0')
+    require(len(listed) == len(names) + 1 and listed.pop() == b'', 'incomplete-frozen-tree')
+    tree = {}
+    for row in listed:
+        fields, tab, raw_name = row.partition(b'\t')
+        name = raw_name.decode('utf-8')
+        parts = fields.split()
+        require(tab and name in names and name not in tree and len(parts) == 4
+                and parts[0] in (b'100644', b'100755') and parts[1] == b'blob'
+                and re.fullmatch(rb'[0-9a-f]{40}', parts[2]) and re.fullmatch(rb'[0-9]{1,8}', parts[3]),
+                'unexpected-frozen-tree-entry')
+        tree[name] = parts[2], int(parts[3])
+    require(sum(size + 64 for _, size in tree.values()) <= 16 * 1024**2, 'frozen-source-batch-oversized')
+    request = b''.join(tree[name][0] + b'\n' for name in names)
+    stream = io.BytesIO(command('cat-file', '--batch', input_bytes=request))
+    result = {}
+    for name in names:
+        oid, size = tree[name]
+        header = b'blob ' + str(size).encode('ascii')
+        require(stream.readline(128) == oid + b' ' + header + b'\n', 'frozen-source-header-changed')
+        raw = stream.read(size)
+        require(len(raw) == size and stream.read(1) == b'\n', 'frozen-source-batch-truncated')
+        # Git's object ID identifies the blob. The independent SHA-256 release
+        # binding below is still computed over every byte of every file.
+        git_id = hashlib.sha1(header + b'\0' + raw, usedforsecurity=False).hexdigest().encode('ascii')
+        require(git_id == oid, 'frozen-git-blob-changed')
+        result[name] = raw
+    require(not stream.read(1), 'frozen-source-batch-trailing-data')
+    return result
+
+
 def frozen_source(repo, commit, git, *, checkout=None, output_root=None, committed_only=False, private_release=False):
     folder, prefix, workflow, _ = REPOS[repo]
     checkout = pathlib.Path(checkout) if checkout is not None else WORKSPACE / '.local-development' / folder
     require(checkout.resolve(strict=True) == checkout, 'Frozen checkout was redirected.')
-    def command(*arguments):
-        result = subprocess.run([str(git), *arguments], cwd=checkout, stdout=subprocess.PIPE,
+    def command(*arguments, input_bytes=None):
+        result = subprocess.run([str(git), '--no-replace-objects', *arguments], input=input_bytes,
+                                cwd=checkout, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, timeout=30, check=False)
         require(result.returncode == 0 and len(result.stdout) <= 16 * 1024 ** 2
                 and len(result.stderr) <= 65536, 'Frozen Git source check failed.')
@@ -175,13 +215,12 @@ def frozen_source(repo, commit, git, *, checkout=None, output_root=None, committ
     if private_release:
         require(repo == 'Nova-Dream', 'private-release-source-repository')
         paths.extend((PRIVATE_PRODUCER, PRIVATE_PRIMITIVES))
-    bound, blobs = {}, {}
-    for relative in paths:
-        name = prefix + '/' + relative if prefix else relative
-        raw = command('show', commit + ':' + name)
-        bound[relative] = {'path': name, 'sha256': sha(raw)}
-        blobs[relative] = raw
-    raw = command('show', commit + ':' + workflow)
+    filenames = {path: prefix + '/' + path if prefix else path for path in paths}
+    contents = committed_blobs(command, commit, [*filenames.values(), workflow])
+    require(json.loads(contents[package_path]) == package, 'frozen-package-changed')
+    blobs = {path: contents[name] for path, name in filenames.items()}
+    bound = {path: {'path': name, 'sha256': sha(blobs[path])} for path, name in filenames.items()}
+    raw = contents[workflow]
     bound['workflow'] = {'path': workflow, 'sha256': sha(raw)}
     # Always execute/import exact frozen Git bytes, independent of Windows autocrlf.
     # This immutable local source copy contains no build, credentials or saved data.

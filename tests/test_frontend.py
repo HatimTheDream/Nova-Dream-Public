@@ -709,7 +709,61 @@ class SelectionTests(unittest.TestCase):
 NODE = os.environ.get('NODE_BINARY') or shutil.which('node')
 
 
+def sign_fixture_manifest(public, raw):
+    """The private key exists only inside a one-shot Node process."""
+    program = """
+        const crypto = require('node:crypto'), fs = require('node:fs');
+        const pair = crypto.generateKeyPairSync('ed25519');
+        fs.writeFileSync(process.argv[1], pair.publicKey.export({type:'spki',format:'pem'}));
+        process.stdout.write(crypto.sign(null, fs.readFileSync(0), pair.privateKey));
+    """
+    return subprocess.run([NODE, '-e', program, str(public)], input=raw,
+                          capture_output=True, check=True, timeout=10).stdout
+
+
 class CryptoTests(unittest.TestCase):
+    @unittest.skipUnless(NODE, 'Node is required for a signed interface switch.')
+    def test_signed_schema60_switch_and_rollback_preserve_the_same_service(self):
+        node = pathlib.Path(NODE).resolve()
+
+        class SignedFixtureIO(FixtureIO):
+            verify_signature = frontend.FileIO.verify_signature
+
+            def read(self, path, maximum, private=False):
+                if pathlib.Path(path) == node:
+                    frontend.require(node.stat().st_size <= maximum, 'Node binary too large.')
+                    return node.read_bytes()
+                return super().read(path, maximum, private)
+
+        with tempfile.TemporaryDirectory() as directory:
+            f = Fixture(directory)
+            f.value['base']['schemaVersion'] = 60
+            f.io = SignedFixtureIO(f)
+            original_process, original_epoch = f.io.service_id, f.io.epoch
+            manifest_raw = frontend.encoded(f.value)
+            (f.root / 'manifest.json').write_bytes(manifest_raw)
+            public = f.root / 'test-public.pem'
+            signature = sign_fixture_manifest(public, manifest_raw)
+            f.config.update(nodeBinary=str(node), nodeSha256=frontend.sha(node.read_bytes()),
+                            publicKeyFile=str(public), publicKeySha256=frontend.sha(public.read_bytes()))
+            (f.root / 'config.json').write_bytes(frontend.encoded(f.config))
+            saved = f.root / 'draft.txt'
+            saved.write_bytes(b'unsaved fixture draft')
+            with self.assertRaisesRegex(RuntimeError, 'signature did not verify'):
+                f.plan()
+            self.assertEqual(f.calls('begin'), 0)
+            (f.root / 'manifest.sig').write_bytes(signature)
+            f.plan()
+            self.assertEqual(f.execute()['outcome'], 'selected')
+            self.assertEqual(f.io.get('health')['frontend']['id'], f.value['frontendId'])
+            f.rollback(f.operation_id)
+            f.plan()
+            self.assertEqual(f.execute()['outcome'], 'restored')
+            self.assertEqual(f.io.get('health')['frontend']['source'], 'bundled')
+            self.assertEqual((f.io.service_id, f.io.epoch), (original_process, original_epoch))
+            self.assertEqual((f.calls('begin'), f.calls('end')), (2, 2))
+            self.assertEqual(saved.read_bytes(), b'unsaved fixture draft')
+
     @unittest.skipUnless(NODE, 'A reviewed Node22 executable is needed for producer compatibility.')
     def test_actual_producer_regular_ustar_matches_worker(self):
         files = {'index.html': b'<html></html>', '.vite/manifest.json': b'{}',
@@ -728,9 +782,7 @@ class CryptoTests(unittest.TestCase):
             value, _ = manifest()
             raw = frontend.encoded(value)
             public = root / 'release.pem'
-            program = "const c=require('node:crypto'),fs=require('node:fs');const {privateKey,publicKey}=c.generateKeyPairSync('ed25519');fs.writeFileSync(process.argv[1],publicKey.export({type:'spki',format:'pem'}));process.stdout.write(c.sign(null,Buffer.from(process.argv[2],'hex'),privateKey).toString('hex'));"
-            generated = subprocess.run([NODE, '-e', program, str(public), raw.hex()], capture_output=True, check=True, timeout=10)
-            signature = bytes.fromhex(generated.stdout.decode())
+            signature = sign_fixture_manifest(public, raw)
 
             class SignatureIO(frontend.FileIO):
                 def read(self, path, maximum, private=False):

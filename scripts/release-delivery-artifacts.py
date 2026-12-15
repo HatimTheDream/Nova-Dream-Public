@@ -82,8 +82,53 @@ def validate_receipts(request, side, source_hashes, output):
     return receipt, metadata
 
 
+def prepared_pair(request):
+    """A bounded source of bytes only. Never reuse a CI decision or a worker directory."""
+    ref = request['preparedArtifacts']
+    document = json.loads(read_ref(ref, 2 * 1024**2))
+    root = P(ref['path']).parent
+    need(document.get('format') == 1 and document.get('kind') == 'nova-delivery-authenticated-artifacts'
+         and document.get('authenticatedGithubCollection') is True and document.get('rebuilt') is False
+         and document.get('deliveryQualification') is False and set(document['repositories']) == {'private', 'public'}
+         and root.name == 'delivery-artifacts-' + document['key'] and P(ref['path']).name == 'result.json'
+         and root != P(request['outputDirectory']), 'prepared-artifact-receipt-changed')
+    for side, previous in document['repositories'].items():
+        selected = request['ci'][side]
+        need(previous['repository'] == request['sources'][side]['repository']
+             and previous['sourceCommit'] == request['sources'][side]['commit'] == selected['sourceCommit']
+             and all(C.positive(previous.get(k)) and previous[k] == selected[k] for k in ('runId', 'runAttempt'))
+             and P(previous['zip']['path']) == root / side / 'artifact.zip' and C.hex_digest(previous['zip']['sha256']),
+             'prepared-artifact-source-changed')
+    return document['repositories']
+
+
+def prepared_archive(previous, bound, artifact, *, release=None):
+    """Fresh Git objects and live authenticated API records must identify this exact ZIP."""
+    need(previous['sourceHashes'] == bound and C.positive(artifact['id'])
+         and artifact.get('digest') == 'sha256:' + previous['zip']['sha256'],
+         'prepared-artifact-digest-or-tools-changed')
+    if release is not None:
+        transport = previous['transport']
+        need(transport['kind'] == 'private-release-asset' and transport['authenticatedDownloadVerified'] is True
+             and transport['releaseId'] == release['release']['id']
+             and transport['releaseAssetId'] == previous['releaseAssetId'] == artifact['id']
+             and transport['assetApiDigest'] == artifact['digest'] and transport['assetName'] == artifact['name']
+             and transport['transportAssetId'] == release['assets']['transport']['id']
+             and transport['qualityJobId'] == release['qualityJob']['id']
+             and transport['producerJobId'] == release['producerJob']['id'],
+             'prepared-private-asset-changed')
+        size, maximum = artifact['size'], C.PRIVATE_ZIP_MAXIMUM
+    else:
+        need(previous.get('artifactId') == artifact['id'] and 'releaseAssetId' not in previous,
+             'prepared-public-asset-changed')
+        size, maximum = artifact['size_in_bytes'], C.MAXIMUM
+    raw = read_ref(previous['zip'], maximum)
+    need(len(raw) == size, 'prepared-artifact-size-changed')
+    return raw
+
+
 def collect(request, *, observe=False, token_provider=credentials):
-    need(set(request) == {'format', 'operationId', 'key', 'inputSha256', 'version', 'buildVersion', 'sources', 'ci', 'tools', 'outputDirectory', 'helperHashes'}, 'artifact-request-fields')
+    need(set(request) - {'preparedArtifacts'} == {'format', 'operationId', 'key', 'inputSha256', 'version', 'buildVersion', 'sources', 'ci', 'tools', 'outputDirectory', 'helperHashes'}, 'artifact-request-fields')
     need(request['format'] == 1 and set(request['sources']) == set(request['ci']) == {'private', 'public'}, 'artifact-request-format')
     need(re.fullmatch('[0-9a-f-]{36}', request['key']) and re.fullmatch('[0-9a-f-]{36}', request['operationId']) and C.hex_digest(request['inputSha256']), 'artifact-operation-identity')
     for name in ('release-delivery-artifacts.py', 'release-artifact-primitives.py'):
@@ -115,6 +160,9 @@ def collect(request, *, observe=False, token_provider=credentials):
         need(ci.get('transport', 'actions-artifact') in ('actions-artifact', 'private-release-asset')
              and (ci.get('transport') != 'private-release-asset' or side == 'private'), 'artifact-transport-selection')
         need(ci.get('transport') != 'private-release-asset' or C.positive(ci.get('releaseId')), 'artifact-ci-release-binding')
+    # A completed collection owns its copies. Observation never reopens an
+    # external preparation directory or contacts GitHub after a lost response.
+    prepared = prepared_pair(request) if not observe and 'preparedArtifacts' in request else None
     token = None if observe else token_provider(git)
 
     def prepare_repository(side, repo):
@@ -135,7 +183,9 @@ def collect(request, *, observe=False, token_provider=credentials):
                 snapshot = intent['releaseTransport']; artifact = snapshot['assets']['archive']
             else:
                 artifact = intent['artifact']
-            raw = (output / 'artifact.zip').read_bytes()
+            owned = completed['repositories'][side]['zip']
+            need(P(owned['path']) == output / 'artifact.zip', 'original-artifact-zip-path-changed')
+            raw = read_ref(owned, C.PRIVATE_ZIP_MAXIMUM if private_release else C.MAXIMUM)
         elif private_release:
             snapshot = C.exact_private_release(selected, request['version'], token)
             need(snapshot['release']['id'] == ci['releaseId'], 'artifact-ci-release-changed')
@@ -146,18 +196,24 @@ def collect(request, *, observe=False, token_provider=credentials):
             transport_raw = C.download_release_asset(snapshot['assets']['transport'], token, C.PRIVATE_TRANSPORT_MAXIMUM)
             C.write_private(output / 'transport.json', transport_raw)
             C.validate_private_transport(transport_raw, snapshot, bound, selected, request['version'])
-            raw = C.download_release_asset(artifact, token, C.PRIVATE_ZIP_MAXIMUM)
+            raw = (prepared_archive(prepared[side], bound, artifact, release=snapshot) if prepared
+                   else C.download_release_asset(artifact, token, C.PRIVATE_ZIP_MAXIMUM))
             C.write_private(output / 'artifact.zip', raw); C.extract_zip(raw, output, maximum=C.PRIVATE_ZIP_MAXIMUM)
         else:
             prefix, run, job, steps, artifact = C.exact_run(repo, selected, token)
             output.mkdir(mode=0o700)
             C.write_json(output / 'collection-intent.json', {'format': 1, 'key': request['key'], 'selected': selected, 'artifact': artifact,
                           'workflowId': run['workflow_id'], 'jobId': job['id'], 'requiredSteps': steps})
-            raw = C.download_zip(prefix, artifact['id'], token)
+            raw = (prepared_archive(prepared[side], bound, artifact) if prepared
+                   else C.download_zip(prefix, artifact['id'], token))
             need(len(raw) == artifact['size_in_bytes'] and (artifact.get('digest') is None or artifact['digest'] == 'sha256:' + C.sha(raw)), 'artifact-download-corrupt')
             C.write_private(output / 'artifact.zip', raw); C.extract_zip(raw, output)
+        # Preflight reuse always requires a digest, including after a lost
+        # response. Only a direct download may retain legacy optional metadata.
+        digest = artifact.get('digest')
         need(len(raw) == artifact['size' if private_release else 'size_in_bytes']
-             and (artifact.get('digest') is None or artifact['digest'] == 'sha256:' + C.sha(raw)), 'artifact-retained-zip-corrupt')
+             and ((digest is None and 'preparedArtifacts' not in request) or digest == 'sha256:' + C.sha(raw)),
+             'artifact-retained-zip-corrupt')
         if private_release:
             need(snapshot['release']['id'] == ci['releaseId'], 'artifact-ci-release-changed')
             need(len(raw) <= C.PRIVATE_ZIP_MAXIMUM and (output / 'app.tgz').stat().st_size <= C.PRIVATE_ZIP_MAXIMUM,
@@ -197,6 +253,8 @@ def collect(request, *, observe=False, token_provider=credentials):
         raise next((error for error in errors if failure_result(error)['state'] == 'uncertain'), errors[0])
     value = {'format': 1, 'kind': 'nova-delivery-authenticated-artifacts', 'key': request['key'], 'operationId': request['operationId'], 'inputSha256': request['inputSha256'],
              'repositories': results, 'authenticatedGithubCollection': True, 'rebuilt': False, 'deliveryQualification': False}
+    if 'preparedArtifacts' in request:
+        value['preparedArtifactsSha256'] = request['preparedArtifacts']['sha256']
     if observe:
         need(value == completed, 'retained-artifact-result-changed')
     else:

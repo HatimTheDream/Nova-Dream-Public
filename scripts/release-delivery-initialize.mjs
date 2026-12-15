@@ -11,6 +11,7 @@ import {validateJournalDirectory} from './release-coordinate.mjs';
 import {deliveryDescriptorSchema} from './release-delivery-journal.mjs';
 import {deliveryTargetSchema,deliveryAdapterIdentity,deliveryAdapterSourceFiles,deliveryTargetIdentity,validateSourceTools,fixedCommand} from './release-delivery-adapters.mjs';
 import {verifyCandidate} from './candidate.mjs';
+import {compareDeliverySources, readBothEditions} from './release-source-comparison.mjs';
 import {verifyRetainedCandidate} from './release-delivery-package.mjs';
 import {frontendRegular,validateFrontendManifest} from './frontend-contract.mjs';
 import {loadSelectedFeedContract} from './release-delivery-full.mjs';
@@ -36,8 +37,9 @@ const path=z.string().min(1).max(4096).refine(v=>isAbsolute(v)&&!v.includes('\0'
 const ref=z.object({path,sha256:hash}).strict();
 const source=z.object({root:path,repository:z.string(),branch:z.literal('main')}).strict();
 export const deliveryStartInputSchema=z.object({format:z.literal(1),operationId:z.uuid(),profile:ref,
- sourceCommits:z.object({private:commit,public:commit}).strict(),outputRoot:path,timeline:releaseTimelineSchema,
- predecessorRecovery:predecessorRecoverySchema.optional(),existingAssistantReply:existingAssistantReplySchema.optional(),observationBudgetMs:z.number().int().min(60000).max(86400000)}).strict();
+ interfaceOnly:z.literal(true).optional(),preparedArtifacts:ref.optional(),sourceCommits:z.object({private:commit,public:commit}).strict(),outputRoot:path,timeline:releaseTimelineSchema,
+ predecessorRecovery:predecessorRecoverySchema.optional(),existingAssistantReply:existingAssistantReplySchema.optional(),observationBudgetMs:z.number().int().min(60000).max(86400000)}).strict()
+ .refine(v => !v.interfaceOnly || !v.existingAssistantReply, 'Interface-only delivery requires a new Assistant reply.');
 // Prior-only evidence. The active recovery request schema is deliberately unchanged.
 const priorScope=z.union([postinstallCoverageSchema.shape.acceptanceScope,z.literal(DEADLINE_SCOPE)]);
 const priorCoverageSchema=z.union([postinstallCoverageSchema,z.object({
@@ -131,18 +133,60 @@ export function validateAcceptedProfile(profile,target,options){
  return accepted;
 }
 
+// The preview reads Git objects only. It never runs a candidate, creates a
+// journal, signs a release or replaces the compiled compatibility decision.
+async function compareSources(sources, target, accepted, command) {
+ const { git, gitExecPath } = target.sourceTools;
+ return compareDeliverySources({ sources, bases: accepted.bases,
+   gitFor: side => (args, options) => command(git.path, ['-C', sources[side].root, ...args], { gitExecPath, ...options }) });
+}
+
+function previousFrontend(signing, key) {
+ if (signing.previousManifest === 'initial') return null;
+ const raw = readEvidenceFile(signing.previousManifest, {maximum:128*1024});
+ signature(raw, readEvidenceFile(signing.previousSignature, {maximum:64}), key);
+ return validateFrontendManifest(JSON.parse(raw), {admission:false});
+}
+
+export async function previewDelivery(profilePath, commits) {
+ const profile = deliveryProfileSchema.parse(JSON.parse(readReleaseInputFile(resolve(profilePath))));
+ const target = deliveryTargetSchema.parse(json(profile.target, 256 * 1024));
+ need(deliveryTargetIdentity({ target: profile.target }) === profile.targetIdentity, 'configured-target-identity-changed');
+ const accepted = validateAcceptedProfile(profile, target);
+ validateSourceTools(target.sourceTools);
+ const sources = await readBothEditions(async side => {
+   const source = profile.sources[side], repository = side === 'private' ? fullRepository : publicRepository;
+   const remote = await fixedCommand(target.sourceTools.git.path, ['-C', source.root, 'remote', 'get-url', '--push', 'origin'],
+     { gitExecPath: target.sourceTools.gitExecPath });
+   need(source.repository === repository && [`https://github.com/${repository}.git`, `https://github.com/${repository}`,
+     `git@github.com:${repository}.git`].includes(remote.trim()), 'source-remote-mismatch');
+   return { ...source, commit: commit.parse(commits[side]) };
+ });
+ const comparison = await compareSources(sources, target, accepted, fixedCommand);
+ const previous = target.frontend && target.signing
+   ? previousFrontend(target.signing, createPublicKey(readEvidenceFile(target.signing.publicKey, {maximum:16384}))) : null;
+ const { version, buildVersion } = comparison.editions.private;
+ const newVersion = Boolean(newerVersion(version, accepted.operation.version)
+   && newerVersion(buildVersion, accepted.operation.buildVersion)
+   && (!previous || (newerVersion(version, previous.frontendVersion) && newerVersion(buildVersion, previous.frontendBuildVersion))));
+ return { ...comparison, installedVersion: accepted.operation.version, newVersion,
+   status: newVersion ? comparison.recommendation : 'version-required',
+   priorSelectorBlocked: accepted.identity.health?.frontend?.blocked === true };
+}
+
 /** Exact committed package and adapter blobs. Git calls are read-only. The
  * production graph is compared as raw Git bytes, not normalized working text. */
 export async function qualifyDeliverySources(input,profile,target,accepted,{command=fixedCommand,tools=validateSourceTools,adapterFiles=deliveryAdapterSourceFiles,readAdapter=name=>readFileSync(new URL(name,import.meta.url))}={}){
  need(target.sourceTools&&target.artifactTools,'configured-source-tools-required');tools(target.sourceTools);
  for(const value of Object.values(target.artifactTools))if(value?.path)readEvidenceFile(value,{maximum:128*1024**2});
- const sources={},packages={},locks={},names=adapterFiles();
+ const names=adapterFiles();
  need(names.length>0&&new Set(names).size===names.length,'adapter-source-list-invalid');
- for(const side of ['private','public']){
+ // Two disjoint histories. Neither check publishes, signs or writes a journal.
+ const checked = await readBothEditions(async side => {
   const configured=profile.sources[side],repository=side==='private'?fullRepository:publicRepository,prefix=side==='private'?'edition3/':'';
   need(configured.repository===repository,'canonical-independent-repository-required');
   const baseCommit=accepted.bases[side].manifest.frontendCompatibility?.sourceRevision;commit.parse(baseCommit);
-  const value={...configured,commit:input.sourceCommits[side],baseCommit};sources[side]=value;
+  const value={...configured,commit:input.sourceCommits[side],baseCommit};
   const git=args=>command(target.sourceTools.git.path,['-C',value.root,...args],{gitExecPath:target.sourceTools.gitExecPath});
   need((await git(['rev-parse','--show-object-format'])).trim()==='sha1','unsupported-source-object-format');
   need((await git(['rev-parse','--verify',value.commit+'^{commit}'])).trim()===value.commit,'exact-committed-source-required');
@@ -156,15 +200,35 @@ export async function qualifyDeliverySources(input,profile,target,accepted,{comm
   const expected=new Map(names.map(name=>[posix.normalize(prefix+'scripts/'+name),gitBlob(readAdapter(name))]));
   const rows=(await git(['ls-tree','-r','--format=%(objectname)%x09%(path)',value.commit,'--',...expected.keys()])).trim().split(/\r?\n/).filter(Boolean).map(row=>row.split('\t'));
   need(rows.length===expected.size&&rows.every(([oid,name])=>expected.get(name)===oid)&&new Set(rows.map(x=>x[1])).size===rows.length,'committed-adapter-identity-changed');
-  packages[side]=JSON.parse(await git(['show',`${value.commit}:${prefix}package.json`]));locks[side]=JSON.parse(await git(['show',`${value.commit}:${prefix}package-lock.json`]));
-  const pkg=packages[side],lock=locks[side];
+  const pkg=JSON.parse(await git(['show',`${value.commit}:${prefix}package.json`]));
+  const lock=JSON.parse(await git(['show',`${value.commit}:${prefix}package-lock.json`]));
   need(pkg.name==='nova-dream-edition-3'&&pkg.scripts?.['release:deliver']==='node scripts/release-deliver.mjs'
    &&/^\d+\.\d+\.\d+$/.test(pkg.version??'')&&/^\d+\.\d+\.\d+$/.test(pkg.edition3?.buildVersion??'')
    &&lock.version===pkg.version&&lock.packages?.['']?.version===pkg.version,'committed-package-metadata-invalid');
+  return {source:value, pkg, lock};
+ });
+ need(same(checked.private.pkg,checked.public.pkg)&&same(checked.private.lock,checked.public.lock),'paired-committed-package-mismatch');
+ const pkg = checked.private.pkg;
+ need(newerVersion(pkg.version,accepted.operation.version)&&newerVersion(pkg.edition3.buildVersion,accepted.operation.buildVersion),'new-installer-version-required');
+ return {sources:{private:checked.private.source,public:checked.public.source},package:pkg};
+}
+
+// Reject an unusable preflight handoff before publishing any source. The
+// collector independently obtains the GitHub identities and verifies the
+// archives again, against the actual workflow IDs, after source admission.
+export function checkPreparedArtifacts(ref, sources) {
+ const result = json(ref), directory = dirname(ref.path);
+ need(result.format === 1 && result.kind === 'nova-delivery-authenticated-artifacts'
+   && result.authenticatedGithubCollection === true && result.rebuilt === false && result.deliveryQualification === false
+   && z.uuid().safeParse(result.key).success && ref.path === join(directory, 'result.json')
+   && directory === join(dirname(directory), 'delivery-artifacts-' + result.key), 'invalid-prepared-collection');
+ for (const side of ['private','public']) {
+   const artifact = result.repositories?.[side];
+   need(artifact?.repository === sources[side].repository && artifact.sourceCommit === sources[side].commit
+     && artifact.zip?.path === join(directory, side, 'artifact.zip')
+     && [artifact.runId, artifact.runAttempt].every(v => Number.isSafeInteger(v) && v > 0), 'prepared-source-changed');
+   readEvidenceFile(artifact.zip, {maximum:(side === 'private' ? 16 : 128) * 1024**2});
  }
- need(same(packages.private,packages.public)&&same(locks.private,locks.public),'paired-committed-package-mismatch');
- need(newerVersion(packages.private.version,accepted.operation.version)&&newerVersion(packages.private.edition3.buildVersion,accepted.operation.buildVersion),'new-installer-version-required');
- return {sources,package:packages.private};
 }
 
 export async function deriveDeliveryConfiguration(input,profile,{command=fixedCommand,clock=Date.now,sourceOptions={},acceptedOptions={},feedContract=loadSelectedFeedContract,prepareFeedDependencies=materializeRetainedFeedDependencies,adapterIdentity=deliveryAdapterIdentity}={}){
@@ -173,6 +237,13 @@ export async function deriveDeliveryConfiguration(input,profile,{command=fixedCo
  const accepted=validateAcceptedProfile(profile,target,acceptedOptions);
  if(profile.operatorProvenance)json(profile.operatorProvenance);
  const qualified=await qualifyDeliverySources(input,profile,target,accepted,{command,...sourceOptions});
+ if(input.preparedArtifacts) checkPreparedArtifacts(input.preparedArtifacts, qualified.sources);
+ if(input.interfaceOnly){
+  need(target.frontend && target.frontendHost && target.signing && target.browserCapability === 'available'
+   && target.browserTools && !target.browserWindowQualification, 'interface-only-configuration-required');
+  const comparison = await compareSources(qualified.sources, target, accepted, command);
+  need(comparison.recommendation === 'frontend-candidate', 'interface-only-source-incompatible');
+ }
  const version=qualified.package.version,buildVersion=qualified.package.edition3.buildVersion;
  const createdAt=new Date(input.timeline.startedAtMs).toISOString(),expiresAt=new Date(input.timeline.startedAtMs+7*86400000).toISOString();
  const keyRef=target.full?.signing.publicKey??target.signing?.publicKey;need(keyRef,'configured-public-key-required');
@@ -215,9 +286,8 @@ export async function deriveDeliveryConfiguration(input,profile,{command=fixedCo
  }
  if(target.frontend){
   need(target.signing&&same(target.signing.publicKey,keyRef)&&target.frontendHost,'configured-frontend-target-required');let sequence=1;
-  if(target.signing.previousManifest!=='initial'){
-   const raw=readEvidenceFile(target.signing.previousManifest,{maximum:128*1024});signature(raw,readEvidenceFile(target.signing.previousSignature,{maximum:64}),key);
-   const previous=validateFrontendManifest(JSON.parse(raw),{admission:false});
+  const previous = previousFrontend(target.signing, key);
+  if(previous){
    need(newerVersion(version,previous.frontendVersion)&&newerVersion(buildVersion,previous.frontendBuildVersion),'new-frontend-version-required');
    sequence=nextSequence(previous.sequence);
   }
@@ -255,7 +325,7 @@ export async function initializeDeliveryInput(inputPath,{clock=Date.now,protect=
   const prepared=await derive(input,profile,{clock});assessTimeline(input.timeline,{nowMs:clock()});
   const targetRaw=encoded(prepared.target),target=reference(join(directory,'target.json'),targetRaw);
   if(input.predecessorRecovery)await verifyRecoveryPredecessor(input.predecessorRecovery,prepared.operation,{targetIdentity:prepared.targetIdentity});
-  const descriptor=deliveryDescriptorSchema.parse({format:1,operation:prepared.operation,sources:prepared.sources,target,targetIdentity:prepared.targetIdentity,adapterIdentity:prepared.adapterIdentity,timeline:input.timeline,observationBudgetMs:input.observationBudgetMs,...(input.predecessorRecovery?{predecessorRecovery:input.predecessorRecovery}:{}),...(input.existingAssistantReply?{existingAssistantReply:input.existingAssistantReply}:{})});
+  const descriptor=deliveryDescriptorSchema.parse({format:1,operation:prepared.operation,sources:prepared.sources,target,targetIdentity:prepared.targetIdentity,adapterIdentity:prepared.adapterIdentity,timeline:input.timeline,observationBudgetMs:input.observationBudgetMs,...(input.interfaceOnly?{interfaceOnly:true}:{}),...(input.preparedArtifacts?{preparedArtifacts:input.preparedArtifacts}:{}),...(input.predecessorRecovery?{predecessorRecovery:input.predecessorRecovery}:{}),...(input.existingAssistantReply?{existingAssistantReply:input.existingAssistantReply}:{})});
   record={format:1,kind:'nova-delivery-initialization',input,inputSha256,profile:input.profile,adapterIdentity:prepared.adapterIdentity,directory,journalDirectory,
    target:{reference:target,value:prepared.target},descriptor:{reference:reference(join(directory,'descriptor.json'),encoded(descriptor)),value:descriptor}};
   exactFile(recordPath,encoded(record));afterWrite('initialization');
@@ -264,6 +334,8 @@ export async function initializeDeliveryInput(inputPath,{clock=Date.now,protect=
  need(parsed.operation.id===input.operationId&&same(parsed.operation.sourceCommits,input.sourceCommits)&&same(parsed.timeline,input.timeline)
   &&same(parsed.target,record.target.reference)&&record.target.reference.path===join(directory,'target.json')&&record.descriptor.reference.path===join(directory,'descriptor.json')
   &&sha256(encoded(record.target.value))===record.target.reference.sha256&&sha256(encoded(parsed))===record.descriptor.reference.sha256,'original-initialization-record-changed');
+ need(same(parsed.preparedArtifacts,input.preparedArtifacts),'original-prepared-artifacts-changed');
+ need(parsed.interfaceOnly===input.interfaceOnly,'original-interface-only-constraint-changed');
  need(same(parsed.predecessorRecovery,input.predecessorRecovery),'original-predecessor-lineage-changed');
  need(same(parsed.existingAssistantReply,input.existingAssistantReply),'original-existing-reply-input-changed');
  if(input.predecessorRecovery)await verifyRecoveryPredecessor(input.predecessorRecovery,parsed.operation,{targetIdentity:parsed.targetIdentity});

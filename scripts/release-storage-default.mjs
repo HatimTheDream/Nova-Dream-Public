@@ -202,6 +202,7 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
     && same(initialization.descriptor.reference, session.descriptor) && same(initialization.descriptor.value, descriptor)
     && absolute(session.descriptor.path) === join(initDirectory, 'descriptor.json'), 'storage-original-initialization-changed');
   need(descriptor.operation?.id === session.operationId && same(descriptor.operation.sourceCommits, start.sourceCommits)
+    && descriptor.interfaceOnly === start.interfaceOnly && same(descriptor.preparedArtifacts, start.preparedArtifacts)
     && same(descriptor.timeline, start.timeline) && descriptor.observationBudgetMs === start.observationBudgetMs
     && same(descriptor.target, initialization.target.reference) && same(document(descriptor.target), initialization.target.value),
   'storage-original-descriptor-changed');
