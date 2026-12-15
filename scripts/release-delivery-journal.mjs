@@ -10,6 +10,7 @@ import { capabilityDispositionSchema, deriveCapabilityDisposition, predecessorRe
 import { correctionGrantKind } from './release-delivery-dependency-correction.mjs';
 import { prepackageGrantSchema, prepackageRequestSchema, continuationSnapshot, publicationStorageAdmissionSchema, verifyPublicationStorageAdmission, publicationContinuationGrantSchema, publicationContinuationRequestSchema, publicationContinuationSnapshot, operatorGrantSchema, preJournalGrantSchema, verifyPreJournalProof, verifyContinuationGrant } from './release-delivery-continuation.mjs';
 
+import { verifyRecoveryScope } from './release-delivery-browser-deadline.mjs';
 import { postinstallAuthoritySchema, postinstallRequestSchema, postinstallCorrectionSchema, postinstallCorrectionSnapshot, verifyPostinstallCorrectionEvidence, currentPostinstallRecovery, postinstallSnapshot, verifyPostinstallAdmission, postinstallCoverage, verifyScopedBrowserAcceptance } from './release-delivery-postinstall-recovery.mjs';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/), commit = z.string().regex(/^[a-f0-9]{40}$/);
@@ -94,6 +95,7 @@ function event(journal, id, kind, value, now) {
   const v = encoded(value); journal.db.prepare('INSERT INTO delivery_events(operation_id,at_ms,kind,payload_json,payload_hash) VALUES(?,?,?,?,?)').run(id, now, kind, v.text, v.hash);
 }
 export const deliveryJournalMethods = {
+  normalizedDeliveryDescriptor,
   deliveryOriginalOperatorContinuation(id) {
     z.uuid().parse(id);
     if(!this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='delivery_operator_continuations'").get())return null;
@@ -285,6 +287,7 @@ export const deliveryJournalMethods = {
     return this.transaction(()=>{const old=this.deliveryPostinstallRecovery(id);if(old){need(canonical(old.proof)===canonical(proof),'postinstall-second-or-conflicting-recovery');return old;}
       need(proof.operationId===id&&now>=proof.startedAtMs&&now-proof.startedAtMs<=60000,'postinstall-stale-reservation');
       const request=postinstallRequestSchema.parse(JSON.parse(readEvidenceFile(proof.request)));
+      verifyRecoveryScope(request,proof);
       need(canonical(postinstallSnapshot(this,id,request,{now,assertAbsent}))===canonical(proof.snapshot),'postinstall-snapshot-changed-before-reservation');
       verifyPostinstallAdmission(request,JSON.parse(readEvidenceFile(request.admission.plan)),proof.snapshot,proof.operator,now);
       this.db.exec(`CREATE TABLE IF NOT EXISTS delivery_postinstall_recoveries(operation_id TEXT PRIMARY KEY REFERENCES deliveries(id),at_ms INTEGER NOT NULL,proof_json TEXT NOT NULL,proof_hash TEXT NOT NULL);

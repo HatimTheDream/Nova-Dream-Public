@@ -145,3 +145,39 @@ test('predecessor observer uses only original status even after its deadline',as
   writeFileSync(intentPath,'{}');await assert.rejects(observePostinstallRecoveryPredecessor(context,{run}),/predecessor-intent-changed/);assert.equal(calls,1);
  }finally{rmSync(directory,{recursive:true,force:true});}
 });
+
+test('a second current page needs the correct scope, first-page stale reply, and a unique explicit owner',async()=>{
+ for(const deadline of [false,true]){
+  const r=rig(), grant={...authority,...RECOVERY_MAIL_POLICY,
+   acceptanceScope:deadline?'current-installed-browser-deadline-recovery':'current-installed-browser-crash-recovery'};
+  const events=[];
+  const fetch=r.api.fetch;
+  r.api.fetch=async(url,options)=>url.endsWith('/api/snapshot')
+    ? response({code:'client_update'},409) : fetch(url,options);
+  const f=await installRecoveryFence(r.context,r.api,input,grant,[session],name=>events.push(name),{clock:()=>now,priorCandidateId:'0'.repeat(64)});
+  f.arm(r.page);
+  r.page.isClosed=()=>false;
+  const second={isClosed:()=>false,url:()=>'about:blank'};
+  r.context.pages().push(second);
+  assert.throws(()=>f.armSecond(second),/second-page-not-admitted/);
+  await r.invoke('POST','/api/session','{}',second);
+  assert.equal(r.calls.length,0);
+  r.context.pages().pop();
+  f.armStale();await r.invoke('GET','/api/snapshot','',r.page);
+  assert.equal(f.staleObserved(),true);
+  r.context.pages().push(second);
+  if(!deadline){assert.throws(()=>f.armSecond(second),/second-page-not-admitted/);continue;}
+  assert.throws(()=>f.armSecond(r.other),/second-page-not-admitted/);
+  f.armSecond(second);
+  assert.throws(()=>f.armSecond(second),/second-page-not-admitted/);
+  await r.invoke('GET','/api/mail','',second);
+  await r.invoke('POST','/api/assistant/send','{}',second);
+  await r.invoke('POST','/api/session','{}',r.other);
+  assert.equal(r.calls.length,0);
+  await r.invoke('POST','/api/session','{}',second);
+  assert.equal(r.calls.length,1);
+  assert.equal(f.summary().mailRequestsForwarded,0);
+  assert.equal(f.summary().failure,null);
+  assert.deepEqual(events,['existing-session-authenticated','current-stale-client-get-rejected']);
+ }
+});

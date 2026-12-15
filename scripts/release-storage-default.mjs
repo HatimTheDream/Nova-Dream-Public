@@ -79,6 +79,50 @@ export function storageDefaultConfiguration({ env = process.env } = {}) {
   return { ref, config, sourceReview };
 }
 
+// Preserve the launcher's original storage decision at issue time. This cannot
+// admit a new allocation, renew a session or replace the current live plan.
+export function verifyHistoricalStartAdmission(session, launcher, request, journalDirectory) {
+  const id = request.operationId, config = document(session.config);
+  const root = join(canonical(config.operationsRoot), 'release-' + id);
+  const first = 'observation-0001';
+  need(config.kind === 'nova-storage-default' && config.format === 1
+    && !Object.hasOwn(config, 'operatorContinuation') && !Object.hasOwn(config, 'postinstallBrowserRecovery')
+    && session.format === 1 && !Object.hasOwn(session, 'continuationDispatch')
+    && same(session.config, launcher.config) && same(launcher.runner, config.runner)
+    && same(session.sourceReview, config.sourceReview) && same(session.storageReview, config.storageReview)
+    && absolute(request.owner.session.path) === join(root, 'session-' + first + '.json')
+    && same(document(request.owner.session), session), 'deadline-original-storage-owner-changed');
+  for (const [role, path] of Object.entries({request: join(root,'request.json'),
+      dispatch: join(root,'release-dispatch.json'), sourceGraph: join(root,'source-graph-' + first + '.json'),
+      observationIntent: join(root,'observations',first,'intent.json')})) {
+    need(absolute(session[role].path) === path, 'deadline-original-owner-location-changed');
+  }
+  const delivery = document(session.request), dispatch = document(session.dispatch);
+  const start = document(delivery.releaseInput), storage = document(dispatch.storageInput);
+  const budget = document(delivery.storageBudget), checked = dispatch.storageResult;
+  need(delivery.format === 1 && delivery.operationId === id && start.operationId === id
+    && same(delivery.independentSourceReview, config.storageReview)
+    && dispatch.format === 1 && same(storage.profile, start.profile) && same(storage.budget, delivery.storageBudget)
+    && checked.state === 'ready' && checked.historical === false
+    && Number.isSafeInteger(checked.observationExpiresAtMilliseconds)
+    && session.issuedAtMilliseconds <= checked.observationExpiresAtMilliseconds,
+    'deadline-original-storage-admission-changed');
+  verifyCapacityProof(checked, storage, budget);
+  const init = document(session.initialization), descriptor = document(session.descriptor);
+  const directory = join(absolute(start.outputRoot), 'request-' + id);
+  need(absolute(session.initialization.path) === join(directory, 'initialization.json')
+    && init.format === 1 && init.kind === 'nova-delivery-initialization'
+    && same(init.input, start) && same(init.profile, start.profile) && init.inputSha256 === sha256(encoded(start))
+    && absolute(init.directory) === directory && absolute(init.journalDirectory) === journalDirectory
+    && journalDirectory === join(absolute(start.outputRoot),'journal-' + id)
+    && same(init.descriptor.reference, session.descriptor) && same(init.descriptor.value, descriptor)
+    && absolute(session.descriptor.path) === join(directory, 'descriptor.json')
+    && descriptor.operation.id === id && same(descriptor.operation.sourceCommits, start.sourceCommits)
+    && same(descriptor.target, init.target.reference) && same(document(descriptor.target), init.target.value)
+    && same(descriptor.timeline, start.timeline) && descriptor.observationBudgetMs === start.observationBudgetMs,
+    'deadline-original-initialization-changed');
+}
+
 function verifyCapacityProof(checked, storageInput, budget) {
   let proof = document(checked.result);
   if (checked.cleanupPerformed === true) {
