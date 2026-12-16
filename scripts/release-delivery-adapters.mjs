@@ -111,7 +111,7 @@ export function deliveryAdapterSourceFiles() {
     'release-delivery-full-prestage.mjs', 'release-delivery-full-prestage.py', 'full-host-primitives/asset-stage.py', 'full-host-primitives/install-facts.py',
     'release-retained-feed-dependencies.mjs', 'release-retained-feed-dependencies.py',
     'release-delivery-startup-retained.mjs', 'release-delivery-qualified-dependencies.mjs', 'release-startup-retained-proof.py', 'release-delivery-capability-disposition.mjs',
-    'release-deliver.mjs', 'release-storage-default.mjs', 'release-windows-tools.mjs', 'release-delivery-initialize.mjs', 'release-delivery-journal.mjs', 'release-delivery-disposition.mjs', 'release-coordinate.mjs', 'release-plan.mjs', 'release-adapters.mjs', 'release-delivery-continuation.mjs', 'release-operator-ci.py'];
+    'release-deliver.mjs', 'release-storage-default.mjs', 'release-windows-tools.mjs', 'release-delivery-initialize.mjs', 'release-delivery-journal.mjs', 'release-delivery-disposition.mjs', 'release-coordinate.mjs', 'release-plan.mjs', 'release-adapters.mjs', 'release-delivery-continuation.mjs', 'release-delivery-bundle-prewrite.mjs', 'release-operator-ci.py'];
   return files;
 }
 export function deliveryAdapterIdentity() {
@@ -207,7 +207,7 @@ export async function collectStartupWithDiagnostics(context,{transport,options,r
   let raw,programSha256;
   try{return await createStartupRetainedCollector({transport,options,clock,run:async(target,program,args)=>{programSha256=sha256(program);raw=await run(target,program,args);return raw;}})();}
   catch(error){
-    if(context?.journal&&programSha256){
+    if(context?.journal&&!context.journal.readOnly&&programSha256){
       const stdout=Buffer.from(raw?.stdout??''),stderr=Buffer.from(raw?.stderr??''),reason=/^[a-z][a-z0-9-]{0,99}$/.test(error?.message??'')?error.message:'startup-transport-response-rejected';
       const proof={format:1,kind:'operator-startup-transport-failure',operationId:context.descriptor.operation.id,programSha256,transport,receivedAtMilliseconds:clock(),reason,
         exitCode:raw?.exitCode??null,uncertain:raw?.uncertain===true,diagnosticsTruncated:raw?.diagnosticsTruncated===true,

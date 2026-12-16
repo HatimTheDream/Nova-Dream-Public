@@ -8,11 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual as same } from 'node:util';
 import { z } from 'zod';
 import { readEvidenceFile, sha256 } from './release-plan.mjs';
+import { prewriteKind, prewriteBranch, prewriteAdmission, prewritePhases, prewriteScope, prewriteSnapshot, expectedBundle, verifyPrewritePlan, prewriteStorage, verifyPrewriteLauncher } from './release-delivery-bundle-prewrite.mjs';
 import { PREWRITE_PREREQUISITES } from './release-delivery-disposition.mjs';
 import { withVerificationPass } from './release-verification-pass.mjs';
 import { fullFactsSpec, verifyFullFacts } from './release-delivery-full-host.mjs';
 import { verifyPublicationBrowserContinuation, verifyBrowserWindowRecoveryReadiness, assertBrowserWindowRecoveryUnmaterialized } from './release-delivery-browser-continuation.mjs';
-import { configuredBrowserWindowRecoveryStorageReadiness, verifyBrowserWindowRecoveryStorageReadiness } from './release-storage-default.mjs';
+import { verifyHistoricalStartAdmission, configuredBrowserWindowRecoveryStorageReadiness, verifyBrowserWindowRecoveryStorageReadiness } from './release-storage-default.mjs';
 
 import { correctionRequestKind, correctionGrantKind, correctionBranch, correctedDependencyTarget, dependencyCorrectionSchema, requireCorrectionExit } from './release-delivery-dependency-correction.mjs';
 
@@ -47,8 +48,15 @@ const correctionGrant=z.object({...continuationGrantSchema.shape,kind:z.literal(
  operator:continuationGrantSchema.shape.operator.extend({sources:correctionSources}),browserWindowPolicy
 }).strict().refine(value=>value.expiresAtMs>value.issuedAtMs&&value.expiresAtMs===value.originalCreatedAtMs+value.originalBudgetMs,
  'dependency-correction-original-deadline-required');
-export const prepackageRequestSchema=z.discriminatedUnion('kind',[continuationRequestSchema,correctionRequest]);
-export const prepackageGrantSchema=z.union([continuationGrantSchema,correctionGrant]);
+const prewriteSources=pair(source.extend({branch:z.literal(prewriteBranch)}));
+const prewriteSeed=continuationRequestSchema.extend({kind:z.literal(prewriteKind),operatorSources:prewriteSources,
+ owner:continuationRequestSchema.shape.owner.extend({session:ref})});
+const prewriteRequest=prewriteSeed.extend({admission:prewriteAdmission});
+const prewriteGrant=z.object({...continuationGrantSchema.shape,operator:continuationGrantSchema.shape.operator.extend({sources:prewriteSources}),
+ bundlePrewrite:prewriteScope,expectedBundle,admission:prewriteAdmission
+}).strict().refine(v=>v.expiresAtMs>v.issuedAtMs&&v.expiresAtMs-v.issuedAtMs<=14400000,'finite-continuation-window-required');
+export const prepackageRequestSchema=z.discriminatedUnion('kind',[continuationRequestSchema,correctionRequest,prewriteRequest]);
+export const prepackageGrantSchema=z.union([continuationGrantSchema,correctionGrant,prewriteGrant]);
 
 /** One bounded continuation of the already reserved publication phase. */
 export const PUBLICATION_CONTINUATION_PREREQUISITES=Object.freeze([...PREWRITE_PREREQUISITES,'package','sign','capacity','recovery']);
@@ -283,20 +291,23 @@ function history(journal,id,through=null){
 export function continuationSnapshot(journal,id,now,{assertAbsent=absentOwner,request=null}={}){
  const retained=journal.loadDelivery(id),d=retained.descriptor;
  need(retained.state==='active'&&!journal.deliveryDisposition(id),'continuation-original-active-operation-required');
- const correction=request?.kind===correctionRequestKind,deadline=retained.created_at+d.observationBudgetMs;
+ const prewriting=request?.kind===prewriteKind,correction=request?.kind===correctionRequestKind,deadline=retained.created_at+d.observationBudgetMs;
  if(correction)need(Number.isSafeInteger(now)&&now>=retained.created_at&&now<deadline,'dependency-correction-original-budget-expired');
  else need(Number.isSafeInteger(now)&&now>deadline,'continuation-original-budget-not-expired');
  const names=journal.db.prepare('SELECT phase FROM delivery_phases WHERE operation_id=? ORDER BY phase').all(id).map(x=>x.phase);
- need(same(names,[...PREWRITE_PREREQUISITES].sort()),'continuation-downstream-reservation-present');
+ need(same(names,[...PREWRITE_PREREQUISITES,...(prewriting?prewritePhases:[])].sort()),'continuation-downstream-reservation-present');
  const phases=PREWRITE_PREREQUISITES.map(n=>journal.deliveryPhase(id,n));
  need(phases.every(p=>p?.state==='completed'&&p.validation?.state!=='failed'),'continuation-prerequisites-not-complete');
  need(phases.at(-1).current.output?.route==='full','continuation-full-route-required');
  need(!journal.db.prepare('SELECT id FROM operations WHERE id=?').get(id)&&!journal.intent(id),'continuation-coordinator-effect-present');
  need(!journal.db.prepare("SELECT id FROM delivery_events WHERE operation_id=? AND kind='rejected-producer-observation'").get(id),'continuation-rejected-effect-history');
- need(!readdirSync(journal.directory).some(n=>/^(delivery-package-|delivery-signature-|delivery-full-|dependency-)/.test(n)),'continuation-downstream-output-present');
+ if(!prewriting)need(!readdirSync(journal.directory).some(n=>/^(delivery-package-|delivery-signature-|delivery-full-|dependency-)/.test(n)),'continuation-downstream-output-present');
+ let bundlePrewrite;
  let ownerPids=[];
  if(request){
-  need(request.operationId===id,'continuation-request-operation-changed');verifyOriginalContinuationGraph(request,d);
+  need(request.operationId===id,'continuation-request-operation-changed');
+  const originalGraph=verifyOriginalContinuationGraph(request,d);
+  if(prewriting)bundlePrewrite=prewriteSnapshot(journal,id,originalGraph);
   const original=json(request.owner.request),root=resolve(request.owner.request.path,'..'),target=json(d.target),dirs=[];
   need(original.operationId===id&&same(original.node,target.artifactTools.node),'continuation-original-storage-request-changed');
   if(correction){
@@ -335,14 +346,36 @@ export function continuationSnapshot(journal,id,now,{assertAbsent=absentOwner,re
   need(new Set(dirs).size===dirs.length&&same([...dirs].sort(),actual.sort()),'continuation-unclassified-original-owner');
   const latest=request.owner.attempts.find(a=>resolve(a.intent.path,'..')===[...dirs].sort().at(-1)),status=json(latest.stdout);
   if(!correction){
-   need(status.observationBudgetExpired===true,'continuation-original-expired-result-required');
+   if(prewriting){
+    const exit=json(latest.exit),session=json(request.owner.session),launcher=json(latest.launcher);
+    verifyHistoricalStartAdmission(session,launcher,request,journal.directory);
+    need(session.operationId===id&&session.kind==='nova-storage-default-session'&&session.mode==='start'
+     &&!Object.hasOwn(session,'operatorContinuation')&&same(session.request,request.owner.request)
+     &&same(session.sourceGraph,request.historical.manifest)&&same(session.observationIntent,latest.intent)
+     &&same(session.argv,json(latest.intent).argv)&&session.adapterIdentity===d.adapterIdentity
+     &&Number.isSafeInteger(session.issuedAtMilliseconds)&&session.issuedAtMilliseconds<=retained.created_at
+     &&retained.created_at-session.issuedAtMilliseconds<=300000
+     &&same(journal.normalizedDeliveryDescriptor(json(session.descriptor),session.descriptor.path),d)
+     &&/^waiting-launcher-[a-f0-9-]{36}\.json$/.test(relative(root,latest.launcher.path)),
+     'bundle-prewrite-unbound-historical-owner');
+    // A running start returns its last status directly on timeout. The separate
+    // expired flag is only emitted on entry to an already-expired invocation.
+    need(request.owner.attempts.length===1&&launcher.mode==='start'
+     &&resolve(latest.intent.path,'..')===join(root,'observations','observation-0001')
+     &&status.kind==='nova-release-delivery'&&status.createdAtMs===retained.created_at
+     &&Number.isSafeInteger(status.elapsedMs)&&status.elapsedMs>=d.observationBudgetMs
+     &&status.createdAtMs+status.elapsedMs<=exit.finishedAtMilliseconds&&exit.finishedAtMilliseconds>=deadline
+     &&!status.acceptanceGap&&!status.disposition&&same(status.packageSubsteps,journal.deliveryStatus(id,now).packageSubsteps),
+     'bundle-prewrite-original-owner-still-open');
+   }else need(status.observationBudgetExpired===true,'continuation-original-expired-result-required');
    const states=rows=>rows.map(({phase,state,key,externalId,reason})=>({phase,state,key,externalId,reason}));
    need(same(states(status.phases),states(journal.deliveryStatus(id,now).phases)),'continuation-original-owner-result-changed');
   }
  }
  return {descriptorSha256:retained.descriptor_hash,targetIdentity:d.targetIdentity,originalAdapterIdentity:d.adapterIdentity,
   originalTimelineSha256:sha256(canonical(d.timeline)),originalBudgetMs:d.observationBudgetMs,originalCreatedAtMs:retained.created_at,...history(journal,id),
-  snapshotSha256:sha256(canonical(phases)),prerequisites:phases.map(p=>({phase:p.phase,key:p.key,inputSha256:p.inputSha256,observationSha256:sha256(canonical(p.current))})),ownerPids};
+  snapshotSha256:sha256(canonical(phases)),prerequisites:phases.map(p=>({phase:p.phase,key:p.key,inputSha256:p.inputSha256,observationSha256:sha256(canonical(p.current))})),ownerPids,
+  ...(prewriting?{bundlePrewrite}:{})};
 }
 
 function storageUuid(namespace,name){
@@ -563,6 +596,29 @@ export async function qualifyOperatorSources(request,descriptor,{command,adapter
  need([resolve(request.operatorSources.private.root,'edition3/scripts/release-delivery-continuation.mjs'),resolve(request.operatorSources.public.root,'scripts/release-delivery-continuation.mjs')].includes(fileURLToPath(import.meta.url)),'continuation-current-entry-source-required');
  return {adapterIdentity:adapterIdentity(),sources:request.operatorSources,sourceFiles:rows};
 }
+async function prewritePreview(journal,id,descriptor,registry) {
+ const prior=Object.fromEntries(PREWRITE_PREREQUISITES.map(phase=>[phase,journal.deliveryPhase(id,phase).current.output]));
+ const intent=journal.deliveryPhase(id,'package'),adapter=registry.adapter('package',descriptor,prior,{journal});
+ need(adapter?.prewritePreview,'bundle-prewrite-producer-preview-required');
+ return expectedBundle.parse(await adapter.prewritePreview({journal,descriptor,intent,prior}));
+}
+
+export async function planBundlePrewrite(journal,id,requestRef,{clock=Date.now,assertAbsent,command}={}) {
+ need(journal.readOnly===true&&!journal.deliveryOperatorContinuation(id),'bundle-prewrite-untouched-readonly-plan-required');
+ const request=prewriteSeed.parse(json(requestRef)),before=continuationSnapshot(journal,id,clock(),{request,assertAbsent});
+ const descriptor=journal.loadDelivery(id).descriptor,A=await import('./release-delivery-adapters.mjs');
+ const registry=A.createDeliveryRegistry({clock,command,receiptStore:()=>{throw Error('bundle-prewrite-plan-receipt-forbidden');}});
+ const prior=Object.fromEntries(PREWRITE_PREREQUISITES.map(phase=>[phase,journal.deliveryPhase(id,phase).current.output]));
+ const operator=await qualifyOperatorSources(request,descriptor,{command});
+ need((await registry.phasePreflight('package',descriptor,prior,{journal})).length===0,'continuation-package-prerequisite-unavailable');
+ const expected=await prewritePreview(journal,id,descriptor,registry),at=clock();
+ const after=continuationSnapshot(journal,id,at,{request,assertAbsent});
+ need(same(before,after),'continuation-original-history-changed');
+ return {format:1,kind:'nova-bundle-prewrite-plan',readOnly:true,hostEffects:false,journalWrites:false,
+  request,scope:after.bundlePrewrite,prerequisites:after.prerequisites,ownerPids:after.ownerPids,
+  descriptorSha256:after.descriptorSha256,targetIdentity:after.targetIdentity,operatorIdentity:operator.adapterIdentity,expected,at};
+}
+
 export async function reconcileExpiredPrepackage(journal,id,requestRef,{clock=Date.now,assertAbsent,command,registry}={}){
  const request=prepackageRequestSchema.parse(json(requestRef)),old=journal.deliveryOperatorContinuation(id);
  if(old){need(same(old.proof.request,requestRef),'continuation-already-granted');await verifyContinuationStorageAuthority({journal,operationId:id});return old;}
@@ -579,10 +635,15 @@ export async function reconcileExpiredPrepackage(journal,id,requestRef,{clock=Da
  const prior=Object.fromEntries(PREWRITE_PREREQUISITES.map(p=>[p,journal.deliveryPhase(id,p).current.output]));
  await withVerificationPass({},async scope=>{for(const phase of PREWRITE_PREREQUISITES){const intent=journal.deliveryPhase(id,phase),adapter=registry.adapter(phase,d,prior),context={...scope,journal,descriptor:d,prior,intent,input:intent.input};need(adapter,'continuation-current-verifier-missing');await adapter.validate(context);await adapter.verify(intent.current,context);}},{readOnly:true});
  need((await registry.phasePreflight('package',d,prior,{journal,dependencyCorrection:request.correction})).length===0,'continuation-package-prerequisite-unavailable');
+ const prewriting=request.kind===prewriteKind;
+ const expected=prewriting?await prewritePreview(journal,id,d,registry):null;
+ if(prewriting)verifyPrewritePlan(request,before,expected,clock(),operator.adapterIdentity);
  const facts=await registry.continuationFacts(d,{journal});const hostFacts=save(journal,'current-idle-host',facts);
  const at=clock(),after=continuationSnapshot(journal,id,at,{request,assertAbsent});need(same(before,after),'continuation-original-history-changed');
+ if(prewriting)verifyPrewritePlan(request,after,expected,at,operator.adapterIdentity);
  const correction=request.kind===correctionRequestKind;
  const proof=prepackageGrantSchema.parse({format:1,kind:correction?correctionGrantKind:'nova-expired-prepackage-continuation',operationId:id,...after,request:requestRef,operator,hostFacts,
+  ...(prewriting?{expectedBundle:expected,admission:request.admission}:{}),
   ...(correction?{correction:request.correction}:{}),...(request.browserWindowPolicy?{browserWindowPolicy:request.browserWindowPolicy}:{}),
   issuedAtMs:at,expiresAtMs:correction?after.originalCreatedAtMs+after.originalBudgetMs:at+request.durationMs,
   automaticRenewal:false,originalHistoryPreserved:true});
@@ -708,7 +769,14 @@ function verifyStoredContinuationGrant(journal,id,saved,{now,effect,assertAbsent
  need(p.descriptorSha256===d.descriptor_hash&&p.originalAdapterIdentity===d.descriptor.adapterIdentity&&p.targetIdentity===d.descriptor.targetIdentity
   &&p.originalCreatedAtMs===d.created_at&&p.originalBudgetMs===d.descriptor.observationBudgetMs
   &&p.originalTimelineSha256===sha256(canonical(d.descriptor.timeline))&&same(history(journal,id,p.eventHighWaterMark),{eventHighWaterMark:p.eventHighWaterMark,historySha256:p.historySha256}),'continuation-original-descriptor-changed');
- const request=(publicationGrant?publicationContinuationRequestSchema:prepackageRequestSchema).parse(json(p.request));verifyOriginalContinuationGraph(request,d.descriptor);
+ const request=(publicationGrant?publicationContinuationRequestSchema:prepackageRequestSchema).parse(json(p.request));
+ const originalGraph=verifyOriginalContinuationGraph(request,d.descriptor);
+ need(Boolean(p.bundlePrewrite)===(request.kind===prewriteKind),'bundle-prewrite-request-mismatch');
+ if(p.bundlePrewrite){
+  need(same(p.admission,request.admission),'bundle-prewrite-authority-changed');
+  prewriteSnapshot(journal,id,originalGraph,p.bundlePrewrite);
+  verifyPrewritePlan(request,p,p.expectedBundle,p.issuedAtMs,p.operator.adapterIdentity);
+ }
  if(publicationGrant){
   const phase=journal.deliveryPhase(id,'publication');need(phase?.key===p.publication.key&&phase.inputSha256===p.publication.inputSha256,'publication-continuation-reservation-changed');
   need(same(p.admission,request.admission)&&same(p.browser,request.browser)&&same(p.publication,request.publication)&&same(p.successor,request.successor)&&same(p.browserWindowRecovery,request.browserWindowRecovery),'publication-continuation-request-changed');
@@ -747,9 +815,18 @@ function verifyStoredContinuationGrant(journal,id,saved,{now,effect,assertAbsent
 export const publicationStorageAdmissionSchema=z.object({format:z.literal(1),kind:z.literal('nova-publication-continuation-storage-admission'),
  operationId:z.uuid(),grantSha256:hash,dispatch:ref,session:ref,verifiedAtMs:z.number().int().nonnegative()}).strict();
 export function verifyPublicationStorageAdmission(journal,id,raw){
- const admission=publicationStorageAdmissionSchema.parse(raw),saved=journal.deliveryOperatorContinuationBySha256(id,admission.grantSha256);
- need(saved?.proof.kind==='nova-expired-publication-continuation'&&admission.operationId===id&&admission.grantSha256===saved.sha256,'publication-storage-admission-grant-changed');
- const p=saved.proof,request=publicationContinuationRequestSchema.parse(json(p.request)),session=json(admission.session),dispatch=json(admission.dispatch),root=resolve(request.owner.request.path,'..');
+ return verifyScopedStorageAdmission(journal,id,publicationStorageAdmissionSchema.parse(raw),false);
+}
+export function verifyPrewriteStorageAdmission(journal,id,raw){
+ return verifyScopedStorageAdmission(journal,id,prewriteStorage.parse(raw),true);
+}
+function verifyScopedStorageAdmission(journal,id,admission,prewriting) {
+ if(prewriting)verifyPrewriteLauncher(admission.launcher,admission.session);
+ const saved=journal.deliveryOperatorContinuationBySha256(id,admission.grantSha256);
+ const authorized=prewriting?saved?.proof.kind==='nova-expired-prepackage-continuation'&&saved.proof.bundlePrewrite
+  :saved?.proof.kind==='nova-expired-publication-continuation';
+ need(authorized&&admission.operationId===id&&admission.grantSha256===saved.sha256,'publication-storage-admission-grant-changed');
+ const p=saved.proof,request=(prewriting?prewriteRequest:publicationContinuationRequestSchema).parse(json(p.request)),session=json(admission.session),dispatch=json(admission.dispatch),root=resolve(request.owner.request.path,'..');
  need(/^session-observation-[0-9]{4,}\.json$/.test(relative(root,admission.session.path))
   &&/^admission-[0-9]{4,}[\\/]release-dispatch\.json$/.test(relative(join(root,'continuations',saved.sha256),admission.dispatch.path)),'publication-storage-admission-path-changed');
  need(session.format===1&&session.kind==='nova-storage-default-session'&&session.mode==='resume'&&session.operationId===id
@@ -768,7 +845,8 @@ export function verifyPublicationStorageAdmission(journal,id,raw){
   const observed=json(maintenance.result);
   need(observed.kind==='private-storage-preflight'&&observed.state==='ready'&&observed.cleanupPerformed===false&&observed.assessment?.fits===true&&observed.assessment.releaseAdmission===false,'publication-storage-successor-readonly-proof-required');
  }
- const descriptor=json(session.descriptor),graph=json(session.sourceGraph);
+ const original=json(session.descriptor),graph=json(session.sourceGraph);
+ const descriptor=prewriting?journal.normalizedDeliveryDescriptor(original,session.descriptor.path):original;
  need(sha256(canonical(descriptor))===p.descriptorSha256&&graph.format===1&&graph.adapterIdentity===p.operator.adapterIdentity,
   'publication-storage-admission-source-changed');
  need(Number.isSafeInteger(session.issuedAtMilliseconds)&&session.issuedAtMilliseconds<=admission.verifiedAtMs+5000
@@ -791,7 +869,7 @@ export async function verifyContinuationStorageAuthority({journal,operationId,en
  const expires=initialized?d.created_at+d.descriptor.observationBudgetMs:p.expiresAtMs,issued=initialized?d.created_at:p.issuedAtMs;
  return {grantSha256:saved.sha256,operatorAdapterIdentity:p.operator.adapterIdentity,operatorEntry:reference(actual),operatorRoots:roots,operatorSources:p.operator.sources,
   expiresAtMs:expires,originalAdapterIdentity:p.originalAdapterIdentity,descriptorSha256:p.descriptorSha256,...(p.successor?{completedOriginalStorage:p.successor.completedOriginalStorage}:browserRecovery?{completedOriginalStorage:browserRecovery.proof.successor.completedOriginalStorage,browserWindowRecovery:p.browserWindowRecovery,browserReservation:p.browserReservation,historicalStorageAdmission:journal.deliveryPublicationContinuationAdmission(operationId)}:{}),
-  newEffectsAllowed:now>=issued&&now<expires,continuationStarted:p.kind==='nova-expired-publication-continuation'
+  newEffectsAllowed:now>=issued&&now<expires,continuationStarted:p.bundlePrewrite?Boolean(journal.deliveryPrewriteAdmission(operationId)):p.kind==='nova-expired-publication-continuation'
    ?Boolean(journal.deliveryPublicationContinuationAdmission(operationId)):initialized||Boolean(journal.deliveryPhase(operationId,'package'))};
 }
 export async function assertDeliveryOperator(journal,id,registry,{clock=Date.now,effect=false}={}){

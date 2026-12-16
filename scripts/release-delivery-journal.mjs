@@ -8,7 +8,9 @@ import { assessTimeline, readEvidenceFile, releaseOperationSchema, releaseTimeli
 import { deriveFailedDisposition, failedDispositionSchema } from './release-delivery-disposition.mjs';
 import { capabilityDispositionSchema, deriveCapabilityDisposition, predecessorRecoverySchema } from './release-delivery-capability-disposition.mjs';
 import { correctionGrantKind } from './release-delivery-dependency-correction.mjs';
-import { prepackageGrantSchema, prepackageRequestSchema, continuationSnapshot, publicationStorageAdmissionSchema, verifyPublicationStorageAdmission, publicationContinuationGrantSchema, publicationContinuationRequestSchema, publicationContinuationSnapshot, operatorGrantSchema, preJournalGrantSchema, verifyPreJournalProof, verifyContinuationGrant } from './release-delivery-continuation.mjs';
+import { consumeBundlePrewritePermit } from './release-storage-default.mjs';
+import { verifyPrewriteAuthorization, verifyRecordedClaim, verifyPrewriteOutput } from './release-delivery-bundle-prewrite.mjs';
+import { verifyPrewriteStorageAdmission, prepackageGrantSchema, prepackageRequestSchema, continuationSnapshot, publicationStorageAdmissionSchema, verifyPublicationStorageAdmission, publicationContinuationGrantSchema, publicationContinuationRequestSchema, publicationContinuationSnapshot, operatorGrantSchema, preJournalGrantSchema, verifyPreJournalProof, verifyContinuationGrant } from './release-delivery-continuation.mjs';
 
 import { verifyRecoveryScope } from './release-delivery-browser-deadline.mjs';
 import { postinstallAuthoritySchema, postinstallRequestSchema, postinstallCorrectionSchema, postinstallCorrectionSnapshot, verifyPostinstallCorrectionEvidence, currentPostinstallRecovery, postinstallSnapshot, verifyPostinstallAdmission, postinstallCoverage, verifyScopedBrowserAcceptance } from './release-delivery-postinstall-recovery.mjs';
@@ -180,6 +182,46 @@ export const deliveryJournalMethods = {
     });
   },
 
+  deliveryPrewriteAdmission(id) {
+    z.uuid().parse(id);
+    const rows=this.db.prepare("SELECT id,at_ms,payload_json,payload_hash FROM delivery_events WHERE operation_id=? AND kind='bundle-prewrite-storage-admitted' ORDER BY id").all(id);
+    need(rows.length<=1,'bundle-prewrite-storage-duplicate');
+    if(!rows.length)return null;
+    const row=rows[0],admission=verifyPrewriteStorageAdmission(this,id,decoded(row.payload_json,row.payload_hash));
+    need(row.at_ms>=admission.verifiedAtMs && row.at_ms-admission.verifiedAtMs<=120000,'bundle-prewrite-storage-time-changed');
+    return {admission,sha256:row.payload_hash,recordedAtMs:row.at_ms,eventId:row.id};
+  },
+
+  deliveryPrewriteClaim(id) {
+    z.uuid().parse(id);
+    const rows=this.db.prepare("SELECT id,at_ms,payload_json,payload_hash FROM delivery_events WHERE operation_id=? AND kind='bundle-first-write-claimed' ORDER BY id").all(id);
+    need(rows.length<=1,'bundle-prewrite-claim-duplicate');
+    if(!rows.length)return null;
+    const row=rows[0],storage=this.deliveryPrewriteAdmission(id),grant=this.deliveryOperatorContinuation(id);
+    const claim=verifyRecordedClaim(id,grant,storage,decoded(row.payload_json,row.payload_hash));
+    need(row.at_ms===claim.claimedAtMs && row.id>storage.eventId,'bundle-prewrite-claim-order-changed');
+    return claim;
+  },
+  claimBundlePrewrite(id,permit,expected) {
+    need(!this.readOnly,'continuation-readonly-journal');
+    const original=this.deliveryOperatorContinuation(id);
+    need(original?.proof.bundlePrewrite,'bundle-prewrite-grant-required');
+    const raw=consumeBundlePrewritePermit(permit,id,original.sha256);
+    return this.transaction(()=>{
+      need(this.loadDelivery(id).state==='active'&&!this.deliveryDisposition(id),'continuation-original-active-operation-required');
+      need(!this.deliveryPrewriteClaim(id)&&!this.deliveryPrewriteAdmission(id),'bundle-prewrite-already-claimed');
+      const grant=verifyContinuationGrant(this,id,{now:Date.now(),effect:true});
+      need(grant.sha256===original.sha256 && canonical(expected)===canonical(grant.proof.expectedBundle),'bundle-prewrite-permit-changed');
+      const admission=verifyPrewriteStorageAdmission(this,id,raw);
+      // Sample after the lock, graph checks and session verification. The
+      // admission and claim either both commit or both roll back.
+      const claim=verifyPrewriteAuthorization(this,id,grant,{admission,sha256:encoded(admission).hash},Date.now());
+      need(Date.now()<claim.writeBeforeMs,'bundle-prewrite-first-write-expired');
+      event(this,id,'bundle-prewrite-storage-admitted',admission,claim.claimedAtMs);
+      event(this,id,'bundle-first-write-claimed',claim,claim.claimedAtMs);
+      return claim;
+    });
+  },
   deliveryPublicationContinuationAdmission(id) {
     z.uuid().parse(id);
     const rows=this.db.prepare("SELECT id,at_ms,payload_json,payload_hash FROM delivery_events WHERE operation_id=? AND kind='publication-continuation-storage-admitted' ORDER BY id").all(id);
@@ -399,6 +441,11 @@ export const deliveryJournalMethods = {
     return this.transaction(() => {
       need(!closedDeliveryState(this.loadDelivery(id).state), 'delivery-operation-reconciled');
       const old = this.deliveryPhase(id, phase); need(old && value.key === old.key, 'phase-intent-mismatch');
+      if((phase==='package'||phase==='package/bundle')&&this.deliveryOperatorContinuation(id)?.proof.bundlePrewrite){
+        const claim=this.deliveryPrewriteClaim(id);
+        need(claim&&now>=claim.claimedAtMs,'bundle-prewrite-observation-before-claim');
+        if(value.state==='completed')verifyPrewriteOutput(claim,value.output,this.directory);
+      }
       need(!old.externalId || !value.externalId || old.externalId === value.externalId, 'external-job-identity-changed');
       need(time(now) >= (old.current?.observedAtMs ?? old.createdAtMs), 'journal-clock-moved-backwards');
       if (rejectedObservation !== undefined) {

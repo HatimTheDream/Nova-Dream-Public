@@ -1,6 +1,7 @@
 /** Default private storage route. This guards CLI dispatch, not library imports.
  * The reviewed private runner owns storage work and the original release request;
  * this module only verifies its exact local session before opening a journal. */
+import { requirePrewriteOwner } from './release-delivery-bundle-prewrite.mjs';
 import { checkReviewedWindowsTools } from './release-windows-tools.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
@@ -165,6 +166,16 @@ export function continuationSessionAuthorityMatches(saved,current,admission,sess
     &&same(saved,{...current,continuationStarted:false}));
 }
 
+// A verified first resume may consume the matching admission exactly once in
+// this process. Reopening a session or serializing a permit grants no write.
+const prewritePermits=new WeakMap();
+export function consumeBundlePrewritePermit(permit,id,grantSha256) {
+  const binding=prewritePermits.get(permit);
+  need(binding && binding.id===id && binding.grantSha256===grantSha256,'bundle-prewrite-live-storage-permit-required');
+  prewritePermits.delete(permit);
+  requirePrewriteOwner(binding.admission.launcher,binding.admission.session);
+  return binding.admission;
+}
 export async function verifyStorageSession(args, entry, { env = process.env, clock = Date.now, now = clock(), executable = process.execPath } = {}) {
   need(typeof env.NOVA_RELEASE_STORAGE_SESSION === 'string' && env.NOVA_RELEASE_STORAGE_SESSION.length > 0,
     'storage-session-required-use-release-deliver');
@@ -188,6 +199,7 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
   const initialization = document(session.initialization), descriptor = document(session.descriptor), graph = document(session.sourceGraph);
   const start = document(request.releaseInput), profile = document(start.profile), target = document(profile.target);
   let continuation=null,originalConfig=config,preJournalProof=null,publicationContinuation=false,publicationAdmission=null;
+  let prewriting=false,prewriteAdmission=null,prewritePermit=null;
   if(config.operatorContinuation){
     const c=config.operatorContinuation;
     need((session.mode==='resume'||session.mode==='start'&&c.preJournalProof)&&c.operationId===session.operationId&&same(c.originalRequest,session.request)
@@ -202,13 +214,16 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
       const journal=new ReleaseJournal(c.journalDirectory,{create:false,readOnly:true});
       try{
         continuation=await verifyContinuationStorageAuthority({journal,operationId:session.operationId,entry,now});
-        publicationContinuation=journal.deliveryOperatorContinuation(session.operationId)?.proof.kind==='nova-expired-publication-continuation';
+        const proof=journal.deliveryOperatorContinuation(session.operationId)?.proof;
+        publicationContinuation=proof?.kind==='nova-expired-publication-continuation';
+        prewriting=Boolean(proof?.bundlePrewrite);
+        if(prewriting)prewriteAdmission=journal.deliveryPrewriteAdmission(session.operationId)?.admission??null;
         if(publicationContinuation)publicationAdmission=journal.deliveryPublicationContinuationAdmission(session.operationId)?.admission??null;
       }finally{journal.close();}
     }
     const {normalizedDeliveryDescriptor}=await import('./release-delivery-journal.mjs');
     const original=preJournalProof?descriptor:normalizedDeliveryDescriptor(descriptor,session.descriptor.path);
-    need(continuationSessionAuthorityMatches(session.operatorContinuation,continuation,publicationAdmission,sessionRef,session.continuationDispatch)&&continuation.descriptorSha256===sha256(encoded(original).subarray(0,-1)),'storage-continuation-authority-changed');
+    need(continuationSessionAuthorityMatches(session.operatorContinuation,continuation,prewriteAdmission??publicationAdmission,sessionRef,session.continuationDispatch)&&continuation.descriptorSha256===sha256(encoded(original).subarray(0,-1)),'storage-continuation-authority-changed');
   }else need(session.operatorContinuation===undefined&&session.continuationDispatch===undefined,'storage-unconfigured-continuation');
   need(request.format === 1 && request.operationId === session.operationId && start.operationId === session.operationId
     && same(request.independentSourceReview, originalConfig.storageReview), 'storage-original-request-changed');
@@ -285,6 +300,19 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
     && dispatch.startedAtMilliseconds <= finishedAt + 5000, 'fresh-storage-required-before-start');
   if(continuation&&!continuation.continuationStarted)need(finishedAt<continuation.expiresAtMs&&finishedAt<=continuedDispatch.storageResult.observationExpiresAtMilliseconds,'storage-continuation-first-admission-expired');
   if(continuation?.browserWindowRecovery)need(continuation.newEffectsAllowed&&finishedAt<continuation.expiresAtMs,'continuation-window-expired');
+  if(prewriting&&!prewriteAdmission){
+    need(session.mode==='resume'&&!continuation.continuationStarted,'bundle-prewrite-first-resume-required');
+    const launcher=inputReference(env.NOVA_STORAGE_WAITING_LAUNCHER);
+    requirePrewriteOwner(launcher,sessionRef);
+    const admission={format:1,kind:'nova-bundle-prewrite-storage-admission',operationId:session.operationId,
+      grantSha256:continuation.grantSha256,dispatch:reference(session.continuationDispatch),session:sessionRef,launcher,verifiedAtMs:clock()};
+    need(admission.verifiedAtMs<continuation.expiresAtMs && admission.verifiedAtMs<=continuedDispatch.storageResult.observationExpiresAtMilliseconds
+      && admission.verifiedAtMs-session.issuedAtMilliseconds<=300000,'storage-continuation-first-admission-expired');
+    // Only claimBundlePrewrite can persist this admission. A failed read-only
+    // check cannot strand an admitted operation without a matching claim.
+    prewritePermit=Object.freeze({});
+    prewritePermits.set(prewritePermit,{id:session.operationId,grantSha256:continuation.grantSha256,admission});
+  }
   if(publicationContinuation&&!publicationAdmission){
     const {ReleaseJournal}=await import('./release-coordinate.mjs'),journal=new ReleaseJournal(initialization.journalDirectory,{create:false});
     try{const at=clock();journal.recordPublicationContinuationAdmission(session.operationId,{format:1,kind:'nova-publication-continuation-storage-admission',
@@ -292,7 +320,7 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
     finally{journal.close();}
   }
   return { operationId: session.operationId, journalDirectory: initialization.journalDirectory, descriptor: session.descriptor,
-    ...(preJournalProof?{preJournalProof}:{} ) };
+    ...(preJournalProof?{preJournalProof}:{} ), ...(prewritePermit?{prewritePermit}:{}) };
 }
 
 
@@ -378,7 +406,7 @@ export async function routeStorageDelivery(args, entry, { env = process.env, lau
   if (!['start', 'resume','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-browser-recovery','reconcile-browser-recovery'].includes(args[0])) return { handled: false };
   if (env.NOVA_RELEASE_STORAGE_SESSION !== undefined) {
     if(reconcile)await verifyReconciliationSession(args,entry,{env});
-    else {const permit=await verifyStorageSession(args, entry, { env });return {handled:false,...(permit.preJournalProof?{preJournalProof:permit.preJournalProof}:{})};}
+    else {const permit=await verifyStorageSession(args, entry, { env });return {handled:false,...(permit.preJournalProof?{preJournalProof:permit.preJournalProof}:{}),...(permit.prewritePermit?{prewritePermit:permit.prewritePermit}:{})};}
     return { handled: false };
   }
   const mode = args[0];

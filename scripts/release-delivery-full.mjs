@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { packageUpdateBundle } from './update-bundle.mjs';
 import { signUpdateManifest } from './update-manifest.mjs';
-import { verifyRetainedCandidate } from './release-delivery-package.mjs';
+import { selectedStartupPrior, verifyRetainedCandidate } from './release-delivery-package.mjs';
 import { verifyCandidate } from './candidate.mjs';
 import { frontendRegular } from './frontend-contract.mjs';
 import { readEvidenceFile, sha256 } from './release-plan.mjs';
@@ -61,7 +61,7 @@ function pairCheck(value, context) {
     need(isDeepStrictEqual(proof.qualificationBinding, qualification.binding)
       && isDeepStrictEqual(startupQualificationMarker(proof.qualificationBinding), migration), 'full-pair-startup-binding-changed');
     assertStartupQualifiedCandidate(proof, { operation: descriptor.operation,
-      prior: { id: output.priorCandidateId, manifest: { version: compatibility?.fromNovaVersion, schemaVersion: compatibility?.fromSchemaVersion, apiVersion: 1 } },
+      prior: selectedStartupPrior(descriptor, compatibility, input.options.host),
       candidates, artifacts: input.artifacts, helpers: Object.fromEntries(helpers.map(name => [name, input.artifacts.private.sourceHashes?.['deploy/update-runner/' + name]?.sha256])),
       dependencyGraphSha256: pair.applicationDependencies?.dependencyGraphSha256, applicationDependencies:pair.applicationDependencies });
   } else {
@@ -129,6 +129,19 @@ export function createFullBundleAdapter({ options, pairProducer = null, pack = p
     validate: context => withVerificationPass(context, async context => { need(isDeepStrictEqual(context.input.options, options), 'full-package-options-changed');
       https(options.bundleUrl); https(options.dependenciesUrl); if (options.runtimeUrl) https(options.runtimeUrl);
       sourceCheck(context); await pairProducer?.validate(context); }),
+    // Read-only: derive the proposed bytes from the verified retained pair.
+    // Never dispatch a dependency producer or call the packager from here.
+    prewritePreview: context => withVerificationPass(context, async context => {
+      need(typeof pairProducer?.inspect === 'function', 'read-only-pair-inspection-required');
+      const value = await pairProducer.inspect(context);
+      await pairProducer.verify(value, context);
+      const { entries } = pairCheck(value, context);
+      const row = context.journal.deliveryPhase(context.descriptor.operation.id, 'package/bundle');
+      need(isDeepStrictEqual(row?.input.payload, { pair: value.output })
+        && row.input.priorResultsSha256 === sha256(JSON.stringify({})), 'bundle-prewrite-child-input-changed');
+      const bytes = Buffer.from(JSON.stringify({ format: 1, files: entries }));
+      return { bytes: bytes.length, sha256: sha256(bytes), runnerSha256: entries.find(entry => entry.name === 'install.py').sha256 };
+    }, { readOnly: true }),
     execute: context => verificationEffect(context, async context => {
       if (!pairProducer) return missing(context);
       const produced = await pairProducer.execute(context); await pairProducer.verify(produced, context);

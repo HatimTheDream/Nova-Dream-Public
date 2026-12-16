@@ -141,6 +141,14 @@ export function createDurableFullBundleAdapter({ options, pairProducer = null, p
     return { state: value.state, reason: value.reason, externalId: context.intent.key,
       receipt: value.receipt, output: value.output };
   });
-  return { input: base.input, validate: base.validate, execute: context => run(context), observe: context => run(context),
+  const prewritePreview = context => withVerificationPass(context, async context => {
+    parent(context);
+    need(pairProducer?.protocol === 'durable-dependency-substeps-v1', 'bundle-prewrite-durable-producer-required');
+    need(isDeepStrictEqual(context.intent.input, await base.input(context)), 'bundle-prewrite-parent-input-changed');
+    const checked = { ...context, input: context.intent.input };
+    await base.validate(checked);
+    return base.prewritePreview(checked);
+  }, { readOnly: true });
+  return { input: base.input, validate: base.validate, prewritePreview, execute: context => run(context), observe: context => run(context),
     verify: async (value, context) => { if (value.state === 'completed') need(isDeepStrictEqual(value.output, (await run(context, true)).output), 'durable-full-bundle-result-changed'); } };
 }

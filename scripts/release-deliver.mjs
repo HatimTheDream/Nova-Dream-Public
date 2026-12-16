@@ -1,7 +1,7 @@
 /** One execution owner, resumable fixed producer phases around ReleaseJournal.
- * An already-reserved phase is ALWAYS observed, including reservation/dispatch
- * crashes. Only a new transaction winner is allowed to make its first effect. */
-import { resolve } from 'node:path';
+ * Existing reservations are only observed. The separately authorized bundle
+ * repair has its own one-winner claim and never re-dispatches a producer. */
+import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ReleaseJournal } from './release-coordinate.mjs';
 import { DELIVERY_PHASES, normalizedDeliveryDescriptor } from './release-delivery-journal.mjs';
@@ -11,7 +11,9 @@ import { reconcileFailedDelivery } from './release-delivery-disposition.mjs';
 import { reconcileCapabilityGap } from './release-delivery-capability-disposition.mjs';
 import { withVerificationPass, verificationEffect } from './release-verification-pass.mjs';
 import { routeStorageDelivery } from './release-storage-default.mjs';
-import { assertDeliveryOperator, operatorObservationDeadline, reconcileExpiredPrepackage, reconcileExpiredPublication, verifyContinuationGrant } from './release-delivery-continuation.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { packageUpdateBundle } from './update-bundle.mjs';
+import { assertDeliveryOperator, operatorObservationDeadline, planBundlePrewrite, reconcileExpiredPrepackage, reconcileExpiredPublication, verifyContinuationGrant } from './release-delivery-continuation.mjs';
 
 const need = (v, code) => { if (!v) throw Error(code); };
 const verificationReason = error => /^[a-z][a-z0-9-]{0,99}$/.test(error?.message ?? '') ? error.message : 'producer-verification-rejected';
@@ -36,7 +38,24 @@ const uncertainDispatches = new Map([
 ]);
 const observingFullJob = row => row?.state === 'running' && row.externalId
   && runningJobs.has(row.phase) && runningJobs.get(row.phase) === row.current?.reason;
-export async function stepDelivery(journal, operationId, registry, { clock = Date.now, progress = () => {}, verificationScope = new Map() } = {}) {
+async function performBundlePrewrite(context,adapter,grant,permit) {
+  const {journal,descriptor,intent}=context,id=descriptor.operation.id;
+  need(permit && !journal.deliveryPrewriteClaim(id),'bundle-prewrite-live-storage-permit-required');
+  need(intent.key===grant.proof.bundlePrewrite.parent.key && typeof adapter.prewritePreview==='function','bundle-prewrite-parent-changed');
+  await context.beforeNewEffect('package/bundle');
+  const expected=await adapter.prewritePreview(context);
+  need(isDeepStrictEqual(expected,grant.proof.expectedBundle),'bundle-prewrite-bytes-changed');
+  const directory=journal.deliveryPhase(id,'package/pair').current.output.directory;
+  await verificationEffect(context,()=>{
+    // Commit before touching either exclusive output. After a crash or lost
+    // response nobody may make a second write, even if both paths are absent.
+    const claim=journal.claimBundlePrewrite(id,permit,expected);
+    const path=join(journal.directory,'delivery-full-'+claim.parentKey+'.json');
+    need(isDeepStrictEqual(packageUpdateBundle(directory,path,claim.expected,claim.writeBeforeMs),claim.expected),'bundle-prewrite-produced-bytes-changed');
+  });
+}
+
+export async function stepDelivery(journal, operationId, registry, { clock = Date.now, progress = () => {}, verificationScope = new Map(), prewritePermit } = {}) {
   const previousPoll = verificationScope.get(lastFullPoll);
   verificationScope.delete(lastFullPoll);
   if (journal.deliveryDisposition(operationId)) return journal.deliveryStatus(operationId,clock());
@@ -67,6 +86,13 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
     }
     return null;
   }, { readOnly: true });
+  const freshDependencies = async (phase, prior) => {
+    readEvidenceFile(descriptor.target, { maximum: 256 * 1024 });
+    await assertDeliveryOperator(journal,operationId,registry,{clock,effect:true});
+    need(await registry.targetIdentity(descriptor) === descriptor.targetIdentity, 'delivery-target-changed');
+    need((await registry.phasePreflight?.(phase,descriptor,prior,{journal}) ?? []).length===0,'delivery-phase-capability-unavailable');
+    need(await verifyPrerequisites(phase) === null, 'delivery-prerequisite-verification-failed');
+  };
   const advance = async (phase, forceVerification = false, scope = {}) => {
     const existing = journal.deliveryPhase(operationId, phase);
     if (existing?.state === 'failed') return existing;
@@ -130,11 +156,7 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
           need(!journal.acknowledgedDeliveryJob(operationId, phase, reservation.intent.key,
             runningJobs.get(phase), uncertainDispatches.get(child)), 'running-job-cannot-redispatch');
         }
-        readEvidenceFile(descriptor.target, { maximum: 256 * 1024 });
-        await assertDeliveryOperator(journal,operationId,registry,{clock,effect:true});
-        need(await registry.targetIdentity(descriptor) === descriptor.targetIdentity, 'delivery-target-changed');
-        need((await registry.phasePreflight?.(phase,descriptor,prior,{journal}) ?? []).length===0,'delivery-phase-capability-unavailable');
-        need(await verifyPrerequisites(phase) === null, 'delivery-prerequisite-verification-failed');
+        await freshDependencies(phase,prior);
       } };
     let result, rejectedObservation;
     try {
@@ -159,6 +181,16 @@ export async function stepDelivery(journal, operationId, registry, { clock = Dat
     progress(journal.deliveryStatus(operationId, clock()));
     return recorded;
   };
+  // The live storage window is short. Do the single fresh, complete sweep at
+  // the write boundary before polling any phase. Nothing here calls observe
+  // or execute on an unverified reservation. Normal verification follows.
+  const currentGrant=journal.deliveryOperatorContinuation(operationId);
+  if(currentGrant?.proof.bundlePrewrite&&!journal.deliveryPrewriteClaim(operationId)){
+    const intent=journal.deliveryPhase(operationId,'package');
+    const prior=Object.fromEntries(currentGrant.proof.prerequisites.map(({phase})=>[phase,journal.deliveryPhase(operationId,phase).current.output]));
+    const adapter=registry.adapter('package',descriptor,prior,{journal});
+    await performBundlePrewrite({journal,descriptor,intent,prior,beforeNewEffect:()=>freshDependencies('package',prior)},adapter,currentGrant,prewritePermit);
+  }
   for (const group of groups) {
     // allSettled lets the second CI observation finish even if the first fails.
     const results = await Promise.allSettled(group.map(phase => advance(phase)));
@@ -182,11 +214,11 @@ function newlyPinnedBuilds(phases, seen) {
   return true;
 }
 
-export async function deliver(journal, operationId, registry, { clock = Date.now, wait = ms => new Promise(r => setTimeout(r, ms)), progress = () => {}, invocationMs = 60_000, pollMs = 5000 } = {}) {
+export async function deliver(journal, operationId, registry, { clock = Date.now, wait = ms => new Promise(r => setTimeout(r, ms)), progress = () => {}, invocationMs = 60_000, pollMs = 5000, prewritePermit } = {}) {
   need(Number.isSafeInteger(invocationMs) && invocationMs >= 1 && invocationMs <= 86400000 && Number.isSafeInteger(pollMs) && pollMs >= 1 && pollMs <= 30000, 'invalid-delivery-observation-budget');
   const deadline = clock() + invocationMs, verificationScope = new Map(), observedPins = new Set();
   while (true) {
-    const result = await stepDelivery(journal, operationId, registry, { clock, progress, verificationScope });
+    const result = await stepDelivery(journal, operationId, registry, { clock, progress, verificationScope, prewritePermit });
     if (result.complete || result.closed || result.acceptanceGap || result.phases.some(p => ['failed', 'gap'].includes(p.state)) || clock() >= deadline) return result;
     if (newlyPinnedBuilds(result.phases, observedPins)) continue;
     await wait(Math.min(pollMs, Math.max(0, deadline - clock())));
@@ -201,10 +233,11 @@ export async function deliveryMain(args) {
     return previewDelivery(args[1], { private: args[2], public: args[3] });
   }
   const [mode, directory, value, extra] = args;
-  need(['start', 'resume', 'status', 'checkpoint', 'reconcile-failure','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-browser-recovery','reconcile-browser-recovery'].includes(mode) && (['checkpoint','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-browser-recovery','reconcile-browser-recovery'].includes(mode) ? args.length === 4 : args.length === 3), 'invalid-delivery-command');
-  const journal = new ReleaseJournal(directory, { create: mode === 'start', readOnly: mode === 'status' || mode === 'plan-publication-continuation' || mode === 'plan-browser-recovery' });
+  need(['start', 'resume', 'status', 'checkpoint', 'reconcile-failure','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-bundle-prewrite','plan-browser-recovery','reconcile-browser-recovery'].includes(mode) && (['checkpoint','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-bundle-prewrite','plan-browser-recovery','reconcile-browser-recovery'].includes(mode) ? args.length === 4 : args.length === 3), 'invalid-delivery-command');
+  const journal = new ReleaseJournal(directory, { create: mode === 'start', readOnly: mode === 'status' || mode === 'plan-bundle-prewrite' || mode === 'plan-publication-continuation' || mode === 'plan-browser-recovery' });
   try {
     if (mode === 'status') return journal.deliveryStatus(value);
+    if (mode === 'plan-bundle-prewrite') { const path=resolve(extra),bytes=readReleaseInputFile(path); return await planBundlePrewrite(journal,value,{path,sha256:sha256(bytes)}); }
     if (['plan-browser-recovery','reconcile-browser-recovery'].includes(mode)) { const path=resolve(extra),bytes=readReleaseInputFile(path);return await reconcilePostinstallBrowser(journal,value,{path,sha256:sha256(bytes)},{planOnly:mode==='plan-browser-recovery'}); }
     if (mode === 'checkpoint') return journal.checkpointDelivery(value, JSON.parse(readReleaseInputFile(resolve(extra))));
     if (mode === 'reconcile-capability') { const path=resolve(extra),bytes=readReleaseInputFile(path); return await reconcileCapabilityGap(journal,value,{path,sha256:sha256(bytes)}); }
@@ -223,7 +256,7 @@ export async function deliveryMain(args) {
     if(grant)verifyContinuationGrant(journal,id);
     const remainingMs = operatorObservationDeadline(journal,id) - Date.now();
     const result=remainingMs<=0&&!grant?{...journal.deliveryStatus(id),observationBudgetExpired:true}
-      :await deliver(journal, id, createDeliveryRegistry(), { invocationMs: Math.max(1,remainingMs), progress: result => process.stderr.write(JSON.stringify(result) + '\n') });
+      :await deliver(journal, id, createDeliveryRegistry(), { prewritePermit:storage.prewritePermit, invocationMs: Math.max(1,remainingMs), progress: result => process.stderr.write(JSON.stringify(result) + '\n') });
     const {exportSuccessorProfile}=await import('./release-delivery-initialize.mjs');
     try{return {...result,successor:await exportSuccessorProfile(journal,id)};}
     catch(error){return {...result,successor:{gap:/^[a-z][a-z0-9-]{1,99}$/.test(error.message)?error.message:'successor-profile-evidence-unavailable'}};}

@@ -97,4 +97,15 @@ class OperatorCiTests(unittest.TestCase):
       with patch.object(M.D,'credential',return_value='synthetic'),patch.object(M.D.C,'api',return_value=(200,changed)) as api:
        with self.assertRaisesRegex(RuntimeError,'exact-success'):M.collect(request)
        self.assertEqual(api.call_count,1)
+ def test_bundle_prewrite_requires_the_exact_operator_branch_on_both_histories(self):
+  for repo in ('HatimTheDream/Nova-Dream','HatimTheDream/Nova-Dream-Public'):
+   request,run,jobs=self.fixture()
+   request['source'].update(repository=repo,branch='operator/verified-bundle-prewrite')
+   run['head_branch']=request['source']['branch']
+   with patch.object(M.D,'credential',return_value='synthetic'),patch.object(M.D.C,'api',side_effect=[(200,run),(200,jobs)]):
+    self.assertEqual(M.collect(request)['run'],run)
+   request['source']['branch']+='-different'
+   with patch.object(M.D,'credential') as credential:
+    with self.assertRaisesRegex(RuntimeError,'source-invalid'):M.collect(request)
+    credential.assert_not_called()
 if __name__=='__main__':unittest.main()

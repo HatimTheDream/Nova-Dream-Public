@@ -12,7 +12,7 @@ function writeExclusive(path, bytes) {
 }
 
 /** Packages only an explicitly reviewed flat directory. It does not build a runner or publish files. */
-export function packageUpdateBundle(source, output) {
+export function packageUpdateBundle(source, output, expected = null, writeBeforeMs = Number.MAX_SAFE_INTEGER) {
   const input = resolve(source), destination = resolve(output), info = lstatSync(input);
   if (!info.isDirectory() || info.isSymbolicLink() || realpathSync(input) !== input) throw Error('Select the actual reviewed bundle directory.');
   const names = readdirSync(input).sort();
@@ -28,6 +28,10 @@ export function packageUpdateBundle(source, output) {
   const bytes = Buffer.from(JSON.stringify({ format: 1, files }));
   if (bytes.length > maximum) throw Error('The encoded update bundle exceeds 128 MiB.');
   const metadata = { bytes: bytes.length, sha256: sha(bytes), runnerSha256: files.find(file => file.name === 'install.py').sha256 };
+  // Compare the very bytes about to be written, after reading every member.
+  if (expected !== null && (metadata.bytes !== expected.bytes || metadata.sha256 !== expected.sha256
+    || metadata.runnerSha256 !== expected.runnerSha256)) throw Error('bundle-prewrite-produced-bytes-changed');
+  if (!Number.isSafeInteger(writeBeforeMs) || Date.now() >= writeBeforeMs) throw Error('bundle-prewrite-first-write-expired');
   writeExclusive(destination, bytes); writeExclusive(destination + '.metadata.json', Buffer.from(JSON.stringify(metadata, null, 2) + '\n'));
   return metadata;
 }

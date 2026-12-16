@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { createPublicKey, verify } from 'node:crypto';
 import { assessCapacity, readEvidenceFile, readReleaseInputFile, sha256 } from './release-plan.mjs';
 import { releaseTransportSchema, runInstallTransport } from './release-adapters.mjs';
-import { verifyRetainedCandidate } from './release-delivery-package.mjs';
+import { selectedStartupPrior, verifyRetainedCandidate } from './release-delivery-package.mjs';
 import { runtimeAdmissionCapability } from './release-delivery-runtime-qualification.mjs';
 import { verifyRuntimeQualificationReference } from './release-delivery-runtime-retained.mjs';
 import { runtimeTransition } from './release-runtime-artifact.mjs';
@@ -312,7 +312,7 @@ function hostInput(descriptor,prior,options){
     const proof=JSON.parse(readEvidenceFile(qualification.projection,{maximum:512*1024}));
     need(isDeepStrictEqual(proof.qualificationBinding,qualification.binding),'full-schema-startup-binding-changed');
     assertStartupQualifiedCandidate(proof,{operation:descriptor.operation,
-      prior:{id:descriptor.operation.priorCandidateId,manifest:{version:options.priorVersion,schemaVersion:compatibility.fromSchemaVersion,apiVersion:1}},
+      prior:selectedStartupPrior(descriptor,compatibility,options),
       candidates,artifacts:prior.artifacts.repositories,helpers:helperHashes,
       dependencyGraphSha256:JSON.parse(readEvidenceFile(prior.sign.dependencies.metadata)).dependencyGraphSha256,applicationDependencies:prior.sign.dependencies.description});
   }

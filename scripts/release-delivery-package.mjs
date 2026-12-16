@@ -27,6 +27,21 @@ function baseCandidate(input) {
   readEvidenceFile(input.manifest); const value = verifyCandidate(input.directory);
   need(value.id === input.candidateId, 'base-candidate-changed'); return value;
 }
+/** Verify the installed source of the transition, including its actual build.
+ * Release compatibility has no build field. Never reconstruct a candidate from it. */
+export function selectedStartupPrior(descriptor, compatibility, host) {
+  const target = JSON.parse(readEvidenceFile(descriptor.target));
+  const base = target.bases?.private, selected = target.full?.host;
+  need(base && selected && host && base.candidateId === descriptor.operation.priorCandidateId, 'startup-selected-base-required');
+  const prior = baseCandidate(base);
+  const { version, buildVersion, schemaVersion, apiVersion } = prior.manifest;
+  need(prior.bytes.get('dist/candidate.json').equals(readEvidenceFile(base.manifest))
+    && typeof buildVersion === 'string' && buildVersion.length > 0 && apiVersion === 1
+    && version === compatibility?.fromNovaVersion && schemaVersion === compatibility?.fromSchemaVersion
+    && version === selected.priorVersion && buildVersion === selected.priorBuildVersion
+    && version === host.priorVersion && buildVersion === host.priorBuildVersion, 'startup-selected-base-changed');
+  return prior;
+}
 export function classifyVerifiedCandidates({ base, target, publicBase, publicTarget }) {
   const compatible = (a, b) => {
     const x = a.manifest.frontendCompatibility, y = b.manifest.frontendCompatibility;
