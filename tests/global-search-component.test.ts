@@ -21,7 +21,11 @@ const mocks: Record<string, string> = {
   './useReminders': `export const useReminders=()=>({});`,
   './useTaskActions': `export const useTaskActions=()=>({state:{queue:[],undo:[]},busy:false});`,
   './useReorder': `export const useReorder=order=>({order,bind:()=>({}),suppressClick:{current:false},containerRef:{current:null}});`,
-  './voice-controller': `export class VoiceController {dispose(){}}`,
+  './voice-controller': `export class VoiceController {
+    getSnapshot() { return { phase: 'idle' }; }
+    subscribe() { return () => {}; }
+    dispose() {}
+  }`,
   './AppIcon': `export const useAppIcon=()=> 'red'; export const NovaAppMark=()=>null;`,
 };
 const loader = registerHooks({

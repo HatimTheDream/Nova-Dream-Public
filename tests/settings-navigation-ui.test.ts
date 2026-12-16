@@ -282,28 +282,38 @@ test('hidden setup pauses ordinary reads and a failed status retry never resumes
   } finally { app.close(); }
 });
 
-test('new draft checks account only when access is unconfirmed on a visible, connected host', async () => {
+test('new drafts show usage even with confirmed access and only refresh on a visible, connected host', async () => {
   const app = host(useConversationAccount, {
     snapshot: snapshot(), connection: { ...connection, modelAuthReady: true },
     blocked: false, visible: true, async onChange() { assert.fail('A read must not switch accounts'); },
   }, () => ({ state: 'empty' }));
   try {
-    await app.flush(); await app.tree.refresh();
+    const cached = '/api/assistant/account', forced = cached + '?refresh=1';
+    const paths = () => app.calls.map(call => call.path);
+    await app.flush();
+    assert.deepEqual(paths(), [cached]);
+    assert.equal(app.tree.status.state, 'empty');
+    await app.tree.refresh(); await app.flush();
+    assert.deepEqual(paths(), [cached, cached]);
+    const previous = app.tree.refresh;
     await app.update({ connection: { ...connection, state: 'disconnected' } });
-    assert.equal(app.calls.length, 0);
+    await previous(true); await app.tree.refresh(true); await app.flush();
+    assert.deepEqual(paths(), [cached, cached]);
+    assert.equal(app.tree.status, undefined);
     await app.update({ connection });
-    assert.equal(app.calls.length, 1);
+    assert.deepEqual(paths(), [cached, cached, cached]);
     assert.equal(app.tree.status.state, 'empty');
     const oldCheck = app.tree.refresh;
     await app.update({ visible: false });
-    window.dispatchEvent(new Event('focus')); await oldCheck(); await app.flush();
-    assert.equal(app.calls.length, 1);
+    window.dispatchEvent(new Event('focus')); await oldCheck(true); await app.tree.refresh(true); await app.flush();
+    assert.deepEqual(paths(), [cached, cached, cached]);
     assert.equal(app.tree.status, undefined);
     await app.update({ visible: true });
-    assert.equal(app.calls.length, 2);
+    assert.deepEqual(paths(), [cached, cached, cached, cached]);
+    await app.tree.refresh(true); await app.flush();
     await app.tree.refresh(); await app.flush();
-    assert.equal(app.calls.length, 3);
-    assert.ok(app.calls.every(c => c.path === '/api/assistant/account' && c.init.method === 'GET'));
+    assert.deepEqual(paths(), [cached, cached, cached, cached, forced, cached]);
+    assert.ok(app.calls.every(call => call.init.method === 'GET'));
   } finally { app.close(); }
 });
 
