@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { X, AlertCircle } from './icons';
+import { X, AlertCircle } from './shell-icons';
 
 export function Dialog({ title, children, close, size = 'editor' }: { title: string; children: ReactNode; close: () => void; size?: 'editor' | 'choice' }) {
   const ref = useRef<HTMLDialogElement>(null);

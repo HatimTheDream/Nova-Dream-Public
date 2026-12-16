@@ -1,6 +1,6 @@
 import { reversalLabel } from './task-actions';
 import type { useTaskReward } from './useTaskReward';
-import { AlertCircle, Check, Clock3, Sparkles, X } from './icons';
+import { AlertCircle, Check, Clock3, Sparkles, X } from './shell-icons';
 import type { useTaskActions } from './useTaskActions';
 
 type Props = {

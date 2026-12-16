@@ -58,6 +58,7 @@ const loader = registerHooks({
 const { Workspace } = await import('../apps/client/src/App');
 const { workspaceNavigation } = await import('./workspace-navigation-fixture');
 const { SearchWorkspace, useGlobalSearch } = await import('../apps/client/src/SearchWorkspace');
+const { SearchWorkspaceView } = await import('../apps/client/src/SearchWorkspaceView');
 const { GeneralSettings } = await import('../apps/client/src/GeneralSettings');
 const { Dialog } = await import('../apps/client/src/ui');
 const { SavedDraftArticle } = await import('../apps/client/src/SavedDraftArticle');
@@ -343,12 +344,37 @@ test('a failed Library read preserves complete saved results and a separate retr
     assert.equal(f.calls.length, 2); assert.ok(f.calls.every(call => call.path === '/api/home/library' && call.init.method === 'GET'));
   } finally { f.close(); }
 });
+test('loading and failed Search keep Close Search bound to the retained owner', async () => {
+  const f = fixture(), data = snapshot();
+  try {
+    const owner = f.mount(({ data }) => useGlobalSearch(data), { data });
+    await owner.flush();
+    owner.tree.begin({ route: 'home', label: 'Home' });
+    await owner.flush();
+    const token = owner.tree.view.token;
+    const panel = f.mount(SearchWorkspace, { search: owner.tree, snapshot: data, close: owner.tree.close, open() {}, queryIn() {} });
+    await panel.flush();
+    const suspense = panel.tree.props.children;
+    assert.equal(suspense.props.children.props.search.view.token, token);
+    assert.equal((await suspense.props.children.type.preload()).default, SearchWorkspaceView);
+    for (const [fallback, failed] of [[suspense.props.fallback, false], [panel.tree.props.fallback, true]] as const) {
+      const controls = nodes(fallback);
+      assert.equal(!!controls.find(node => node.props.module === 'Search')?.props.error, failed);
+      const close = controls.find(node => node.type === 'button' && text(node) === 'Close Search');
+      assert.equal(close.props.onClick, owner.tree.close);
+    }
+    nodes(panel.tree.props.fallback).find(node => node.type === 'button' && text(node) === 'Close Search').props.onClick();
+    await owner.flush();
+    assert.ok(!owner.tree.view?.open);
+  } finally { f.close(); }
+});
+
 test('actual Search batches beyond the hundredth result and retains selection, scroll and filters on return', async () => {
   const f = fixture(), data = snapshot();
   data.tasks = Array.from({ length: 132 }, (_, i) => ({ id: `task:${i}`, revision: 1, deviceId: scope.deviceId, updatedAt: '', value: { title: `Launch ${i}`, notes: 'Full result', status: 'open', planned: '', due: '', timezone: 'UTC' } }));
   try {
     const owner = f.mount(({ data }) => useGlobalSearch(data), { data }); await owner.flush(); owner.tree.begin({ route: 'tasks', label: 'Tasks' }); await owner.flush();
-    const ui = f.mount(SearchWorkspace, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }); await ui.flush();
+    const ui = f.mount(SearchWorkspaceView, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }); await ui.flush();
     ui.find(node => node.props['aria-label'] === 'Search saved work').props.onChange({ target: { value: 'Launch' } }); await owner.flush(); await ui.update({ search: owner.tree });
     for (let i = 0; i < 6; i++) { ui.find(node => node.props.className === 'global-search-more').props.onClick(); await owner.flush(); await ui.update({ search: owner.tree }); }
     const rows = nodes(ui.tree).filter(node => node.props.className === 'global-search-result'); assert.equal(rows.length, 132);
@@ -369,7 +395,7 @@ for (const width of [960, 390]) test(`Search preview and Back/Escape retain the 
     const owner = f.mount(({ data }) => useGlobalSearch(data), { data }); await owner.flush();
     owner.tree.begin({ route: 'content', label: 'Content' }); await owner.flush();
     owner.tree.update({ query: 'Person', filters: { type: 'contact', project: 'all', status: 'active', sort: 'recent' }, batch: 40, scroll: 437 }); await owner.flush();
-    const ui = f.mount(SearchWorkspace, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }, dom.bind); await ui.flush();
+    const ui = f.mount(SearchWorkspaceView, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }, dom.bind); await ui.flush();
     assert.equal(document.activeElement, dom.host('input'));
     const result = ui.find(node => node.props.className === 'global-search-result' && text(node).includes('Second Person'));
     const resultHost = dom.host(`row:${result.key}`);
@@ -400,7 +426,7 @@ test('Search keeps desktop result focus and moves it when the preview becomes fo
   try {
     f.resize(1920);
     const owner = f.mount(({ data }) => useGlobalSearch(data), { data }); await owner.flush(); owner.tree.begin({ route: 'home', label: 'Home' }); await owner.flush();
-    const ui = f.mount(SearchWorkspace, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }, dom.bind); await ui.flush();
+    const ui = f.mount(SearchWorkspaceView, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }, dom.bind); await ui.flush();
     const result = ui.find(node => node.props.className === 'global-search-result'), resultHost = dom.host(`row:${result.key}`);
     resultHost.focus(); result.props.onClick(); await owner.flush(); await ui.update({ search: owner.tree });
     assert.equal(document.activeElement, resultHost, 'Split preview does not steal focus from the results');
@@ -414,7 +440,7 @@ test('Search retains focus on refusal and falls back to the query when the origi
   try {
     f.resize(390);
     const owner = f.mount(({ data }) => useGlobalSearch(data), { data }); await owner.flush(); owner.tree.begin({ route: 'home', label: 'Home' }); await owner.flush();
-    const ui = f.mount(SearchWorkspace, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }, dom.bind); await ui.flush();
+    const ui = f.mount(SearchWorkspaceView, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }, dom.bind); await ui.flush();
     const result = ui.find(node => node.props.className === 'global-search-result'), resultHost = dom.host(`row:${result.key}`);
     resultHost.focus(); f.refuse(key => key === searchKey(scope)); result.props.onClick(); await owner.flush(); await ui.update({ search: owner.tree });
     assert.equal(owner.tree.view.detail, false); assert.equal(document.activeElement, resultHost);
@@ -434,7 +460,7 @@ test('a restored narrow Search preview starts on Back and returns to its retaine
     f.resize(960);
     const owner = f.mount(({ data }) => useGlobalSearch(data), { data }); await owner.flush(); owner.tree.begin({ route: 'home', label: 'Home' }); await owner.flush();
     owner.tree.update({ selected: { kind: 'contact', id: 'contact:second', revision: 2 }, detail: true, scroll: 82 }); await owner.flush();
-    const ui = f.mount(SearchWorkspace, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }, dom.bind); await ui.flush();
+    const ui = f.mount(SearchWorkspaceView, { search: owner.tree, snapshot: data, open() {}, close() {}, queryIn() {} }, dom.bind); await ui.flush();
     assert.equal(document.activeElement, dom.host('back'));
     ui.button('Back To Results').props.onClick(); await owner.flush(); await ui.update({ search: owner.tree });
     assert.equal(document.activeElement, dom.host('row:contact:contact:second')); assert.equal(dom.host('list').scrollTop, 82);

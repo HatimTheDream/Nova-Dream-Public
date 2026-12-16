@@ -31,7 +31,7 @@ import { lazy } from './preload-lazy';
 import { visited, warmFrequentView } from './workspace-warmup';
 import { prepareInitialViews } from './prepared-views';
 import { inboxLoadingPercent } from './inbox-startup-progress';
-import { Bell, Bot, CalendarDays, Check, CheckSquare2, ChevronDown, CircleHelp, CloudOff, ContentIcon, FileText, Home as HomeIcon, Inbox, Menu, MessageSquare, MoreHorizontal, Moon, Plus, Search, Sun, Users, UserRound, type Icon as AppIcon } from './icons';
+import { Bell, Bot, CalendarDays, Check, CheckSquare2, ChevronDown, CircleHelp, CloudOff, ContentIcon, FileText, Home as HomeIcon, Inbox, Menu, MessageSquare, MoreHorizontal, Moon, Plus, Search, Sun, Users, UserRound, type Icon as AppIcon } from './shell-icons';
 import { defaultLayout, emptyDraft, moduleIds, type Command, type Entity, type Layout, type ModuleId, type Snapshot, type Task } from '../../../packages/domain/contracts';
 import { ApiError, commit, readLocal, saveLocal } from './api';
 import { retainedWindowId, useRetained, useWorkspace } from './useWorkspace';

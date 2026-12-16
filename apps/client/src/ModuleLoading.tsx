@@ -1,4 +1,4 @@
-import { AlertCircle } from './icons';
+import { AlertCircle } from './shell-icons';
 
 export function LoadingRing({ label = 'Loading' }: { label?: string }) {
   return <span className="nova-loading-ring" role="status" aria-label={label}/>;

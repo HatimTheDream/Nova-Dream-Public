@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { ModuleId } from '../../../packages/domain/contracts';
-import { Settings, type Icon } from './icons';
+import { Settings, type Icon } from './shell-icons';
 import { NavigationLabels } from './NavigationLabels';
 import { NavigationOptions } from './NavigationOptions';
 import type { useReorder } from './useReorder';

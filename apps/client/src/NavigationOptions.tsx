@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
-import { X } from './icons';
+import { X } from './shell-icons';
 
 export function NavigationOptions({ label, index, count, move, close, trigger }: {
   label: string;

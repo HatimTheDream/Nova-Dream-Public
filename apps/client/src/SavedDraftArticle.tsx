@@ -1,5 +1,5 @@
 import type { Draft, Entity } from '../../../packages/domain/contracts';
-import { File } from './icons';
+import { File } from './shell-icons';
 
 /** A saved original is readable without creating a draft owner or running a command. */
 export function SavedDraftArticle({ draft, append, back, backLabel = 'Back to my draft' }: {

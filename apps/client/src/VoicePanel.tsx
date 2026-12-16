@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { MessageSquare, Mic, MicOff, PhoneOff, Square, VolumeUp, X } from './icons';
+import { MessageSquare, Mic, MicOff, PhoneOff, Square, VolumeUp, X } from './shell-icons';
 import type { Conversation } from '../../../packages/domain/assistant';
 import { matchesVoiceReturn, voiceReturn } from './voice-continuity';
 import type { VoiceController } from './voice-controller';

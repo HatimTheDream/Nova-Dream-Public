@@ -1,7 +1,7 @@
 import { motionPreference } from './interaction-feedback';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { ModuleId } from '../../../packages/domain/contracts';
-import { Settings, type Icon } from './icons';
+import { Settings, type Icon } from './shell-icons';
 import type { useReorder } from './useReorder';
 
 type Destination = { id: ModuleId; label: string; icon: Icon };

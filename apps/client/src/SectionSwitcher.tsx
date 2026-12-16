@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ModuleId } from '../../../packages/domain/contracts';
-import { ArrowDown, ArrowUp, Settings, type Icon } from './icons';
+import { ArrowDown, ArrowUp, Settings, type Icon } from './shell-icons';
 import { Dialog } from './ui';
 import { novaIcon } from './NovaIcon';
 

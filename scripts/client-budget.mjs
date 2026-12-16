@@ -194,7 +194,12 @@ import assert from 'node:assert/strict';
 // to the 913,948-byte 2.29.0 client. Both builds measured 929,068 total, with
 // 179,979 at startup and 72,825 in the largest deferred chunk. The source picker
 // is shared. The preparation editor and result panels load with their workspace.
-export const clientLimits = { startup: 180000, total: 930000, deferredChunk: 80000 };
+// 4.1 adds team, character, planning and connection controls. The full client
+// measured 1,021,742 gzip bytes versus 926,540 in 2.36.5. Defer the search
+// panel and feature icons. Startup falls from 178,882 to 178,441, and the
+// largest deferred chunk is 76,345. Keep the startup and per-chunk limits.
+// Count all emitted JS, including optional views, against the new total.
+export const clientLimits = { startup: 180000, total: 1025000, deferredChunk: 80000 };
 
 export function measureClient(manifest, bytesByFile, limits = clientLimits) {
   const entries = Object.keys(manifest).filter(key => manifest[key].isEntry);
