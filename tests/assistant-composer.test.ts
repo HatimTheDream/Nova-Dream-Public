@@ -7,7 +7,7 @@ import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Parser } from 'htmlparser2';
 import { blankRecord } from '../packages/domain/workspace-records';
-import { emptyDraft } from '../packages/domain/contracts';
+import { defaultLayout, emptyDraft } from '../packages/domain/contracts';
 
 const attachmentFixture = Symbol.for('nova.test.composer.attachments');
 const reactUrl = pathToFileURL(createRequire(import.meta.url).resolve('react')).href;
@@ -54,7 +54,9 @@ function renderComposer(files: FileState, existing = false, active = false, text
     const draft = { ...emptyDraft, text, projectId: options.projectFile ? 'source-project' : null, attachments: options.attachment ? [{ id: 'kept-file', name: options.invalidFile ? 'brief.docm' : 'notes.txt', size: 12, sha256: 'a'.repeat(64), mime: 'text/plain' }] : [], ...(existing ? { conversationId: 'conversation' } : {}) };
     const props = {
       appIcon: 'red',
-      snapshot: { epoch: 'epoch', deviceId: 'device', projects: options.projectFile ? [{ id: 'source-project', revision: 1, value: { name: 'Project', space: 'chat', purpose: '', instructions: '', attachments: [sourceFile] } }] : [], drafts: existing ? [{ id: 'draft:device:conversation', revision: 1, value: draft, updatedAt: time }] : [], records: { agent: [agent] } },
+      snapshot: { epoch: 'epoch', deviceId: 'device', cursor: 0, tasks: [], routines: [],
+        layout: { id: 'layout', revision: 1, updatedAt: time, deviceId: 'device', value: { ...structuredClone(defaultLayout), timezone: 'UTC' } },
+        projects: options.projectFile ? [{ id: 'source-project', revision: 1, value: { name: 'Project', space: 'chat', purpose: '', instructions: '', attachments: [sourceFile] } }] : [], drafts: existing ? [{ id: 'draft:device:conversation', revision: 1, value: draft, updatedAt: time }] : [], records: { agent: [agent] } },
       legacyJournal: { value: draft, revision: 1, dirty: !!options.dirty, saving: !!options.saving, submitBlocked: !!options.unconfirmedSave, change() {}, flush: async () => {} },
       controller: { space: 'chat', selectedId: conversation?.id, conversation, conversations: conversation ? [conversation] : [], statusRead: 'ready', connection: { state: options.disconnected ? 'disconnected' : 'ready', generation: 'generation', methods: [], grantedScopes: ['operator.write'] }, operations: active ? [{ id: 'operation', conversationId: 'conversation', nativeId: 'native', nativeRunId: options.noRunId ? undefined : 'run', cancelRequested: options.cancelRequested, state: 'running', context: { project: null, attachments: [], draftId: 'draft:device:conversation', draftRevision: 1, digest: 'fixture-context' }, createdAt: time, updatedAt: time }] : [], models: [], outputs: [], queue: [], pins: [], removals: [], select() {}, refresh: async () => {} },
       voice: { subscribeLevels: () => () => {}, getLevelsSnapshot: () => ({input: 0, output: 0}), subscribe: () => () => {}, getSnapshot: () => ({ phase: options.voicePhase ?? 'idle', turns: [] }) },

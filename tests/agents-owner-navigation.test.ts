@@ -61,11 +61,11 @@ class Fixture {
 }
 const snapshot: Snapshot = { epoch: 'epoch', deviceId: 'device', cursor: 0, tasks: [], drafts: [], projects: [], records: { agent: [], assignment: [], contact: [], content: [], profile: [] }, layout: { id: 'layout', revision: 1, deviceId: 'device', updatedAt: '', value: structuredClone(defaultLayout) }, capabilities: { assistant: false, voice: false, reason: '' } };
 const scope = 'epoch:device:window', hubKey = 'e3:hub:epoch:device:window';
-const actions = { openAgent() {}, assignWork() {}, openPlan() {}, openRoutine() {}, openContent() {}, editTask() {} };
+const actions = { chartView: {}, changeChart() {}, setPresentation() { return true; }, openAgent() {}, assignWork() {}, openPlan() {}, openRoutine() {}, openContent() {}, editTask() {} };
 
 test('Team search disclosure retains exact query through Escape and reopen without commands', async () => {
   const f = new Fixture(); f.open();
-  const make = () => AgentHub({ snapshot, presentation: 'team', setPresentation() {}, manage() {}, unfinished: [], ...actions });
+  const make = () => AgentHub({ snapshot, presentation: 'team', manage() {}, unfinished: [], ...actions });
   try {
     await f.render(make); assert.equal(f.writes.length, 0);
     button(f.tree, 'Search Team').props.onClick(); await f.render(make);
@@ -96,7 +96,7 @@ test('Team finds saved access by module and level without exposing stale grants 
   }));
   Object.assign(f.hub, { roster, total: roster.length, runtimeReady: true });
   f.open();
-  const make = () => AgentHub({ snapshot: source, presentation: 'team', setPresentation() {}, manage() {}, unfinished: [], ...actions,
+  const make = () => AgentHub({ snapshot: source, presentation: 'team', manage() {}, unfinished: [], ...actions,
     assignWork() { assert.fail('A search cannot assign work'); }, openChat() { assert.fail('A search cannot open a chat'); } });
   const rows = () => nodes(f.tree).filter(node => node.props?.className === 'hub-team-row');
   const search = async (value: string) => {
@@ -125,7 +125,7 @@ test('Team finds saved access by module and level without exposing stale grants 
 });
 test('failed room writing stays in its original owner and blocks departure until exact retention succeeds', async () => {
   const f = new Fixture(); f.open(); f.failedKey = hubKey + ':room-form';
-  const make = () => AgentHub({ snapshot, presentation: 'hub', setPresentation() {}, manage() {}, unfinished: [], ...actions });
+  const make = () => AgentHub({ snapshot, presentation: 'hub', manage() {}, unfinished: [], ...actions });
   try {
     await f.render(make); button(f.tree, 'Add Room').props.onClick(); await f.render(make);
     const field = nodes(f.tree).find(node => node.type === 'input' && node.props.value === 'Private office');
@@ -141,7 +141,7 @@ test('failed room writing stays in its original owner and blocks departure until
 });
 test('unreadable original room data is not replaced by a default or later new-room proposal', async () => {
   const f = new Fixture(); f.rows.set(hubKey + ':room-form', '{"name":"Original","template":"private"}'); f.unreadableKey = hubKey + ':room-form'; f.open();
-  const make = () => AgentHub({ snapshot, presentation: 'hub', setPresentation() {}, manage() {}, unfinished: [], ...actions });
+  const make = () => AgentHub({ snapshot, presentation: 'hub', manage() {}, unfinished: [], ...actions });
   try {
     await f.render(make); assert.equal(f.writes.length, 0);
     f.unreadableKey = ''; button(f.tree, 'Add Room').props.onClick(); await f.render(make);
@@ -187,7 +187,7 @@ test('profile review, active work and returned result links preserve their own e
 
 test('room Close and Dialog Escape retain the proposal; failed storage leaves writing visible and Add/Edit resumes it', async () => {
   const f = new Fixture(); f.open();
-  const make = () => AgentHub({ snapshot, presentation: 'hub', setPresentation() {}, manage() {}, unfinished: [], ...actions });
+  const make = () => AgentHub({ snapshot, presentation: 'hub', manage() {}, unfinished: [], ...actions });
   const roomDialog = () => nodes(f.tree).find(node => typeof node.type === 'function' && ['Add Room', 'Room Settings'].includes(node.props.title));
   try {
     await f.render(make); button(f.tree, 'Add Room').props.onClick(); await f.render(make);
@@ -211,7 +211,7 @@ test('room Close and Dialog Escape retain the proposal; failed storage leaves wr
 
 test('reopened room writing keeps an unavailable original readable without replacement or a command', async () => {
   const f = new Fixture(); f.rows.set(hubKey + ':room-form', JSON.stringify({ id: 'missing-room', name: 'Original unfinished 雪', template: 'private' })); f.open();
-  const make = () => AgentHub({ snapshot, presentation: 'hub', setPresentation() {}, manage() {}, unfinished: [], ...actions });
+  const make = () => AgentHub({ snapshot, presentation: 'hub', manage() {}, unfinished: [], ...actions });
   try {
     await f.render(make); assert.match(text(f.tree), /original room is unavailable/);
     assert.ok(nodes(f.tree).some(node => node.type === 'input' && node.props.value === 'Original unfinished 雪'));
@@ -232,7 +232,7 @@ test('Headquarters work identity is one tuple; a missing attempt never falls thr
 
 test('a confirmed room save cannot clear newer writing and a failed clear keeps the matching proposal', async () => {
   const f = new Fixture(); f.open();
-  const make = () => AgentHub({ snapshot, presentation: 'hub', setPresentation() {}, manage() {}, unfinished: [], ...actions });
+  const make = () => AgentHub({ snapshot, presentation: 'hub', manage() {}, unfinished: [], ...actions });
   const originalRequest = f.request.bind(f); let settle: (value: unknown) => void = () => {}, commands: any[] = [];
   f.request = async (path, body) => {
     if (body === undefined) return originalRequest(path, body);
@@ -268,7 +268,7 @@ test('a confirmed room save cannot clear newer writing and a failed clear keeps 
 
 test('a refused original room change retains its pending identity when clearing local storage fails', async () => {
   const f = new Fixture(); f.open();
-  const make = () => AgentHub({ snapshot, presentation: 'hub', setPresentation() {}, manage() {}, unfinished: [], ...actions });
+  const make = () => AgentHub({ snapshot, presentation: 'hub', manage() {}, unfinished: [], ...actions });
   const originalRequest = f.request.bind(f); const commands: any[] = []; let reject: (reason: unknown) => void = () => {};
   f.request = async (path, body) => {
     if (body === undefined) return originalRequest(path, body);

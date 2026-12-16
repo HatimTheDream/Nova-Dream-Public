@@ -105,7 +105,7 @@ RETAINED_SERVICE_UPGRADE = {
         'contracts.py': '143fc429bf27eb4545103d0a48294ebc1856d38b5b31a7ccbbafd3a5eb50239a',
         'produce-startup-inputs.py': '4a3c58ab811f86e1b8c78d71052bc2a6c531501036fc402674ee9a16f0ab15ea',
         'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
-        'qualified-startup.py': '8ae6c591d57115f259216249dfa4a93e449ea32369094eaddb8e7d67bc354da7',
+        'qualified-startup.py': 'be6bb1a9f1d7aaeeea5dacb6153fa87cabe50d6049a58c3129ab097f47a6757b',
     },
 }
 

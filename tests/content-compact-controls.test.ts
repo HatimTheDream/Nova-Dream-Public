@@ -15,6 +15,7 @@ const loader = registerHooks({
  load(url, context, next) {
   if (url === 'nova-test:content-compact') return { format: 'module', shortCircuit: true, source: `export * from ${JSON.stringify(react)};
    const h=()=>globalThis[Symbol.for('nova.test.content-compact')];
+   export const useContext=context=>h().context(context);
    export const useState=v=>h().state(v),useRef=v=>h().ref(v),useId=()=>h().id();
    export const useEffect=(f,d)=>h().effect(f,d),useLayoutEffect=useEffect;
    export const useMemo=(f,d)=>h().memo(f,d),useCallback=(f,d)=>h().memo(()=>f,d);` };
@@ -26,6 +27,7 @@ const { default: RecordsPage } = await import('../apps/client/src/RecordsPage');
 const { ContentLibrary } = await import('../apps/client/src/ContentLibrary');
 const {ContentExport,cleanContentExport}=await import('../apps/client/src/ContentExport');
 const { retainedWindowId } = await import('../apps/client/src/useWorkspace');
+const { TeamChartNavigation } = await import('../apps/client/src/TeamChartNavigation');
 loader.deregister();
 const nodes = (node: any): any[] => Array.isArray(node) ? node.flatMap(nodes) : node?.props ? [node, ...nodes(node.props.children)] : [];
 const text = (node: any): string => Array.isArray(node) ? node.map(text).join('') : node?.props ? text(node.props.children) : typeof node === 'string' || typeof node === 'number' ? String(node) : '';
@@ -53,6 +55,7 @@ function host(initialComponent: (props: any) => any, initialProps: any, respond:
   const frames: (() => void)[] = [], intervals = new Set<() => void>(), storage = new Map<string, string>(), calls: { path: string; body: any }[] = [];
   const values: Record<PropertyKey, unknown> = {
     [key]: {
+      context(value: unknown) { assert.equal(value, TeamChartNavigation); return null; },
       state(value: any) { const i = cursor++; if (!cells[i]) cells[i] = { value: typeof value === 'function' ? value() : value }; return [cells[i].value, (next: any) => { const value = typeof next === 'function' ? next(cells[i].value) : next; if (!Object.is(value, cells[i].value)) { cells[i].value = value; dirty = true; } }]; },
       ref(value: any) { return cells[cursor++] ??= { current: value }; },
       effect(run: () => void | (() => void), deps: unknown[]) { const i = cursor++, prior = cells[i]; if (!prior || deps.some((value, n) => !Object.is(value, prior.deps[n]))) { cells[i] = { deps, cleanup: prior?.cleanup }; effects.push(() => { cells[i].cleanup?.(); cells[i].cleanup = run(); }); } },

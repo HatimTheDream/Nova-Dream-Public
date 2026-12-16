@@ -12,6 +12,7 @@ const loader=registerHooks({
  load(url,context,next){
   if(url==='content-panel:react')return {format:'module',shortCircuit:true,source:`export * from ${JSON.stringify(react)};
    const h=()=>globalThis[Symbol.for('nova.test.content-panel-retention')];
+   export const useContext=context=>h().context(context);
    export const useState=v=>h().state(v),useRef=v=>h().ref(v),useMemo=(f,d)=>h().memo(f,d),useEffect=(f,d)=>h().effect(f,d),useLayoutEffect=useEffect,useCallback=(f,d)=>h().memo(()=>f,d),useId=()=>h().memo(()=>crypto.randomUUID(),[]);`};
   if(url.endsWith('.css'))return {format:'module',shortCircuit:true,source:''};
   return next(url,context);
@@ -26,6 +27,7 @@ const {ContentPanelDraftNotice}=await import('../apps/client/src/useContentPanel
 const {ContentRecoveryDetails,ContentCopy}=await import('../apps/client/src/ContentRecoveryPanel');
 const {mayLeaveRecordDrafts}=await import('../apps/client/src/record-draft-navigation');
 const {useWorkspace,retainedWindowId}=await import('../apps/client/src/useWorkspace');
+const { TeamChartNavigation } = await import('../apps/client/src/TeamChartNavigation');
 loader.deregister();
 const nodes=(node:any):any[]=>Array.isArray(node)?node.flatMap(nodes):node?.props?[node,...nodes(node.props.children)]:[];
 const text=(node:any):string=>Array.isArray(node)?node.map(text).join(''):node?.props?text(node.props.children):typeof node==='string'||typeof node==='number'?String(node):'';
@@ -34,6 +36,7 @@ const field=(tree:any,label:string)=>nodes(nodes(tree).find(node=>node.type==='l
 const notice=(tree:any)=>nodes(tree).find(node=>node.type===ContentPanelDraftNotice).props.draft;
 const settle=async()=>{for(let i=0;i<6;i++)await new Promise<void>(resolve=>setImmediate(resolve));};
 class Hooks{
+ context(value:unknown){assert.equal(value,TeamChartNavigation);return null;}
  cursor=0;cells:any[]=[];effects:(()=>void)[]=[];closed=false;
  state(v:any){const i=this.cursor++;this.cells[i]??={value:typeof v==='function'?v():v};return[this.cells[i].value,(next:any)=>{this.cells[i].value=typeof next==='function'?next(this.cells[i].value):next;}];}
  ref(v:any){return this.cells[this.cursor++]??={current:v};}

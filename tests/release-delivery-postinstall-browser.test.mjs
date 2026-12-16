@@ -72,6 +72,15 @@ test('required startup Home Tasks and saved Assistant read producers fit the nar
  const paths=[...group[1].matchAll(/'([^']+)'/g)].map(m=>m[1]);assert.ok(group[1].includes('calendarReadPath(range)'));assert.match(initial,/addDays\(from, 42\)/);assert.match(initial,/calendarReadPath.*calendar\/state\?/);
  const inboxRead=inbox.match(/const accounts = await request<AccountsState>\('([^']+)'\)/);assert.ok(inboxRead);paths.push(inboxRead[1]);
  for(const m of assistant.matchAll(/read: signal => request<[^>]+>\('([^']+)', undefined, signal\)/g))paths.push(m[1]);
+ const models=source('useModelCatalog.ts');
+ assert.match(assistant,/\buseModelCatalog\(snapshot\.epoch, snapshot\.deviceId,/);
+ const prepared=models.match(/const prepared = \(\) => request<AssistantModel\[\]>\('([^']+)', undefined, signal\)/);
+ assert.ok(prepared,'audit the prepared model list request');paths.push(prepared[1]);
+ // The interactive picker can ask the gateway for a fresh list. A recovery
+ // check can read the prepared list only, even when it opens a saved chat.
+ const connected=models.match(/request<AssistantModel\[\]>\('([^']+)' \+ mode, undefined, signal, 30000\)/);
+ assert.equal(connected?.[1],prepared[1]+'?discovery=');
+ for(const mode of ['auto','refresh'])assert.equal(allowedRecoveryRequest('GET',origin+'/api/'+connected[1]+mode,'',input.assistant.conversationId),false);
  const homeRead=home.match(/request<unknown>\('([^']+)'\)/);assert.ok(homeRead);paths.push(homeRead[1]);assert.match(groups,/request\(`assistant\/groups\$\{/);paths.push('assistant/groups');assert.match(taskCalendar,/to: addDays\(from, 60\)/);
  paths.push('calendar/state?from=2026-10-25&to=2026-12-06&timezone=America%2FLos_Angeles','calendar/state?from=2026-10-25&to=2026-12-24&timezone=America%2FLos_Angeles');
  assert.deepEqual([...new Set(paths)].sort(),['accounts','agents/hub?archived=false','assistant/groups','assistant/models','assistant/outputs','assistant/state','home/library','calendar/state?from=2026-10-25&to=2026-12-06&timezone=America%2FLos_Angeles','calendar/state?from=2026-10-25&to=2026-12-24&timezone=America%2FLos_Angeles','profile/progress'].sort());
