@@ -10,12 +10,16 @@ import { verifyPostinstallAdmission } from './release-postinstall-admission.mjs'
 export { verifyPostinstallAdmission };
 import { verifyPostinstallBrowserRecovery } from './release-delivery-postinstall-browser.mjs';
 import { DEADLINE_SCOPE, DEADLINE_BRANCH, DEADLINE_REASON, verifyOrdinaryStart, verifyExpiredWindow, deadlineRequest, verifyRecoveryScope } from './release-delivery-browser-deadline.mjs';
+import {FIRST_SESSION_BRANCH} from './release-first-session-policy.mjs';
+import {verifyFirstSession,sessionHistory} from './release-first-session-owner.mjs';
+import {requireAcceptanceOwner} from './release-storage-default.mjs';
+import {verifyInterruptedBrowser} from './release-first-session-browser.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);};
 const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
 const hash=z.string().regex(/^[a-f0-9]{64}$/),ref=z.object({path:z.string().refine(isAbsolute),sha256:hash}).strict();
 const json=r=>JSON.parse(readEvidenceFile(ref.parse(r),{maximum:8*1024**2}));
 const pair=s=>z.object({private:s,public:s}).strict();
-const source=z.object({root:z.string().refine(isAbsolute),repository:z.string(),branch:z.enum(['operator/browser-postinstall-recovery-r1', DEADLINE_BRANCH]),commit:z.string().regex(/^[a-f0-9]{40}$/)}).strict();
+const source=z.object({root:z.string().refine(isAbsolute),repository:z.string(),branch:z.enum(['operator/browser-postinstall-recovery-r1', DEADLINE_BRANCH, FIRST_SESSION_BRANCH]),commit:z.string().regex(/^[a-f0-9]{40}$/)}).strict();
 
 const ownerRefs=z.object({session:ref,launcher:ref,intent:ref,exit:ref,childResult:ref,stdout:ref}).strict();
 const mailPolicy={mailActivityPolicy:z.literal('blocked'),mailFunctionalityCoverage:z.literal('unverified')};
@@ -27,19 +31,22 @@ export const postinstallCoverageSchema=z.object({acceptanceScope:z.enum([POSTINS
 export const postinstallRequestSchema=z.object({format:z.literal(1),kind:z.literal('nova-postinstall-browser-recovery-request'),operationId:z.uuid(),
  historical:z.object({root:z.string().refine(isAbsolute),manifest:ref}).strict(),operatorSources:pair(source),ciRuns:pair(z.number().int().positive()),
  sessionId:z.uuid(),durationMs:z.number().int().min(60000).max(1800000),capacity:z.object({diskReserveBytes:z.number().int().min(2147483648),workingAllowanceBytes:z.number().int().min(536870912)}).strict(),
- owner:z.object({session:ref,launcher:ref,intent:ref,exit:ref,childResult:ref,stdout:ref}).strict(),
+ owner:ownerRefs,firstSession:ref.optional(),firstSessionCloseout:ownerRefs.optional(),
  failure:z.union([z.object({failed:ref,closed:ref,memory:ref}).strict(),z.object({response:ref,observation:ref,review:ref}).strict()]),correction:correctionRequest.optional(),admission:z.object({plan:ref,review:ref,intent:ref}).strict().optional()}).strict()
- .refine(v=>Object.values(v.operatorSources).every(s=>(s.branch===DEADLINE_BRANCH)===deadlineRequest(v))
+ .refine(v=>Boolean(v.firstSession)===Boolean(v.firstSessionCloseout)&&(!v.firstSession||deadlineRequest(v))
+   &&Object.values(v.operatorSources).every(s=>s.branch===(v.firstSession?FIRST_SESSION_BRANCH:deadlineRequest(v)?DEADLINE_BRANCH:'operator/browser-postinstall-recovery-r1'))
    && (!deadlineRequest(v) || (!v.correction && v.durationMs === 1200000)),'postinstall-cause-and-source-mismatch');
 const binding=z.object({descriptorSha256:hash,targetIdentity:hash,previousGrantSha256:hash.nullable(),browserKey:z.uuid(),browserInputSha256:hash,
  browserObservationSha256:hash,prerequisitesSha256:hash,coordinatorSha256:hash,eventHighWaterMark:z.number().int().nonnegative(),historySha256:hash}).strict();
 const operatorSchema=z.object({adapterIdentity:hash,sources:pair(source),sourceFiles:z.array(z.object({name:z.string(),sha256:hash}).strict()).min(1).max(512),ci:pair(ref)}).strict();
 export const postinstallAuthoritySchema=z.object({format:z.literal(1),kind:z.literal('nova-postinstall-browser-observation-authority'),operationId:z.uuid(),
  sessionId:z.uuid(),startedAtMs:z.number().int().nonnegative(),deadlineAtMs:z.number().int().positive(),request:ref,plan:ref,browserReadiness:ref,
- browserKey:z.uuid(),browserInputSha256:hash,snapshot:binding,operator:operatorSchema,
+ browserKey:z.uuid(),browserInputSha256:hash,snapshot:binding,operator:operatorSchema,firstSession:ref.optional(),
  acceptanceScope:z.enum([POSTINSTALL_SCOPE,DEADLINE_SCOPE]),originalTransitionCoverage:z.literal('unverified'),transitionCoverageGaps:postinstallCoverageSchema.shape.transitionCoverageGaps,
  automaticRenewal:z.literal(false),installationPermitted:z.literal(false),assistantDispatchPermitted:z.literal(false),mailActivityPolicy:mailPolicy.mailActivityPolicy.optional(),mailFunctionalityCoverage:mailPolicy.mailFunctionalityCoverage.optional()}).strict().refine(v=>(v.mailActivityPolicy===undefined)===(v.mailFunctionalityCoverage===undefined),'postinstall-correction-policy-pair-required').refine(v=>v.acceptanceScope!==DEADLINE_SCOPE||v.mailActivityPolicy==='blocked','deadline-mail-fence-required').refine(v=>v.deadlineAtMs>v.startedAtMs&&v.deadlineAtMs-v.startedAtMs<=1800000,'finite-postinstall-browser-window-required')
- .refine(p=>(p.acceptanceScope===DEADLINE_SCOPE)===(p.snapshot.previousGrantSha256===null),'postinstall-browser-admission-route-mismatch');
+ .refine(p=>Object.values(p.operator.sources).every(s=>(s.branch===FIRST_SESSION_BRANCH)===Boolean(p.firstSession))
+   &&(p.firstSession?p.acceptanceScope===DEADLINE_SCOPE&&p.snapshot.previousGrantSha256!==null:
+   (p.acceptanceScope===DEADLINE_SCOPE)===(p.snapshot.previousGrantSha256===null)),'postinstall-browser-admission-route-mismatch');
 export function postinstallCoverage(output){
  if(output?.acceptanceScope===undefined){need(output?.kind!=='nova-postinstall-browser-recovery-acceptance','postinstall-coverage-required');return {};}
  return postinstallCoverageSchema.parse({acceptanceScope:output.acceptanceScope,originalTransitionCoverage:output.originalTransitionCoverage,transitionCoverageGaps:output.transitionCoverageGaps,...(output.mailActivityPolicy===undefined?{}:{mailActivityPolicy:output.mailActivityPolicy}),...(output.mailFunctionalityCoverage===undefined?{}:{mailFunctionalityCoverage:output.mailFunctionalityCoverage})});
@@ -61,7 +68,8 @@ export function postinstallSnapshot(journal,id,raw,{now=Date.now(),assertAbsent=
  const input=browser.input;
  if(deadline){
   need(retained.state==='active' && json(input.original).binding.descriptorSha256===retained.descriptor_hash,'deadline-original-descriptor-changed');
-  verifyExpiredWindow(journal,request,browser,grant,now);
+  if(request.firstSession)verifyInterruptedBrowser(journal,request,browser,grant,now,assertAbsent);
+  else verifyExpiredWindow(journal,request,browser,grant,now);
  }else{
  need(grant?.proof.browserWindowRecovery&&grant.proof.browserReservation,'postinstall-original-fixed-browser-required');
  const original=json(input.original),prepared=json(input.prepared),old=grant.proof.browserReservation;
@@ -79,6 +87,7 @@ export function postinstallSnapshot(journal,id,raw,{now=Date.now(),assertAbsent=
  need(coordinator?.state==='completed'&&coordinator.externalJobId===installation.externalId&&input.installed?.operationId===id
   &&same(input.assistant,assistant.current.output)&&assistant.current.receipt&&same(json(assistant.current.receipt),input.assistant)
   &&input.assistant.savedReplyAccepted===true&&input.assistant.browserUiVerified===false,'postinstall-installation-or-saved-reply-changed');
+ if(!request.firstSession){
  const session=json(request.owner.session),launcher=json(request.owner.launcher),intent=json(request.owner.intent),exit=json(request.owner.exit),child=json(request.owner.childResult),stdout=json(request.owner.stdout);
  if(deadline)verifyOrdinaryStart(journal,request,d,session,launcher,intent);
  else need(session.kind==='nova-storage-default-session'&&session.operationId===id&&session.mode==='resume'&&same(session.observationIntent,request.owner.intent)
@@ -95,8 +104,9 @@ export function postinstallSnapshot(journal,id,raw,{now=Date.now(),assertAbsent=
  const dir=dirname(request.owner.intent.path),root=dirname(dirname(dir));need(resolve(request.owner.session.path)===resolve(root,'session-'+pathBasename(dir)+'.json'),'postinstall-original-session-location-changed');
  need(resolve(dirname(request.owner.launcher.path))===resolve(root)&&readdirSync(join(root,'observations')).filter(n=>/^observation-[0-9]{4,}$/.test(n)).sort().at(-1)===pathBasename(dir),'postinstall-unclassified-owner-attempt');
  for(const [key,name]of Object.entries({exit:'exit.json',childResult:'default-child-result.json',stdout:'stdout.json'}))need(resolve(request.owner[key].path)===resolve(dir,name),'postinstall-original-observation-path-changed');
- return {descriptorSha256:retained.descriptor_hash,targetIdentity:d.targetIdentity,previousGrantSha256:deadline?null:grant.sha256,browserKey:browser.key,browserInputSha256:browser.inputSha256,
-  browserObservationSha256:sha256(canonical(browser.current)),prerequisitesSha256:sha256(canonical(phases)),coordinatorSha256:sha256(canonical(coordinator)),...history(journal,id)};
+ }
+ return {descriptorSha256:retained.descriptor_hash,targetIdentity:d.targetIdentity,previousGrantSha256:deadline&&!request.firstSession?null:grant.sha256,browserKey:browser.key,browserInputSha256:browser.inputSha256,
+  browserObservationSha256:sha256(canonical(browser.current)),prerequisitesSha256:sha256(canonical(phases)),coordinatorSha256:sha256(canonical(coordinator)),...(request.firstSession?sessionHistory:history)(journal,id)};
 }
 function pathBasename(p){return p.replaceAll('\\','/').split('/').at(-1);}
 function verifyAuthorityRecord(journal,id,saved,{now=Date.now(),effect=false,currentExecutable=true}={}){
@@ -106,7 +116,14 @@ function verifyAuthorityRecord(journal,id,saved,{now=Date.now(),effect=false,cur
  const blockMail=Boolean(request.correction)||deadlineRequest(request);
  need(blockMail===(p.mailActivityPolicy==='blocked')&&blockMail===(p.mailFunctionalityCoverage==='unverified'),'postinstall-correction-authority-policy-required');
  const retained=journal.loadDelivery(id);need((journal.deliveryOperatorContinuation(id)?.sha256??null)===p.snapshot.previousGrantSha256,'postinstall-original-grant-changed');need(retained.descriptor_hash===p.snapshot.descriptorSha256&&retained.descriptor.targetIdentity===p.snapshot.targetIdentity,'postinstall-descriptor-changed');
- const original=history(journal,id,p.snapshot.eventHighWaterMark);need(same(original,{eventHighWaterMark:p.snapshot.eventHighWaterMark,historySha256:p.snapshot.historySha256}),'postinstall-original-history-changed');
+ if(request.firstSession){
+  const first=verifyFirstSession(journal,id,{now});
+  need(same(first,json(request.firstSession))&&first.proof.operator.adapterIdentity===p.operator.adapterIdentity
+   &&same(first.proof.operator.sources,p.operator.sources)&&same(first.proof.storageSession,request.firstSessionCloseout.session),
+   'postinstall-first-session-authority-changed');
+  for(const r of Object.values(request.firstSessionCloseout))readEvidenceFile(r,{maximum:8*1024**2});
+ }
+ const original=(request.firstSession?sessionHistory:history)(journal,id,p.snapshot.eventHighWaterMark);need(same(original,{eventHighWaterMark:p.snapshot.eventHighWaterMark,historySha256:p.snapshot.historySha256}),'postinstall-original-history-changed');
  const browser=journal.deliveryPhase(id,'browser');need(browser?.key===p.browserKey&&browser.inputSha256===p.browserInputSha256,'postinstall-original-browser-changed');
  const phases=['private-source','public-source','private-ci','public-ci','artifacts','route','package','sign','capacity','recovery','publication','installation','assistant'].map(n=>journal.deliveryPhase(id,n));
  need(sha256(canonical(phases))===p.snapshot.prerequisitesSha256&&sha256(canonical(journal.intent(id)))===p.snapshot.coordinatorSha256,'postinstall-completed-history-changed');
@@ -116,6 +133,13 @@ function verifyAuthorityRecord(journal,id,saved,{now=Date.now(),effect=false,cur
  for(const side of ['private','public']){const ci=verifyOperatorCi(json(p.operator.ci[side]),p.operator.sources[side]);need(ci.run.id===request.ciRuns[side],'postinstall-exact-ci-changed');}
  const rows=p.operator.sourceFiles;need(sha256(canonical(rows))===p.operator.adapterIdentity,'postinstall-operator-graph-changed');
  for(const row of rows){if(currentExecutable)readEvidenceFile({path:fileURLToPath(new URL(row.name,import.meta.url)),sha256:row.sha256},{maximum:8*1024**2});for(const side of ['private','public'])readEvidenceFile({path:resolve(p.operator.sources[side].root,side==='private'?'edition3/scripts':'scripts',row.name),sha256:row.sha256},{maximum:8*1024**2});}
+ if(effect&&request.firstSession){
+  const path=process.env.NOVA_RELEASE_STORAGE_SESSION;
+  requireAcceptanceOwner({path,sha256:sha256(readFileSync(path))},'reconcile-browser-recovery',p.request);
+  now=Date.now();
+  const {eta}=journal.deliveryTimeline(id,now);
+  need(!eta.dueReviews.length&&!eta.suspendNewAttemptsFor.length,'postinstall-deadline-review-required');
+ }
  need(!effect||now>=p.startedAtMs&&now<p.deadlineAtMs,'postinstall-browser-authority-expired');return saved;
 }
 
@@ -218,6 +242,7 @@ export async function reconcilePostinstallBrowser(journal,id,requestRef,{planOnl
   verifyPostinstallAdmission(request,plan,after,operator,at);
   const proof=postinstallAuthoritySchema.parse({format:1,kind:'nova-postinstall-browser-observation-authority',operationId:id,sessionId:request.sessionId,startedAtMs:at,deadlineAtMs:at+request.durationMs,
    request:requestRef,plan:request.admission.plan,browserReadiness,browserKey:after.browserKey,browserInputSha256:after.browserInputSha256,snapshot:after,operator,
+   ...(request.firstSession?{firstSession:request.firstSession}:{}),
    acceptanceScope:deadlineRequest(request)?DEADLINE_SCOPE:POSTINSTALL_SCOPE,originalTransitionCoverage:'unverified',transitionCoverageGaps:[...POSTINSTALL_GAPS],...(request.correction||deadlineRequest(request)?{mailActivityPolicy:'blocked',mailFunctionalityCoverage:'unverified'}:{}),automaticRenewal:false,installationPermitted:false,assistantDispatchPermitted:false});
   saved=request.correction?journal.recordPostinstallCorrection(id,{format:1,kind:'nova-postinstall-connected-mail-correction-record',operationId:id,predecessorSha256:original.sha256,predecessorAuthority:request.correction.predecessorAuthority,predecessorStatus:predecessor.statusRef,predecessorTransport:predecessor.transportReceipt,proof},at,{assertAbsent}):journal.recordPostinstallRecovery(id,proof,at,{assertAbsent});
  }

@@ -6,6 +6,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from '../scripts/release-plan.mjs';
+import { selectedStartupPrior } from '../scripts/release-delivery-package.mjs';
 import { verifyCandidate } from '../scripts/candidate.mjs';
 import { createFullBundleAdapter, createFullSignAdapter } from '../scripts/release-delivery-full.mjs';
 import { signUpdateManifest } from '../scripts/update-manifest.mjs';
@@ -71,6 +72,34 @@ async function packageFull(f) {
   await adapter.validate({ descriptor: f.descriptor, input }); const result = await adapter.execute(context); await adapter.verify(result, context);
   return { adapter, context, result };
 }
+
+test('bundle and capacity qualify the installed build from the pinned private candidate', t => {
+  const f = fixture();
+  t.after(() => rmSync(f.root, { recursive: true, force: true }));
+  const host = { priorVersion: '2.3.0', priorBuildVersion: '1.0.287' };
+  const compatibility = { fromNovaVersion: '2.3.0', fromSchemaVersion: 1 };
+  const descriptor = (base = f.base, selected = host) => ({ ...f.descriptor,
+    target: f.put(join(f.root, 'target.json'), { bases: { private: base }, full: { host: selected } }) });
+  const get = (d = descriptor(), c = compatibility, h = host) => selectedStartupPrior(d, c, h);
+  const actual = get();
+  assert.equal(actual.id, f.base.candidateId);
+  assert.equal(actual.manifest.buildVersion, host.priorBuildVersion);
+  assert.equal(actual.manifest.apiVersion, 1);
+  for (const priorBuildVersion of [undefined, '1.0.286', '1.0.288']) {
+    const other = { ...host, priorBuildVersion };
+    assert.throws(() => get(descriptor(), compatibility, other), /startup-selected-base-changed/);
+    assert.throws(() => get(descriptor(f.base, other), compatibility, other), /startup-selected-base-changed/);
+  }
+  for (const changed of [{ fromSchemaVersion: 2 }, { fromNovaVersion: '2.2.0' }])
+    assert.throws(() => get(descriptor(), { ...compatibility, ...changed }), /startup-selected-base-changed/);
+  assert.throws(() => get(descriptor(f.artifacts.private)), /startup-selected-base-required/);
+  assert.throws(() => get(descriptor({ ...f.base, manifest: f.artifacts.private.manifest })), /base-manifest-path-changed/);
+  const pinned = descriptor();
+  f.put(pinned.target.path, { bases: { private: f.artifacts.public } });
+  assert.throws(() => get(pinned));
+  f.put(join(f.base.directory, 'dist/client/index.html'), Buffer.from('changed'));
+  assert.throws(() => get(), /Rebuild before starting/);
+});
 
 test('full bundle calls the maintained packager and reconciles without repeating the pair producer', async () => {
   const f = fixture(), { adapter, context, result } = await packageFull(f);

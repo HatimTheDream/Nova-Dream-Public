@@ -9,7 +9,9 @@ import { sha256, canonicalBrowser } from '../scripts/release-delivery-browser-pr
 import { verifyDeadlineHistory } from '../scripts/release-browser-history.mjs';
 import { DEADLINE_BRANCH, DEADLINE_SCOPE, DEADLINE_REASON, deadlineTerminal, verifyExpiredWindow, verifyRecoveryScope } from '../scripts/release-delivery-browser-deadline.mjs';
 import { DEADLINE_CHECKS, RECOVERY_MAIL_POLICY, RECOVERY_GAPS, verifySavedHistory } from '../scripts/release-delivery-postinstall-browser-worker.mjs';
-import { postinstallCoverage } from '../scripts/release-delivery-postinstall-recovery.mjs';
+import { postinstallCoverage, postinstallRequestSchema } from '../scripts/release-delivery-postinstall-recovery.mjs';
+import {FIRST_SESSION_BRANCH,firstSessionRequest,sessionWindow,verifySessionAdmission,validateUnstarted} from '../scripts/release-first-session-policy.mjs';
+import {verifyManager} from '../scripts/release-first-session-status.mjs';
 import { verifyPostinstallBrowserRecovery } from '../scripts/release-delivery-postinstall-browser.mjs';
 import { postinstallReadinessFixture, postinstallAcceptanceFixture } from '../support/postinstall-browser-fixture.mjs';
 
@@ -86,6 +88,104 @@ function fixture(t) {
    deliveryPhase:()=>({state:'completed',current:{observedAtMs:deadlineAtMs+200}})};
  return {operationId,sessionId,now,original,prepared,input,status,request,grant,browser,journal,bind,save,edges};
 }
+
+test('the first-session route authenticates the original unsent reservation and separate clocks',t=>{
+ const f=fixture(t),{save,operationId:id,original,sessionId,prepared,status,input}=f;
+ const session=randomUUID(),key=input.assistant.key,at=f.now+60000;
+ const reused=save('owner.json',{placeholder:true}),root=dirname(reused.path);
+ const owner=Object.fromEntries(['session','launcher','intent','exit','childResult','stdout'].map(k=>[k,reused]));
+ const source={branch:FIRST_SESSION_BRANCH,root,commit:'a'.repeat(40),repository:'Example/app'};
+ const operatorSources={private:source,public:{...source,repository:'Example/mirror'}},ciRuns={private:1,public:2};
+ const {observation,response}=f.request.failure;
+ const review=save('terminal.json',{kind:'nova-first-session-terminal-review',status:'passed',independentReview:true,
+   operationId:id,observation,response,originalTransitionCoverage:'unverified',edgeMonitoring:'unavailable',
+   browserAliveAtLastHeartbeat:true,originalBrowserClosed:true,noAssistantDirectory:true,noBrowserAcceptanceRequest:true});
+ const common={format:1,operationId:id,operatorSources,ciRuns,historical:{root,manifest:reused},
+   owner,failure:{observation,response,review}};
+ const core={...common,kind:'nova-first-session-recovery-request',sessionId:session,original:input.original,prepared:input.prepared};
+ const installed={...input.installed,operationId:id,route:'full',budgetMs:300000};
+ const originalCreatedAtMs=original.deadlineAtMs-600000,originalDeadlineAtMs=originalCreatedAtMs+300000;
+ const originalParent={phase:'assistant',createdAtMs:originalCreatedAtMs,key,state:'uncertain',input:installed,
+   inputSha256:hash(installed),current:{key,observedAtMs:f.now,reason:'producer-response-unavailable',receipt:null,
+    output:{originalKey:key,originalOutcomeUncertain:true,producerErrorCode:'assistant-original-deadline-exhausted'}}};
+ const empty=Array(6).fill(null);
+ validateUnstarted(originalParent,empty,null,at);
+ for(let i=0;i<empty.length;i++)assert.throws(()=>validateUnstarted(originalParent,empty.with(i,{state:'reserved'}),null,at),/never-started/);
+ assert.throws(()=>validateUnstarted(originalParent,empty,{},at),/never-started/);
+ assert.throws(()=>validateUnstarted({...originalParent,externalId:id},empty,null,at),/expired-parent/);
+ assert.throws(()=>validateUnstarted({...originalParent,current:{...originalParent.current,observedAtMs:originalDeadlineAtMs-1}},empty,null,at),/expired-parent/);
+ const h=hash('example'),snapshot={descriptorSha256:original.binding.descriptorSha256,targetIdentity:h,previousGrantSha256:h,
+    assistantKey:key,assistantInputSha256:hash(installed),originalCreatedAtMs,originalDeadlineAtMs,observationsSha256:h,
+    prerequisitesSha256:h,coordinatorSha256:h,eventHighWaterMark:1,historySha256:h};
+ const operator={adapterIdentity:h,sources:operatorSources,ci:{private:reused,public:reused},sourceFiles:[{name:'file',sha256:h}]};
+ const evidence={originalSha256:input.original.sha256,operationId:id,parentKey:key,filesSha256:hash(status.files),
+   directoryAbsent:true,browserRequestAbsent:true,oldCgroupAbsent:true,profileIdle:true,observedAtMs:f.now,profileSha256:h};
+ const readiness=save('check.json',{kind:'nova-first-session-readiness',hostWrites:false,operationId:id,assistantKey:key,
+   inputSha256:hash(installed),receivedAtMs:at-100,response:{exitCode:0,diagnosticsTruncated:false,uncertain:false,stderr:'',
+    stdout:JSON.stringify({ok:true})+'\n'+JSON.stringify(evidence)}});
+ const planValue={format:1,kind:'nova-first-session-recovery-plan',request:core,operator,operationId:id,snapshot,readiness,
+   readOnly:true,hostEffects:false,journalWrites:false,plannedAtMs:at-90};
+ const plan=save('plan.json',planValue);
+ const reviewed=save('review.json',{kind:'nova-first-session-plan-review',operationId:id,status:'passed',independentReview:true,
+    plan,readiness,operatorAdapterIdentity:h,noSessionOrSubmit:true,originalWindowExpired:true,reviewedAtMs:at-60});
+ const intent=save('intent.json',{kind:'nova-first-session-intent',operationId:id,plan,review:reviewed,sessionId:session,
+    assistantKey:key,maximumSubmissions:1,automaticReplayPermitted:false,installationPermitted:false,
+    browserDispatchPermitted:false,issuedAtMs:at-30,expiresAtMs:at+120000});
+ const admitted=firstSessionRequest.parse({...core,admission:{plan,review:reviewed,intent}});
+ verifySessionAdmission(admitted,planValue,snapshot,operator,at);
+ assert.throws(()=>verifySessionAdmission(admitted,planValue,snapshot,operator,at+120000),/execution-intent/);
+ assert.throws(()=>verifySessionAdmission(admitted,{...planValue,readOnly:false},snapshot,operator,at),/read-only-plan/);
+ assert.throws(()=>verifySessionAdmission(admitted,planValue,{...snapshot,eventHighWaterMark:2},operator,at),/read-only-plan/);
+ const proof={format:1,kind:'nova-first-session-authority',operationId:id,sessionId:session,startedAtMs:at,
+   deadlineAtMs:at+300000,request:save('request.json',admitted),plan,readiness,storageSession:reused,snapshot,operator,
+   automaticRenewal:false,installationPermitted:false,browserDispatchPermitted:false,maximumSubmissions:1};
+ const auth={proof,sha256:hash(proof),recordedAtMs:at};
+ const journal={deliveryFirstSession:()=>auth,deliveryOperatorContinuation:()=>({sha256:h})};
+ assert.equal(sessionWindow({},id,originalParent).deadlineAtMs,originalDeadlineAtMs);
+ const window=sessionWindow(journal,id,originalParent);
+ assert.equal(window.originalDeadlineAtMs,originalDeadlineAtMs);
+ assert.equal(window.deadlineAtMs,at+300000);
+ assert.throws(()=>sessionWindow(journal,id,{...originalParent,key:randomUUID()}),/parent-binding/);
+ assert.throws(()=>sessionWindow({...journal,deliveryOperatorContinuation:()=>null},id,originalParent),/parent-binding/);
+ const firstSession=save('first.json',auth);
+ const assistant={...input.assistant,kind:'nova-delivery-saved-assistant-reply',inputSha256:hash(installed),
+   originalDeadlineAtMs,firstSession:window.firstSession,savedReplyAccepted:true,browserUiVerified:false};
+ const browser={...input,assistant,installed},request=postinstallRequestSchema.parse({...common,sessionId,firstSession,
+   kind:'nova-postinstall-browser-recovery-request',durationMs:1200000,capacity:{diskReserveBytes:2147483648,workingAllowanceBytes:536870912},
+   firstSessionCloseout:owner});
+ const check=(r=request,i=browser)=>deadlineTerminal(r,i,original,prepared);
+ assert.deepEqual(check(),{filesSha256:hash(status.files),observedAtMs:status.observedAtMs,profileSha256:h,unstartedFirstSession:true});
+ assert.throws(()=>check({...request,sessionId:session}),/provenance/);
+ assert.throws(()=>check(request,{...browser,assistant:{...assistant,browserUiVerified:true}}),/saved-reply/);
+ assert.throws(()=>check(request,{...browser,assistant:{...assistant,originalDeadlineAtMs:at+300000}}),/saved-reply/);
+ assert.throws(()=>check({...request,firstSession:save('changed.json',{...auth,sha256:h})}),/provenance/);
+ assert.throws(()=>postinstallRequestSchema.parse({...request,firstSessionCloseout:undefined}),/cause-and-source/);
+ assert.throws(()=>postinstallRequestSchema.parse({...request,operatorSources:{...operatorSources,
+  private:{...source,branch:DEADLINE_BRANCH}}}),/cause-and-source/);
+ const browserAuthority={operator,firstSession,acceptanceScope:DEADLINE_SCOPE,mailActivityPolicy:'blocked',
+   mailFunctionalityCoverage:'unverified',snapshot:{previousGrantSha256:h,browserKey:key,browserInputSha256:h},
+   browserKey:key,browserInputSha256:h};
+ verifyRecoveryScope(request,browserAuthority);
+ assert.throws(()=>verifyRecoveryScope(request,{...browserAuthority,snapshot:{...browserAuthority.snapshot,previousGrantSha256:null}}),/request-mismatch/);
+ assert.throws(()=>verifyRecoveryScope(request,{...browserAuthority,firstSession:undefined}),/request-mismatch/);
+});
+
+test('a whole-second manager start before expiry requires the same invocation and a terminal result after closure',t=>{
+ const {operationId:id,original,status,edges,now}=fixture(t),end=original.deadlineAtMs;
+ const unit='nova-browser-'+id;
+ status.files['memory-admission']={atMs:1550};
+ status.files['memory-tools-verified']={atMs:2600};
+ status.files['launch-result'].argv=['--unit='+unit,'--property=KillMode=control-group','--property=TimeoutStopSec=15','--property=RuntimeMaxSec=2699'];
+ const [start,finish]=edges.at(-1).records;
+ start.__REALTIME_TIMESTAMP=String((end-300)*1000);
+ const verify=(s=start,f=finish)=>verifyManager([s,f],id,end,status,now);
+ assert.equal(verify(),finish.INVOCATION_ID);
+ for(const [k,v] of Object.entries({INVOCATION_ID:'2'.repeat(32),__REALTIME_TIMESTAMP:String((end-451)*1000),_PID:'2',markers:['oom']}))
+   assert.throws(()=>verify({...start,[k]:v}),/expired-manager/);
+ assert.throws(()=>verify(start,{...finish,__REALTIME_TIMESTAMP:String((end+3)*1000)}),/expired-manager/);
+ status.files['launch-result'].argv[3]='--property=RuntimeMaxSec=2698';
+ assert.throws(()=>verify(),/real-launch/);
+});
 
 test('expiry requires independently bound terminal bytes, clean closure and no completed transition', t => {
  const f = fixture(t);

@@ -19,6 +19,7 @@ import {materializeRetainedFeedDependencies,retainedAcceptedFeedDependencies,ret
 import {verifyInstalledIdentity} from './release-delivery-installed-identity.mjs';
 import {validateInstalledIdentityRequest} from './release-delivery-assistant-full.mjs';
 import {assistantAcceptanceInput,verifySavedAssistantReply} from './release-delivery-assistant.mjs';
+import {sessionWindow,sessionTimes} from './release-first-session-policy.mjs';
 import {existingAssistantReplySchema,existingReplyOriginal,verifyExistingReplyAcceptance,existingReplyCoverage,EXISTING_REPLY_MODE} from './release-delivery-existing-reply.mjs';
 import {nextBrowserOptions} from './release-delivery-browser-qualification.mjs';
 import {fullRemoteWindowMs, normalRemoteLimitMs} from './release-delivery-browser-primitives.mjs';
@@ -26,6 +27,7 @@ import {verifyBrowserAcceptance} from './release-delivery-browser.mjs';
 import {DEADLINE_SCOPE} from './release-browser-history.mjs';
 import {verifyAcceptedDeadlineProfile} from './release-delivery-postinstall-browser.mjs';
 import { postinstallCoverageSchema, postinstallCoverage, currentPostinstallRecovery, verifyScopedBrowserAcceptance, verifyPostinstallAuthority } from './release-delivery-postinstall-recovery.mjs';
+import {verifyFirstSession} from './release-first-session-owner.mjs';
 import {verifyRuntimeQualificationReference} from './release-delivery-runtime-retained.mjs';
 import {acceptedDependencyBasis, correctionForPhase} from './release-delivery-dependency-correction.mjs';
 import {FULL_HELPERS,priorFailedInstallationAuthority} from './release-delivery-full-host.mjs';
@@ -357,12 +359,13 @@ function retainedSavedReply(journal,descriptor,parent,prior){
   need(parent.current.output.observationKey===parent.key&&parent.current.output.observationChildKey===child.key&&parent.current.output.observationStartedAtMs===parent.createdAtMs&&same(parent.current.output.observationReceipt,child.current.receipt),'successor-existing-reply-parent-changed');
   verifyExistingReplyAcceptance(parent.current.output,input);return;
  }
+ if(journal.deliveryFirstSession?.(id))verifyFirstSession(journal,id);
  const children={};
  for(const name of ['session','create','draft','submit','saved-reply']){
   const child=journal.deliveryPhase(id,'assistant/'+name);
   need(child?.state==='completed'&&child.validation?.state!=='failed'&&child.current?.externalId===child.key&&child.current.receipt
    &&same(json(child.current.receipt),child.current.output)&&child.input.parentKey===parent.key&&child.input.parentInputSha256===parent.inputSha256
-   &&child.input.deadlineAtMs===parent.createdAtMs+300000&&child.input.priorResultsSha256===sha256(canonical(children)),'successor-assistant-child-changed');
+   &&child.input.deadlineAtMs===sessionWindow(journal,id,parent).deadlineAtMs&&child.input.priorResultsSha256===sha256(canonical(children)),'successor-assistant-child-changed');
   children[name]=child.current.output;
  }
  const proof=verifySavedAssistantReply(children['saved-reply'].evidence,{input,session:children.session,conversation:children.create.conversation,
@@ -370,7 +373,7 @@ function retainedSavedReply(journal,descriptor,parent,prior){
  // The saved command operationId is intentionally distinct from the outer
  // delivery ID, matching the maintained Assistant producer's exact spread order.
  need(same(parent.current.output,{format:1,kind:'nova-delivery-saved-assistant-reply',operationId:id,key:parent.key,inputSha256:parent.inputSha256,
-  originalDeadlineAtMs:parent.createdAtMs+300000,...proof}),'successor-saved-assistant-proof-changed');
+  ...sessionTimes(journal,id,parent),...proof}),'successor-saved-assistant-proof-changed');
 }
 export async function exportSuccessorProfile(journal,id,{command=fixedCommand,feedContract=loadSelectedFeedContract,prepareFeedDependencies=materializeRetainedFeedDependencies,operatorAuthority=async args=>(await import('./release-delivery-continuation.mjs')).verifyContinuationStorageAuthority(args)}={}){
  const descriptor=journal.loadDelivery(id).descriptor,directory=dirname(descriptor.target.path),recordPath=join(directory,'initialization.json');

@@ -217,11 +217,15 @@ async function pairLifecycle(t,schemaMigration=false,qualifiedDependencies=false
   assert.deepEqual(Object.keys(transport.steps).map(name=>{const row=f.journal.deliveryPhase(f.descriptor.operation.id,'package/'+name);return[row.phase,row.key,row.createdAtMs];}),rows);
   assert.equal(commands.length,qualifiedDependencies?0:2);
   if(schemaMigration||sameSchema60){
-    const options={bundleUrl:'https://example.invalid/migration.json',dependenciesUrl:'https://example.invalid/dependencies.tgz'};
+    const options={...f.intent.input.options,bundleUrl:'https://example.invalid/migration.json',dependenciesUrl:'https://example.invalid/dependencies.tgz'};
+    assert.equal(options.host.priorBuildVersion,f.prior.manifest.buildVersion);
     const full=createFullBundleAdapter({options,pairProducer:{execute:async()=>completed,inspect:async()=>completed,verify:async()=>reloaded.verify(completed,f.context)}});
     const context={...f.context,intent:{...f.intent,input:{...f.intent.input,options}}};
     const packaged=await full.execute(context);assert.equal(packaged.state,'completed');
     assert.deepEqual(await full.observe(context),packaged);
+    const changed=structuredClone(context.intent);
+    changed.input.options.host.priorBuildVersion='1.0.999';
+    await assert.rejects(full.observe({...context,intent:changed}),/startup-selected-base-changed/);
     const envelope=JSON.parse(readFileSync(packaged.output.bundle.path));
     assert.equal(envelope.files.length,14);assert.equal(envelope.files.filter(x=>x.name==='startup-qualification.json').length,1);
     assert.equal(commands.length,qualifiedDependencies?0:2);

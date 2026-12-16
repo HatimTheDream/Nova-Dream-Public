@@ -4,6 +4,8 @@ import { readEvidenceFile, sha256 } from './release-plan.mjs';
 import { verifyHistoricalStartAdmission } from './release-storage-default.mjs';
 import { dirname, resolve } from 'node:path';
 import { canonicalBrowser, fullRemoteWindowMs, verifyRemoteWindow, verifyRetainedPreparation } from './release-delivery-browser-primitives.mjs';
+import { firstSessionTerminal } from './release-first-session-terminal.mjs';
+import { FIRST_SESSION_BRANCH } from './release-first-session-policy.mjs';
 
 export const DEADLINE_SCOPE = 'current-installed-browser-deadline-recovery';
 export const DEADLINE_BRANCH = 'operator/faster-updates-installed-browser';
@@ -63,6 +65,7 @@ function verifyProcessExit(report, worker, deadline, closed, observed) {
 // All terminal files are from the maintained status transport. No new files
 // are added to the expired session and no failed checkpoint is overwritten.
 export function deadlineTerminal(request, input, original, prepared) {
+  if (request.firstSession) return firstSessionTerminal(request,input,original,prepared);
   const { response, observation, review } = request.failure;
   const transport = json(response), report = json(review);
   const { transportElapsedMs, ...status } = json(observation);
@@ -138,7 +141,11 @@ export function verifyExpiredWindow(journal, request, browser, grant, now) {
 
 export function verifyRecoveryScope(request, proof) {
   const deadline = deadlineRequest(request);
-  need(deadline === (proof.snapshot.previousGrantSha256 === null)
+  need(same(request.firstSession,proof.firstSession)
+    && (request.firstSession ? deadline && proof.snapshot.previousGrantSha256 !== null
+      && Object.values(proof.operator.sources).every(s=>s.branch===FIRST_SESSION_BRANCH)
+      && json(request.firstSession).proof.snapshot.previousGrantSha256===proof.snapshot.previousGrantSha256
+      : deadline === (proof.snapshot.previousGrantSha256 === null))
     && deadline === (proof.acceptanceScope === DEADLINE_SCOPE)
     && (!deadline || (!request.correction && proof.mailActivityPolicy === 'blocked'
       && proof.mailFunctionalityCoverage === 'unverified'

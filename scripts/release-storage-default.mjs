@@ -1,6 +1,7 @@
 /** Default private storage route. This guards CLI dispatch, not library imports.
  * The reviewed private runner owns storage work and the original release request;
  * this module only verifies its exact local session before opening a journal. */
+import { requirePrewriteOwner, requireLiveRunnerPair } from './release-delivery-bundle-prewrite.mjs';
 import { checkReviewedWindowsTools } from './release-windows-tools.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
@@ -165,6 +166,16 @@ export function continuationSessionAuthorityMatches(saved,current,admission,sess
     &&same(saved,{...current,continuationStarted:false}));
 }
 
+// A verified first resume may consume the matching admission exactly once in
+// this process. Reopening a session or serializing a permit grants no write.
+const prewritePermits=new WeakMap();
+export function consumeBundlePrewritePermit(permit,id,grantSha256) {
+  const binding=prewritePermits.get(permit);
+  need(binding && binding.id===id && binding.grantSha256===grantSha256,'bundle-prewrite-live-storage-permit-required');
+  prewritePermits.delete(permit);
+  requirePrewriteOwner(binding.admission.launcher,binding.admission.session);
+  return binding.admission;
+}
 export async function verifyStorageSession(args, entry, { env = process.env, clock = Date.now, now = clock(), executable = process.execPath } = {}) {
   need(typeof env.NOVA_RELEASE_STORAGE_SESSION === 'string' && env.NOVA_RELEASE_STORAGE_SESSION.length > 0,
     'storage-session-required-use-release-deliver');
@@ -188,6 +199,7 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
   const initialization = document(session.initialization), descriptor = document(session.descriptor), graph = document(session.sourceGraph);
   const start = document(request.releaseInput), profile = document(start.profile), target = document(profile.target);
   let continuation=null,originalConfig=config,preJournalProof=null,publicationContinuation=false,publicationAdmission=null;
+  let prewriting=false,prewriteAdmission=null,prewritePermit=null;
   if(config.operatorContinuation){
     const c=config.operatorContinuation;
     need((session.mode==='resume'||session.mode==='start'&&c.preJournalProof)&&c.operationId===session.operationId&&same(c.originalRequest,session.request)
@@ -202,13 +214,16 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
       const journal=new ReleaseJournal(c.journalDirectory,{create:false,readOnly:true});
       try{
         continuation=await verifyContinuationStorageAuthority({journal,operationId:session.operationId,entry,now});
-        publicationContinuation=journal.deliveryOperatorContinuation(session.operationId)?.proof.kind==='nova-expired-publication-continuation';
+        const proof=journal.deliveryOperatorContinuation(session.operationId)?.proof;
+        publicationContinuation=proof?.kind==='nova-expired-publication-continuation';
+        prewriting=Boolean(proof?.bundlePrewrite);
+        if(prewriting)prewriteAdmission=journal.deliveryPrewriteAdmission(session.operationId)?.admission??null;
         if(publicationContinuation)publicationAdmission=journal.deliveryPublicationContinuationAdmission(session.operationId)?.admission??null;
       }finally{journal.close();}
     }
     const {normalizedDeliveryDescriptor}=await import('./release-delivery-journal.mjs');
     const original=preJournalProof?descriptor:normalizedDeliveryDescriptor(descriptor,session.descriptor.path);
-    need(continuationSessionAuthorityMatches(session.operatorContinuation,continuation,publicationAdmission,sessionRef,session.continuationDispatch)&&continuation.descriptorSha256===sha256(encoded(original).subarray(0,-1)),'storage-continuation-authority-changed');
+    need(continuationSessionAuthorityMatches(session.operatorContinuation,continuation,prewriteAdmission??publicationAdmission,sessionRef,session.continuationDispatch)&&continuation.descriptorSha256===sha256(encoded(original).subarray(0,-1)),'storage-continuation-authority-changed');
   }else need(session.operatorContinuation===undefined&&session.continuationDispatch===undefined,'storage-unconfigured-continuation');
   need(request.format === 1 && request.operationId === session.operationId && start.operationId === session.operationId
     && same(request.independentSourceReview, originalConfig.storageReview), 'storage-original-request-changed');
@@ -285,6 +300,19 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
     && dispatch.startedAtMilliseconds <= finishedAt + 5000, 'fresh-storage-required-before-start');
   if(continuation&&!continuation.continuationStarted)need(finishedAt<continuation.expiresAtMs&&finishedAt<=continuedDispatch.storageResult.observationExpiresAtMilliseconds,'storage-continuation-first-admission-expired');
   if(continuation?.browserWindowRecovery)need(continuation.newEffectsAllowed&&finishedAt<continuation.expiresAtMs,'continuation-window-expired');
+  if(prewriting&&!prewriteAdmission){
+    need(session.mode==='resume'&&!continuation.continuationStarted,'bundle-prewrite-first-resume-required');
+    const launcher=inputReference(env.NOVA_STORAGE_WAITING_LAUNCHER);
+    requirePrewriteOwner(launcher,sessionRef);
+    const admission={format:1,kind:'nova-bundle-prewrite-storage-admission',operationId:session.operationId,
+      grantSha256:continuation.grantSha256,dispatch:reference(session.continuationDispatch),session:sessionRef,launcher,verifiedAtMs:clock()};
+    need(admission.verifiedAtMs<continuation.expiresAtMs && admission.verifiedAtMs<=continuedDispatch.storageResult.observationExpiresAtMilliseconds
+      && admission.verifiedAtMs-session.issuedAtMilliseconds<=300000,'storage-continuation-first-admission-expired');
+    // Only claimBundlePrewrite can persist this admission. A failed read-only
+    // check cannot strand an admitted operation without a matching claim.
+    prewritePermit=Object.freeze({});
+    prewritePermits.set(prewritePermit,{id:session.operationId,grantSha256:continuation.grantSha256,admission});
+  }
   if(publicationContinuation&&!publicationAdmission){
     const {ReleaseJournal}=await import('./release-coordinate.mjs'),journal=new ReleaseJournal(initialization.journalDirectory,{create:false});
     try{const at=clock();journal.recordPublicationContinuationAdmission(session.operationId,{format:1,kind:'nova-publication-continuation-storage-admission',
@@ -292,7 +320,7 @@ export async function verifyStorageSession(args, entry, { env = process.env, clo
     finally{journal.close();}
   }
   return { operationId: session.operationId, journalDirectory: initialization.journalDirectory, descriptor: session.descriptor,
-    ...(preJournalProof?{preJournalProof}:{} ) };
+    ...(preJournalProof?{preJournalProof}:{} ), ...(prewritePermit?{prewritePermit}:{}) };
 }
 
 
@@ -334,10 +362,55 @@ export function configuredBrowserWindowRecoveryStorageReadiness({journal,operati
 
 /** The existing private runner owns the same deployment byte lock throughout
  * this child. This permit cannot launch a delivery or bypass storage admission. */
+const firstModes=['plan-first-session','reconcile-first-session'];
+const browserModes=['plan-browser-recovery','reconcile-browser-recovery'];
+const firstPermits=new WeakMap();
+function verifyFirstScope(config,mode,request) {
+  if(firstModes.includes(mode)||request?.firstSession||config.firstSessionRecovery===true) {
+    need(config.firstSessionRecovery===true&&config.postinstallBrowserRecovery===true&&config.operatorContinuation
+      &&(firstModes.includes(mode)?request?.kind==='nova-first-session-recovery-request':
+        browserModes.includes(mode)&&request?.kind==='nova-postinstall-browser-recovery-request'&&request?.firstSession),
+      'storage-first-session-dedicated-configuration-required');
+  }
+}
+
+// Verify the active Windows process identities, not just the recorded PIDs.
+export function requireAcceptanceOwner(ref,mode,requestRef){
+  const s=document(ref),w=document(s.waitingLauncher),dir=dirname(ref.path);
+  const cfg=document(s.config),request=document(s.request),intent=document(inputReference(join(dir,'intent.json')));
+  need(s.mode===mode&&s.runnerPid===process.ppid&&w.worker.pid===s.runnerPid&&w.mode===mode
+    &&s.operationId===w.operationId&&w.dispatchAuthority===false&&same(w.config,s.config)
+    &&w.kind==='verified-waiting-release-launcher'&&same(w.runner,cfg.runner)
+    &&same(s.reconciliationRequest,requestRef)&&same(w.reconciliationRequest,requestRef)
+    &&same(w.start,request.releaseInput)&&same(w.budget,request.storageBudget)&&same(w.node,request.node)
+    &&w.worker.executable===cfg.python.path&&w.owner.executable===request.node.path
+    &&same(inputReference(join(dir,'waiting-launcher.json')),s.waitingLauncher)
+    &&same(intent.request,s.request)&&same(intent.reconciliationRequest,requestRef)
+    &&same(intent.argv,s.argv)&&intent.sameReleaseOperation===true
+    &&intent.hostEffectsAllowed===mode.startsWith('reconcile-')
+    &&(mode!=='reconcile-first-session'||intent.permittedEffects==='one-first-assistant-session-only')
+    &&!existsSync(join(dir,'exit.json'))&&!existsSync(join(dir,'default-child-result.json')),
+    'storage-acceptance-launcher-changed');
+  requireLiveRunnerPair(w);
+}
+
+export function consumeFirstSessionPermit(token,journal,id,ref,mode) {
+  const p=firstPermits.get(token);
+  need(p&&p.operationId===id&&absolute(p.journalDirectory)===absolute(journal.directory)
+    &&same(p.request,ref)&&p.mode===mode&&p.pid===process.ppid,'storage-first-session-authority-required');
+  firstPermits.delete(token);
+  const s=document(p.session);
+  need(s.runnerPid===process.ppid&&s.mode===mode&&s.operationId===id
+    &&same(s.reconciliationRequest,ref)&&s.kind==='nova-storage-first-session-reconciliation-session',
+    'storage-first-session-owner-changed');
+  return p.session;
+}
+
 export async function verifyReconciliationSession(args,entry,{env=process.env,clock=Date.now}={}){
   const loaded=storageDefaultConfiguration({env}),{config}=loaded,c=config.operatorContinuation;
-  const mode=args[0],sessionKind={ 'reconcile-prepackage':'nova-storage-prepackage-reconciliation-session', 'reconcile-publication':'nova-storage-publication-reconciliation-session', 'plan-publication-continuation':'nova-storage-publication-reconciliation-session', 'plan-browser-recovery':'nova-storage-postinstall-browser-reconciliation-session', 'reconcile-browser-recovery':'nova-storage-postinstall-browser-reconciliation-session' }[mode];
+  const mode=args[0],sessionKind=firstModes.includes(mode)?'nova-storage-first-session-reconciliation-session':{ 'reconcile-prepackage':'nova-storage-prepackage-reconciliation-session', 'reconcile-publication':'nova-storage-publication-reconciliation-session', 'plan-publication-continuation':'nova-storage-publication-reconciliation-session', 'plan-browser-recovery':'nova-storage-postinstall-browser-reconciliation-session', 'reconcile-browser-recovery':'nova-storage-postinstall-browser-reconciliation-session' }[mode];
   need(!['plan-browser-recovery','reconcile-browser-recovery'].includes(mode)||config.postinstallBrowserRecovery===true,'storage-postinstall-configuration-required');
+  if(firstModes.includes(mode)||browserModes.includes(mode))verifyFirstScope(config,mode,document(inputReference(resolve(args[3]))));
   need(c&&sessionKind&&args.length===4&&args[2]===c.operationId&&absolute(args[1])===absolute(c.journalDirectory),'storage-reconciliation-scope-changed');
   const sr=inputReference(env.NOVA_RELEASE_STORAGE_SESSION),s=document(sr),root=join(canonical(config.operationsRoot),'release-'+c.operationId);
   need(/^reconciliations[\\/]reconciliation-[0-9]{4,}[\\/]session\.json$/.test(relative(root,sr.path)),'storage-reconciliation-session-location-changed');
@@ -353,7 +426,14 @@ export async function verifyReconciliationSession(args,entry,{env=process.env,cl
     &&waiting.worker.pid===s.runnerPid&&same(waiting.entry,inputReference(actual))&&same(waiting.config,loaded.ref),'storage-reconciliation-lock-owner-changed');
   const A=await import('./release-delivery-adapters.mjs'),expectedGraph=A.deliveryAdapterSourceFiles().map(n=>inputReference(fileURLToPath(new URL(n,import.meta.url))));
   need(s.adapterIdentity===A.deliveryAdapterIdentity()&&graph.adapterIdentity===s.adapterIdentity&&same(graph.sourceFiles,expectedGraph),'storage-reconciliation-current-graph-changed');
+  if(config.firstSessionRecovery===true)requireAcceptanceOwner(sr,mode,s.reconciliationRequest);
   const now=clock();need(Number.isSafeInteger(s.issuedAtMilliseconds)&&s.issuedAtMilliseconds<=now&&now-s.issuedAtMilliseconds<=300000,'storage-reconciliation-session-expired');
+  if(firstModes.includes(mode)){
+    const token=Object.freeze({});
+    firstPermits.set(token,{mode,operationId:c.operationId,journalDirectory:c.journalDirectory,
+      request:s.reconciliationRequest,pid:s.runnerPid,session:sr});
+    return {operationId:c.operationId,journalDirectory:c.journalDirectory,firstSessionPermit:token};
+  }
   return {operationId:c.operationId,journalDirectory:c.journalDirectory};
 }
 
@@ -374,18 +454,22 @@ function runRunner(executable, args) {
 
 export async function routeStorageDelivery(args, entry, { env = process.env, launch = runRunner } = {}) {
   if(args[0]==='plan-publication-continuation'&&args.length===4&&!document(inputReference(resolve(args[3]))).browserWindowRecovery)return {handled:false};
-  const reconcile=['reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-browser-recovery','reconcile-browser-recovery'].includes(args[0]);
-  if (!['start', 'resume','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-browser-recovery','reconcile-browser-recovery'].includes(args[0])) return { handled: false };
+  const reconcile=[...firstModes,...browserModes,'reconcile-prepackage','reconcile-publication','plan-publication-continuation'].includes(args[0]);
+  if(!reconcile&&!['start','resume'].includes(args[0]))return {handled:false};
   if (env.NOVA_RELEASE_STORAGE_SESSION !== undefined) {
-    if(reconcile)await verifyReconciliationSession(args,entry,{env});
-    else {const permit=await verifyStorageSession(args, entry, { env });return {handled:false,...(permit.preJournalProof?{preJournalProof:permit.preJournalProof}:{})};}
+    if(reconcile){
+      const proof=await verifyReconciliationSession(args,entry,{env});
+      if(proof.firstSessionPermit)return {handled:false,firstSessionPermit:proof.firstSessionPermit};
+    }
+    else {const permit=await verifyStorageSession(args, entry, { env });return {handled:false,...(permit.preJournalProof?{preJournalProof:permit.preJournalProof}:{}),...(permit.prewritePermit?{prewritePermit:permit.prewritePermit}:{})};}
     return { handled: false };
   }
   const mode = args[0];
   need(mode === 'start' ? (args.length === 2 || (args.length === 4 && args[2] === '--storage-budget')) : reconcile?args.length===4:args.length === 3,
     'storage-required-use-release-deliver-start-input');
   const { ref, config, sourceReview } = storageDefaultConfiguration({ env }), actualEntry = canonical(entry);
-  need(config.postinstallBrowserRecovery!==true||['plan-browser-recovery','reconcile-browser-recovery'].includes(mode),'storage-postinstall-ordinary-dispatch-forbidden');
+  need(config.postinstallBrowserRecovery!==true||firstModes.includes(mode)||browserModes.includes(mode),'storage-postinstall-ordinary-dispatch-forbidden');
+  if(firstModes.includes(mode)||browserModes.includes(mode))verifyFirstScope(config,mode,document(inputReference(resolve(args[3]))));
   need(!['plan-browser-recovery','reconcile-browser-recovery'].includes(mode)||config.postinstallBrowserRecovery===true,'storage-postinstall-configuration-required');
   need(config.applicationRoots.some(root => join(canonical(root), 'scripts', 'release-deliver.mjs') === actualEntry), 'storage-entry-not-configured');
   // Never put a new check in front of restoration or an existing operation.
@@ -400,9 +484,22 @@ export async function routeStorageDelivery(args, entry, { env = process.env, lau
     if(reconcile)argv.push('--reconciliation-request',absolute(resolve(args[3])));
   }
   const { code, value } = await launch(config.python.path, argv);
-  if (['plan-browser-recovery', 'plan-publication-continuation'].includes(mode) && code !== 0)
+  if (['plan-first-session', 'plan-browser-recovery', 'plan-publication-continuation'].includes(mode) && code !== 0)
     throw Error(typeof value?.reason === 'string' && /^[a-z][a-z0-9-]{0,159}$/.test(value.reason) ? value.reason
       : mode === 'plan-browser-recovery' ? 'storage-postinstall-plan-result-invalid' : 'storage-browser-window-plan-result-invalid');
+  if(mode==='plan-first-session'){
+    const p=document(reference(value?.plan));
+    need(code===0&&same(p,value.value)&&p.kind==='nova-first-session-recovery-plan'&&p.operationId===args[2]
+      &&p.readOnly===true&&p.hostEffects===false&&p.journalWrites===false,'storage-first-session-plan-invalid');
+    return {handled:true,result:value};
+  }
+  if(mode==='reconcile-first-session'){
+    need(value?.state==='first-session-observed'&&value.operationId===args[2]&&value.complete===false
+      &&value.storageCloseoutPerformed===false&&value.release?.operationId===args[2]&&value.release.complete===false
+      &&(code===0?value.release.firstSessionAccepted===true:code===2&&value.release.firstSessionAccepted===false),
+      'storage-first-session-result-invalid');
+    return {handled:true,result:value};
+  }
   if(mode==='plan-browser-recovery'){const p=document(reference(value?.plan));need(code===0&&same(p,value.value)&&p.kind==='nova-postinstall-browser-recovery-plan'&&p.operationId===args[2]&&p.readOnly===true&&p.hostEffects===false&&p.journalWrites===false,'storage-postinstall-plan-result-invalid');return {handled:true,result:value};}
   if(mode==='reconcile-browser-recovery'){
     const {postinstallCoverage}=await import('./release-delivery-postinstall-recovery.mjs');

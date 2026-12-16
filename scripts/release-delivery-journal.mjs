@@ -1,6 +1,7 @@
 /** Additive early-phase records in ReleaseJournal's existing database.
  * Never dispatches, installs, snapshots or opens another journal. */
 import { randomUUID } from 'node:crypto';
+import { firstSessionAuthority, sessionWindow, SESSION_STEPS } from './release-first-session-policy.mjs';
 import { dirname, resolve } from 'node:path';
 import {existingAssistantReplySchema,verifyExistingReplyAcceptance,existingReplyCoverage,EXISTING_REPLY_MODE} from './release-delivery-existing-reply.mjs';
 import { z } from 'zod';
@@ -8,7 +9,10 @@ import { assessTimeline, readEvidenceFile, releaseOperationSchema, releaseTimeli
 import { deriveFailedDisposition, failedDispositionSchema } from './release-delivery-disposition.mjs';
 import { capabilityDispositionSchema, deriveCapabilityDisposition, predecessorRecoverySchema } from './release-delivery-capability-disposition.mjs';
 import { correctionGrantKind } from './release-delivery-dependency-correction.mjs';
-import { prepackageGrantSchema, prepackageRequestSchema, continuationSnapshot, publicationStorageAdmissionSchema, verifyPublicationStorageAdmission, publicationContinuationGrantSchema, publicationContinuationRequestSchema, publicationContinuationSnapshot, operatorGrantSchema, preJournalGrantSchema, verifyPreJournalProof, verifyContinuationGrant } from './release-delivery-continuation.mjs';
+import { consumeBundlePrewritePermit, consumeFirstSessionPermit } from './release-storage-default.mjs';
+import { validateSessionGrant, verifyFirstSession } from './release-first-session-owner.mjs';
+import { verifyPrewriteAuthorization, verifyRecordedClaim, verifyPrewriteOutput } from './release-delivery-bundle-prewrite.mjs';
+import { verifyPrewriteStorageAdmission, prepackageGrantSchema, prepackageRequestSchema, continuationSnapshot, publicationStorageAdmissionSchema, verifyPublicationStorageAdmission, publicationContinuationGrantSchema, publicationContinuationRequestSchema, publicationContinuationSnapshot, operatorGrantSchema, preJournalGrantSchema, verifyPreJournalProof, verifyContinuationGrant } from './release-delivery-continuation.mjs';
 
 import { verifyRecoveryScope } from './release-delivery-browser-deadline.mjs';
 import { postinstallAuthoritySchema, postinstallRequestSchema, postinstallCorrectionSchema, postinstallCorrectionSnapshot, verifyPostinstallCorrectionEvidence, currentPostinstallRecovery, postinstallSnapshot, verifyPostinstallAdmission, postinstallCoverage, verifyScopedBrowserAcceptance } from './release-delivery-postinstall-recovery.mjs';
@@ -96,6 +100,27 @@ function event(journal, id, kind, value, now) {
 }
 export const deliveryJournalMethods = {
   normalizedDeliveryDescriptor,
+  deliveryFirstSession(id) {
+    const rows=this.db.prepare("SELECT at_ms,payload_json,payload_hash FROM delivery_events WHERE operation_id=? AND kind='first-session-authorized'").all(id);
+    if (!rows.length) return null;
+    need(rows.length===1,'duplicate-first-session-authority');
+    const row=rows[0], proof=firstSessionAuthority.parse(decoded(row.payload_json,row.payload_hash));
+    need(proof.operationId===id&&row.at_ms===proof.startedAtMs,'first-session-record-changed');
+    return {proof,sha256:row.payload_hash,recordedAtMs:row.at_ms};
+  },
+  recordFirstSession(id,raw,permit) {
+    need(!this.readOnly,'first-session-read-only-journal');
+    const proof=firstSessionAuthority.parse(raw);
+    const sr=consumeFirstSessionPermit(permit,this,id,proof.request,'reconcile-first-session');
+    need(canonical(proof.storageSession)===canonical(sr),'first-session-storage-session-changed');
+    return this.transaction(()=>{
+      // BEGIN IMMEDIATE serializes this check and the immutable event append.
+      need(!this.deliveryFirstSession(id),'first-session-already-claimed');
+      validateSessionGrant(this,id,proof);
+      event(this,id,'first-session-authorized',proof,proof.startedAtMs);
+      return this.deliveryFirstSession(id);
+    });
+  },
   deliveryOriginalOperatorContinuation(id) {
     z.uuid().parse(id);
     if(!this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='delivery_operator_continuations'").get())return null;
@@ -180,6 +205,46 @@ export const deliveryJournalMethods = {
     });
   },
 
+  deliveryPrewriteAdmission(id) {
+    z.uuid().parse(id);
+    const rows=this.db.prepare("SELECT id,at_ms,payload_json,payload_hash FROM delivery_events WHERE operation_id=? AND kind='bundle-prewrite-storage-admitted' ORDER BY id").all(id);
+    need(rows.length<=1,'bundle-prewrite-storage-duplicate');
+    if(!rows.length)return null;
+    const row=rows[0],admission=verifyPrewriteStorageAdmission(this,id,decoded(row.payload_json,row.payload_hash));
+    need(row.at_ms>=admission.verifiedAtMs && row.at_ms-admission.verifiedAtMs<=120000,'bundle-prewrite-storage-time-changed');
+    return {admission,sha256:row.payload_hash,recordedAtMs:row.at_ms,eventId:row.id};
+  },
+
+  deliveryPrewriteClaim(id) {
+    z.uuid().parse(id);
+    const rows=this.db.prepare("SELECT id,at_ms,payload_json,payload_hash FROM delivery_events WHERE operation_id=? AND kind='bundle-first-write-claimed' ORDER BY id").all(id);
+    need(rows.length<=1,'bundle-prewrite-claim-duplicate');
+    if(!rows.length)return null;
+    const row=rows[0],storage=this.deliveryPrewriteAdmission(id),grant=this.deliveryOperatorContinuation(id);
+    const claim=verifyRecordedClaim(id,grant,storage,decoded(row.payload_json,row.payload_hash));
+    need(row.at_ms===claim.claimedAtMs && row.id>storage.eventId,'bundle-prewrite-claim-order-changed');
+    return claim;
+  },
+  claimBundlePrewrite(id,permit,expected) {
+    need(!this.readOnly,'continuation-readonly-journal');
+    const original=this.deliveryOperatorContinuation(id);
+    need(original?.proof.bundlePrewrite,'bundle-prewrite-grant-required');
+    const raw=consumeBundlePrewritePermit(permit,id,original.sha256);
+    return this.transaction(()=>{
+      need(this.loadDelivery(id).state==='active'&&!this.deliveryDisposition(id),'continuation-original-active-operation-required');
+      need(!this.deliveryPrewriteClaim(id)&&!this.deliveryPrewriteAdmission(id),'bundle-prewrite-already-claimed');
+      const grant=verifyContinuationGrant(this,id,{now:Date.now(),effect:true});
+      need(grant.sha256===original.sha256 && canonical(expected)===canonical(grant.proof.expectedBundle),'bundle-prewrite-permit-changed');
+      const admission=verifyPrewriteStorageAdmission(this,id,raw);
+      // Sample after the lock, graph checks and session verification. The
+      // admission and claim either both commit or both roll back.
+      const claim=verifyPrewriteAuthorization(this,id,grant,{admission,sha256:encoded(admission).hash},Date.now());
+      need(Date.now()<claim.writeBeforeMs,'bundle-prewrite-first-write-expired');
+      event(this,id,'bundle-prewrite-storage-admitted',admission,claim.claimedAtMs);
+      event(this,id,'bundle-first-write-claimed',claim,claim.claimedAtMs);
+      return claim;
+    });
+  },
   deliveryPublicationContinuationAdmission(id) {
     z.uuid().parse(id);
     const rows=this.db.prepare("SELECT id,at_ms,payload_json,payload_hash FROM delivery_events WHERE operation_id=? AND kind='publication-continuation-storage-admitted' ORDER BY id").all(id);
@@ -376,7 +441,7 @@ export const deliveryJournalMethods = {
         const parent = this.deliveryPhase(id, 'assistant');
         need(parent && !['completed', 'failed'].includes(parent.state) && parent.validation?.state !== 'failed'
           && input.parentKey === parent.key && input.parentInputSha256 === parent.inputSha256
-          && input.deadlineAtMs === parent.createdAtMs + 300000 && time(now) < input.deadlineAtMs, 'assistant-parent-intent-mismatch');
+          && input.deadlineAtMs === sessionWindow(this,id,parent).deadlineAtMs && time(now) < input.deadlineAtMs, 'assistant-parent-intent-mismatch');
         const existing=Boolean(this.loadDelivery(id).descriptor.existingAssistantReply);
         need(existing === (assistantStep==='existing-reply'),'assistant-observation-mode-changed');
         for (const name of existing?[]:ASSISTANT_SUBSTEPS.slice(0, ASSISTANT_SUBSTEPS.indexOf(assistantStep))) {
@@ -385,7 +450,16 @@ export const deliveryJournalMethods = {
         }
       }
       const grant=this.deliveryOperatorContinuation(id);
-      if(grant)verifyContinuationGrant(this,id,{now,effect:true});
+      if(this.deliveryFirstSession(id)){
+        const saved=verifyFirstSession(this,id,{now,effect:true});
+        need(SESSION_STEPS.includes(assistantStep)||phase==='browser','first-session-restricted-child-only');
+        if(phase==='browser'){
+          const a=this.deliveryPhase(id,'assistant');
+          need(a?.state==='completed'&&a.current.output?.firstSession?.authoritySha256===saved.sha256
+            &&a.current.output?.savedReplyAccepted===true&&canonical(input.assistant)===canonical(a.current.output),
+            'first-session-accepted-reply-required');
+        }
+      }else if(grant)verifyContinuationGrant(this,id,{now,effect:true});
       else{const assessed = this.deliveryTimeline(id, now);
         need(assessed.eta.dueReviews.length === 0 && assessed.eta.suspendNewAttemptsFor.length === 0, 'delivery-overrun-review-required');}
       const key = randomUUID(); this.db.prepare('INSERT INTO delivery_phases VALUES(?,?,?,?,?,?)').run(id, phase, key, v.text, v.hash, time(now));
@@ -399,6 +473,11 @@ export const deliveryJournalMethods = {
     return this.transaction(() => {
       need(!closedDeliveryState(this.loadDelivery(id).state), 'delivery-operation-reconciled');
       const old = this.deliveryPhase(id, phase); need(old && value.key === old.key, 'phase-intent-mismatch');
+      if((phase==='package'||phase==='package/bundle')&&this.deliveryOperatorContinuation(id)?.proof.bundlePrewrite){
+        const claim=this.deliveryPrewriteClaim(id);
+        need(claim&&now>=claim.claimedAtMs,'bundle-prewrite-observation-before-claim');
+        if(value.state==='completed')verifyPrewriteOutput(claim,value.output,this.directory);
+      }
       need(!old.externalId || !value.externalId || old.externalId === value.externalId, 'external-job-identity-changed');
       need(time(now) >= (old.current?.observedAtMs ?? old.createdAtMs), 'journal-clock-moved-backwards');
       if (rejectedObservation !== undefined) {

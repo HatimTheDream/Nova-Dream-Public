@@ -8,6 +8,7 @@ import { RECOVERY_CHECKS, RECOVERY_GAPS } from './release-delivery-postinstall-b
 import { DEADLINE_BRANCH as ORDINARY_BRANCH, deadlineTerminal as ordinaryTerminal }
   from './release-delivery-browser-deadline.mjs';
 import { verifyPostinstallAdmission } from './release-postinstall-admission.mjs';
+import {FIRST_SESSION_BRANCH} from './release-first-session-policy.mjs';
 
 export const DEADLINE_SCOPE = 'current-installed-browser-deadline-recovery';
 const DEADLINE_BRANCH = 'operator/project-focus-installed-browser';
@@ -81,7 +82,18 @@ export function verifyDeadlineHistory(profile, operation, input, output, authori
   const request = json(authority.request);
   const { admission, ...planned } = request;
   const ordinary = request.operatorSources?.private?.branch === ORDINARY_BRANCH;
-  const branch = ordinary ? ORDINARY_BRANCH : DEADLINE_BRANCH;
+  const interrupted = Boolean(request.firstSession);
+  const branch = interrupted ? FIRST_SESSION_BRANCH : ordinary ? ORDINARY_BRANCH : DEADLINE_BRANCH;
+  need(same(request.firstSession,authority.firstSession)&&Boolean(request.firstSessionCloseout)===interrupted,'deadline-first-session-history-changed');
+  if(interrupted){
+    const saved=json(request.firstSession);
+    need(!ordinary&&authority.snapshot.previousGrantSha256===saved.proof.snapshot.previousGrantSha256
+      &&same(saved.proof.storageSession,request.firstSessionCloseout.session)
+      &&saved.proof.operator.adapterIdentity===authority.operator.adapterIdentity
+      &&same(saved.proof.operator.sources,authority.operator.sources)&&saved.proof.startedAtMs<authority.startedAtMs,
+      'deadline-prior-session-authority-changed');
+    for(const r of Object.values(request.firstSessionCloseout))readEvidenceFile(r,{maximum:8*1024**2});
+  }
   if (ordinary) {
     need(authority.snapshot.previousGrantSha256 === null
       && original.binding.fullTarget?.version === '2.36.5'
@@ -132,7 +144,7 @@ export function verifyDeadlineHistory(profile, operation, input, output, authori
     && same(input.fullTarget, original.binding.fullTarget)
     && input.fullTarget.candidateId === operation.candidateId && input.fullTarget.version === operation.version
     && input.fullTarget.buildVersion === operation.buildVersion, 'deadline-history-installed-target-changed');
-  const terminal = ordinary
+  const terminal = ordinary || interrupted
     ? ordinaryTerminal(request, input, original, json(input.prepared))
     : deadlineTerminal(request, input, original, json(input.prepared));
   // Both observations and the first check use the host clock. Apply the
