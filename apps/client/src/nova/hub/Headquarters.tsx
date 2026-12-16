@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { HubAgent, HubMember, HubState } from '../../../../../packages/domain/agent-hub';
 import type { HubMeetingState } from '../../../../../packages/domain/hub-meetings';
 import { roomFurniture, type HubRoom } from '../../../../../packages/domain/hub-layout';
-import { agentActivityPreferencesSchema, defaultAgentActivityPreferences, personalityLabels, type AgentActivityCommand, type AgentActivityPreferences } from '../../../../../packages/domain/agent-activity';
+import { TaskHelpSettings } from '../../TaskHelpSettings';
+import { agentActivityPreferencesSchema, restoreReviewDraft, reviewDraftNeedsConfirmation, defaultAgentActivityPreferences, personalityLabels, type AgentActivityCommand, type AgentActivityPreferences } from '../../../../../packages/domain/agent-activity';
 import { SquareLynx } from '../square-lynx/SquareLynx';
 import { Dialog } from '../../ui';
 import { readLocal, saveLocal } from '../../api';
@@ -28,15 +29,17 @@ function RoomFurniture({room}:{room?:HubRoom}) {
   return <span className="hq-furniture" aria-hidden="true">{room&&roomFurniture(room).filter(f=>f.kind!=='none'&&f.kind!=='board-table').map(f=><span key={f.id} data-slot={f.id} data-kind={f.kind} style={{'--hq-frame':furnitureFrame[f.kind]??0,backgroundImage:`url(${furnitureUrl})`,filter:['birch-desk','cream-sofa','sand-rug'].includes(f.kind)?'brightness(1.35) saturate(.55)':undefined} as CSSProperties}/>)}</span>;
 }
 
-type PersonalityDraft={value:AgentActivityPreferences;base:AgentActivityPreferences;revision:number};
+type PersonalityDraft={value:AgentActivityPreferences;base:AgentActivityPreferences;revision:number;reviewRules?:boolean};
 const warnPersonality=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
 const personalityDrafts=new RetainedLocalDrafts<PersonalityDraft>({read:readLocal,write:saveLocal},unsaved=>{
   if(typeof window==='undefined')return;
   if(unsaved)window.addEventListener('beforeunload',warnPersonality);else window.removeEventListener('beforeunload',warnPersonality);
 });
 export function PersonalityDialog({name,value,revision,draftKey,nextAt,attempts,busy,error,save,close,navigationScope}:{navigationScope?:string;name:string;value:AgentActivityPreferences;revision:number;draftKey:string;nextAt:number|null;attempts:number;busy:boolean;error:string;save:(value:AgentActivityPreferences,revision:number)=>Promise<boolean>;close:()=>void}) {
-  const [saved,setSaved]=useState<PersonalityDraft>(()=>{const kept=personalityDrafts.read(draftKey);return kept&&agentActivityPreferencesSchema.safeParse(kept.value).success&&agentActivityPreferencesSchema.safeParse(kept.base).success&&Number.isSafeInteger(kept.revision)&&JSON.stringify(kept.value)!==JSON.stringify(value)&&JSON.stringify(kept.value)!==JSON.stringify(kept.base)?kept:{value,base:value,revision};});
-  const [discard,setDiscard]=useState(false),[storageError,setStorageError]=useState(personalityDrafts.unsaved(draftKey)),draft=saved.value,dirty=JSON.stringify(saved.base)!==JSON.stringify(draft),conflict=revision!==saved.revision;
+  const [saved,setSaved]=useState<PersonalityDraft>(()=>{const kept=personalityDrafts.read(draftKey);return kept&&agentActivityPreferencesSchema.safeParse(kept.value).success&&agentActivityPreferencesSchema.safeParse(kept.base).success&&Number.isSafeInteger(kept.revision)&&JSON.stringify(kept.value)!==JSON.stringify(value)&&JSON.stringify(kept.value)!==JSON.stringify(kept.base)?{...kept,
+    reviewRules:kept.reviewRules||reviewDraftNeedsConfirmation(kept.value,kept.base),
+    value:restoreReviewDraft(kept.value,kept.base)}:{value,base:value,revision};});
+  const [discard,setDiscard]=useState(false),[storageError,setStorageError]=useState(personalityDrafts.unsaved(draftKey)),draft=saved.value,dirty=JSON.stringify(saved.base)!==JSON.stringify(draft),conflict=revision!==saved.revision||!!saved.reviewRules;
   const keep=(next:PersonalityDraft)=>{setSaved(next);setStorageError(!personalityDrafts.write(draftKey,next));};
   const writing = useRef(saved); writing.current = saved;
   useEffect(() => navigationScope ? registerAgentDraftNavigation(navigationScope, () => {
@@ -44,15 +47,24 @@ export function PersonalityDialog({name,value,revision,draftKey,nextAt,attempts,
   }) : undefined, [navigationScope, draftKey]);
   const change=(patch:Partial<AgentActivityPreferences>)=>keep({...saved,value:{...draft,...patch}});
   useEffect(()=>{if(conflict&&!dirty&&!busy)keep({value,base:value,revision});},[revision]);
-  const confirmSave=async()=>{if(busy||conflict)return;if(await save(draft,saved.revision)){keep({value:draft,base:draft,revision:saved.revision+1});close();}};
+  const confirmSave=async()=>{if(busy||conflict)return;const next=restoreReviewDraft(draft,saved.base);if(await save(next,saved.revision)){keep({value:next,base:next,revision:saved.revision+1});close();}};
   const discardAndClose=()=>{keep({value,base:value,revision});close();};
+  const policy=(p:AgentActivityPreferences)=>JSON.stringify([p.sleep,p.initiative,p.intervalMinutes,p.dailyLimit,p.taskHelp,p.helpMinutes,p.secondOpinion]);
+  const changedRules=!!saved.reviewRules || conflict && policy(saved.base)!==policy(value);
+  const rebase=()=>{
+    const next=changedRules?value:{...draft,sleep:value.sleep};
+    keep({base:value,revision,value:{...next,
+      personality:saved.base.personality===draft.personality?value.personality:draft.personality,
+      traits:saved.base.traits===draft.traits?value.traits:draft.traits}});
+  };
   return <Dialog title={'Personality · '+name} close={()=>dirty?setDiscard(true):close()}>
     {discard?<><p>Your personality changes have not been saved.</p><div className="button-row"><button className="primary" disabled={busy||conflict} onClick={()=>void confirmSave()}>Save Changes</button><button onClick={discardAndClose}>Discard Changes</button><button onClick={()=>setDiscard(false)}>Keep Editing</button></div></>:<form className="hq-personality-form" onSubmit={e=>{e.preventDefault();void confirmSave();}}>
-      {conflict&&<div className="notice" role="alert"><div><strong>Saved Personality Changed</strong><p>Your edits are kept. Review the saved preferences before applying them.</p><details><summary>Saved Preferences</summary><p>{personalityLabels[value.personality]} · {value.initiative==='proactive'?'Proactive':'On Request'} · {value.intervalMinutes} minutes · {value.dailyLimit} conversation{value.dailyLimit===1?'':'s'} daily</p><p>{value.traits||'No additional traits.'}</p></details><div className="button-row"><button type="button" onClick={()=>keep({value,base:value,revision})}>Use Saved Preferences</button><button type="button" onClick={()=>keep({...saved,base:value,revision})}>Keep My Edits</button></div></div></div>}
+      {conflict&&<div className="notice" role="alert"><div><strong>{saved.reviewRules?'Review Older Draft':'Saved Personality Changed'}</strong><p>{saved.reviewRules?'This older draft could expand automatic work. Keep your writing with the saved rules, then choose new limits if needed.':changedRules?'The saved activity or review rules changed. You can keep your writing and use the latest rules. Choose any rule changes again.':'Your edits are kept. Review the saved preferences before applying them.'}</p><details><summary>Saved Preferences</summary><p>{personalityLabels[value.personality]} · {value.initiative==='proactive'?'Proactive':'On Request'} · {value.intervalMinutes} minutes · {value.dailyLimit} conversation{value.dailyLimit===1?'':'s'} daily</p><p>{value.traits||'No additional traits.'}</p></details><div className="button-row"><button type="button" onClick={()=>keep({value,base:value,revision})}>Use Saved Preferences</button><button type="button" onClick={rebase}>{changedRules?'Keep My Writing And Use Saved Rules':'Keep My Edits'}</button></div></div></div>}
       <label>Personality<select disabled={busy} value={draft.personality} onChange={e=>change({personality:e.target.value as AgentActivityPreferences['personality']})}>{Object.entries(personalityLabels).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
       <label>Traits<input disabled={busy} maxLength={240} value={draft.traits} placeholder="Patient, curious, direct…" onChange={e=>change({traits:e.target.value})}/></label>
-      <fieldset><legend>Initiative</legend><div className="hub-switch">{(['on-request','proactive'] as const).map(mode=><button disabled={busy} type="button" key={mode} aria-pressed={draft.initiative===mode} onClick={()=>change({initiative:mode})}>{mode==='proactive'?'Proactive':'On Request'}</button>)}</div><p>Proactive permits real, read-only AI conversations with other opted-in agents, using saved instructions and bounded current assignment excerpts within their shared read scope. Each reply and its full context stay in discussion history. It also enables personality-led room movement.</p></fieldset>
-      {draft.initiative==='proactive'&&<><div className="hq-preference-limits"><label>Conversation Interval<select disabled={busy} value={draft.intervalMinutes} onChange={e=>change({intervalMinutes:Number(e.target.value)})}>{[15,30,60,120,240,720,1440].map(n=><option key={n} value={n}>{n<60?n+' Minutes':n/60+(n===60?' Hour':' Hours')}</option>)}</select></label><label>Daily Limit<select disabled={busy} value={draft.dailyLimit} onChange={e=>change({dailyLimit:Number(e.target.value)})}>{[1,2,3,4,6,8,12].map(n=><option key={n} value={n}>{n+(n===1?' Conversation':' Conversations')}</option>)}</select></label></div><p className="metadata">{attempts} Of {value.dailyLimit} automatic attempts today.{nextAt?' Next eligible time: '+new Date(nextAt).toLocaleString()+'.':''} Both agents must be awake and available.</p></>}
+      <fieldset><legend>Initiative</legend><div className="hub-switch">{(['on-request','proactive'] as const).map(mode=><button disabled={busy} type="button" key={mode} aria-pressed={draft.initiative===mode} onClick={()=>change({initiative:mode,...(mode==='on-request' && draft.taskHelp && draft.taskHelp!=='off'?{taskHelp:'ask' as const,...(draft.secondOpinion?{secondOpinion:{...draft.secondOpinion,when:'ask' as const,automatic:[]}}:{})}:{})})}>{mode==='proactive'?'Proactive':'On Request'}</button>)}</div><p>Proactive allows read-only AI conversations between opted-in agents and movement around the office. General discussions can use excerpts of shared assignments. Replies stay in discussion history.</p></fieldset>
+      {draft.initiative==='proactive'&&<><div className="hq-preference-limits"><label>Conversation Interval<select disabled={busy} value={draft.intervalMinutes} onChange={e=>change({intervalMinutes:Number(e.target.value)})}>{[15,30,60,120,240,720,1440].map(n=><option key={n} value={n}>{n<60?n+' min':n/60+' hr'}</option>)}</select></label><label>Daily Limit<select disabled={busy} value={draft.dailyLimit} onChange={e=>change({dailyLimit:Number(e.target.value)})}>{[1,2,3,4,6,8,12].map(n=><option key={n} value={n}>{n}</option>)}</select></label></div><p className="metadata">{attempts} of {value.dailyLimit} automatic attempts today.{nextAt?' Next eligible time: '+new Date(nextAt).toLocaleString()+'.':''} Both agents must be awake and available.</p></>}
+      <TaskHelpSettings draft={draft} busy={busy} change={change}/>
       {storageError&&<p className="field-error" role="alert">Your edits are kept in this window. Browser storage is unavailable; keep this window open until you save or discard them.</p>}{error&&<p className="field-error" role="alert">{error}</p>}{error&&busy&&<button type="button" onClick={close}>Close And Keep Draft</button>}
       <div className="button-row"><button className="primary" disabled={busy||conflict||!dirty}>{busy?'Saving…':'Save Changes'}</button><button type="button" onClick={()=>dirty?setDiscard(true):close()}>Cancel</button></div>
     </form>}

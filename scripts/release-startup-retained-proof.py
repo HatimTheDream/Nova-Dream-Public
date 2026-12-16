@@ -97,6 +97,32 @@ RETAINED_TARGET_RELEASES = {
     RETAINED_2_36_4_SOURCES['qualified-startup.py']: ('2.29.0', '2.36.4', '1.0.445'),
     RETAINED_2_36_5_SOURCES['qualified-startup.py']: ('2.36.4', '2.36.5', '1.0.446'),
 }
+# Keep these requirements independent of the JavaScript selector. Only the
+# original four reviewed digests in this source can activate the new producer.
+RETAINED_SERVICE_UPGRADE = {
+    'prior': '2.36.5', 'priorBuild': '1.0.446', 'version': '2.42.0', 'build': '1.0.480',
+    'sources': {
+        'contracts.py': '143fc429bf27eb4545103d0a48294ebc1856d38b5b31a7ccbbafd3a5eb50239a',
+        'produce-startup-inputs.py': '4a3c58ab811f86e1b8c78d71052bc2a6c531501036fc402674ee9a16f0ab15ea',
+        'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
+        'qualified-startup.py': '8ae6c591d57115f259216249dfa4a93e449ea32369094eaddb8e7d67bc354da7',
+    },
+}
+
+
+def register_service_upgrade(rule, releases):
+    family = rule.get('sources')
+    if 'sources' not in rule:
+        return
+    if (type(family) is not dict or set(family) != set(SOURCES)
+            or not all(isinstance(v, str) and HASH.fullmatch(v) and v != '0' * 64 for v in family.values())
+            or len(set(family.values())) != len(SOURCES)
+            or family['qualified-startup.py'] in releases
+            or family['qualified-startup.py'] in EARLIER_STARTUP_RUNNERS):
+        raise RuntimeError('retained-service-producer-invalid')
+    releases[family['qualified-startup.py']] = (rule['prior'], rule['version'], rule['build'])
+
+
 SAME_SCHEMA_BASELINE = 'verified-closed-schema60-target-retained'
 
 APPLICATION_TRANSITION = {'format': 1, 'kind': 'schema-55-to-60-same-runtime', 'fromSchemaVersion': 55, 'toSchemaVersion': 60, 'apiVersion': 1, 'fromAgentVersion': '2026.9.8', 'toAgentVersion': '2026.9.8'}
@@ -546,6 +572,11 @@ def consume(request, read, sources, same_schema_helpers=None):
          and technical.get('callContractsReviewed') is True and technical.get('isolationReviewed') is True
          and technical.get('heldBootstrapReviewed') is True, 'startup-proof-independent-review-required')
     binding = review.get('qualificationBinding')
+    if (isinstance(binding, dict) and isinstance(binding.get('targets'), dict)
+            and any(isinstance(t, dict) and t.get('version') == RETAINED_SERVICE_UPGRADE['version']
+                    for t in binding['targets'].values())):
+        need(retained_target and RETAINED_SERVICE_UPGRADE.get('sources') == sources,
+             'reviewed-retained-service-producer-required')
     same_schema = same_schema_helpers is not None
     marker = binding.get('sameSchemaQualification') if isinstance(binding, dict) else None
     need((marker is not None) == same_schema, 'startup-proof-same-schema-producer-required')
@@ -1492,6 +1523,17 @@ def capture_native_digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def check_retained_service_pair(prior_manifest, targets, donor):
+    """Changing service predecessors changes both the build and the closed parent."""
+    rule = RETAINED_SERVICE_UPGRADE
+    need(prior_manifest.get('version') == rule['prior'] and prior_manifest.get('buildVersion') == rule['priorBuild']
+         and set(targets) == {'private', 'public'}
+         and all(t.get('version') == rule['version'] and t.get('buildVersion') == rule['build'] for t in targets.values())
+         and donor.get('adapterSha256') == RETAINED_2_36_5_SOURCES['qualified-startup.py']
+         and donor.get('purpose') == 'qualified-retained-target-release-' + rule['prior'],
+         'retained-service-version-build-or-donor-changed')
+
+
 def retained_target_release(sources, binding, prior_manifest, donor):
     """A reviewed runner selects exactly one prior, target and paired build."""
     runner = sources['qualified-startup.py']
@@ -1500,7 +1542,10 @@ def retained_target_release(sources, binding, prior_manifest, donor):
     prior, target, build = RETAINED_TARGET_RELEASES[runner]
     need(binding['prior']['version'] == prior and set(binding['targets']) == {'private', 'public'}
          and all(t['version'] == target and t['buildVersion'] == build for t in binding['targets'].values()), fail)
-    if runner == RETAINED_2_36_5_SOURCES['qualified-startup.py']:
+    if target == RETAINED_SERVICE_UPGRADE['version']:
+        need(sources == RETAINED_SERVICE_UPGRADE.get('sources'), fail)
+        check_retained_service_pair(prior_manifest, binding['targets'], donor)
+    elif runner == RETAINED_2_36_5_SOURCES['qualified-startup.py']:
         need(sources == RETAINED_2_36_5_SOURCES
              and prior_manifest.get('buildVersion') == '1.0.445'
              and donor.get('adapterSha256') == RETAINED_2_36_4_SOURCES['qualified-startup.py']
@@ -1893,6 +1938,16 @@ REPLICA_OBSERVATION_PRODUCERS = frozenset({
     '0a45ca346ec848ec8b17a0f1dcab43314ae344b12b5f8a0144f518d05144f3f5',
     '9a30fd20d3a8321d763abba55dfc9ba55818d27984b1aa0337f3a17c0607554b',
 })
+
+
+# Include non-target, retired, parked and warm-test runners as well.
+EARLIER_STARTUP_RUNNERS = frozenset({
+    *REPLICA_OBSERVATION_PRODUCERS, *PARKED_RELEASES, *RETIRED_RECAPTURE_PRODUCERS,
+    *RETAINED_TARGET_RELEASES, DEFERRED_CAPTURE_PRODUCER, COMPLETE_CAPTURE_PRODUCER,
+    '2b86508e231a282ceab5b36796090b5759d66ff9dc43c47a93dd766e3d926dff',
+    '993ec3498edbadeb6f730012f709bb63638b607aeb82b2145da0683384d98e18',
+})
+register_service_upgrade(RETAINED_SERVICE_UPGRADE, RETAINED_TARGET_RELEASES)
 
 
 def validate_replica_observation_receipt(proof, plan, startup_start):

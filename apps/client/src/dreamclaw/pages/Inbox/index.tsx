@@ -15,6 +15,7 @@ import { useComposeViewport } from './useComposeViewport';
 import { inboxSyncStatus } from '../../services/inbox/inboxSyncStatus';
 import {useInboxOutgoingFiles,type InboxOutgoingFiles} from '../../inbox-outgoing-files';
 import { inboxActiveCompose, inboxComposeSources, inboxWritingKey } from '../../inbox-writing';
+import { acceptedReceipt, readReply, sameReply, responseToReview, type ReplyResume } from '../../reply-resume';
 import {
   AlertCircle,
   FileArchive,
@@ -1333,14 +1334,17 @@ export function InboxPage() {
     paneFocus.current = null;
     if (destination === 'reader' && readingLayout === 'reader') {
       readingPaneRef.current?.focus({ preventScroll: true });
-    } else if (destination === 'list' && readingLayout === 'list') {
+    } else if (destination === 'list' && (readingLayout === 'list' || readingLayout === 'split')) {
       const list = threadListRef.current;
       const item = list?.querySelector<HTMLButtonElement>('button[data-inbox-thread][aria-current=true]')
         ?? list?.querySelector<HTMLButtonElement>('button[data-inbox-thread]');
-      item?.focus({ preventScroll: true });
-      item?.scrollIntoView({ block: 'nearest' });
+      const focus = readingLayout === 'split' && isListPaneCollapsed
+        ? readingPaneRef.current : item?.getClientRects().length ? item
+          : splitPaneRef.current?.querySelector<HTMLInputElement>('input[name="inbox-search"]') ?? mailRailTriggerRef.current;
+      focus?.focus({ preventScroll: true });
+      focus?.scrollIntoView({ block: 'nearest' });
     }
-  }, [readingLayout]);
+  }, [readingLayout, linkedState.target?.nonce, isListPaneCollapsed]);
   const composeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mailRailRef = useRef<HTMLElement | null>(null);
   const mailRailTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -2207,13 +2211,14 @@ export function InboxPage() {
   const replyDelivery = useStore(host.delivery.store, state => state.records[replyJournalKey]);
   const replyFileReview=replyDelivery?.base?.review??replyDelivery?.review;
   const [replySubject, setReplySubject] = useInboxWriting<string>(replyJournalKey, 'replySubject', ensureReplySubject(selectedThreadItem?.subject || ''));
-  const [replyBody, setReplyBody] = useInboxWriting<string>(replyJournalKey, 'replyBody', '');
+  const [replyBody] = useInboxWriting<string>(replyJournalKey, 'replyBody', '');
   const [replyAll, setReplyAll] = useInboxWriting<boolean>(replyJournalKey, 'replyAll', false);
   const [showReplyComposer, setShowReplyComposer] = useInboxWriting<boolean>(replyJournalKey, 'showReplyComposer', false);
   const openReply = (all = false) => {
     if (all) setReplyAll(true);
     setShowReplyComposer(true);
     requestAnimationFrame(() => {
+      if (host.source.store.getState().target?.nonce !== linkedState.target?.nonce) return;
       const panel = replyPanelRef.current;
       if (!panel || panel.dataset.replySource !== replyJournalKey || !panel.getClientRects().length) return;
       const body = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Reply body"]');
@@ -2629,6 +2634,52 @@ export function InboxPage() {
     [ownEmailSet, threadMessages],
   );
 
+  const target: ReplyResume | undefined = selectedAccount && selectedThreadItem && replySourceMessage ? {
+    epoch: host.epoch, generation: selectedAccount.generation,
+    source: { provider: selectedThreadItem.provider === 'gmail' ? 'google' : 'microsoft', accountId: selectedAccount.accountId, threadId: selectedThreadItem.id },
+    messageId: replySourceMessage.id, subject: selectedThreadItem.subject.slice(0, 500), updatedAt: Date.now(),
+  } : undefined;
+  const resumeKey = inboxWritingKey(replyJournalKey, 'replyResume');
+  const resume = readReply(composeWriting[resumeKey]);
+  const replyChanged = !!composeWriting[resumeKey] && !!replyBody.trim() && !sameReply(resume, target);
+  const outcomeKey = inboxWritingKey(replyJournalKey, 'confirmedReply');
+  const outcome = replyDelivery?.review;
+  const canReviewReply = conversationPrepared && readerMatchesSelection && readerMatchesThread &&
+    readerSession.status === 'ready' && !pendingMailAction && !mutatingThread && !threadError && !threadRefreshing;
+  const laterResponse = canReviewReply && responseToReview(outcome, target, replySourceMessage, extractEmail, ownEmailSet);
+  const incomingAddress = replySourceMessage && extractEmail(replySourceMessage.from);
+  const observedReply = canReviewReply && target && replySourceMessage && incomingAddress && !ownEmailSet.has(incomingAddress) &&
+    !('isDraft' in replySourceMessage && replySourceMessage.isDraft) &&
+    !('labelIds' in replySourceMessage && replySourceMessage.labelIds?.includes('DRAFT'))
+    ? { messageId: replySourceMessage.id, sender: incomingAddress, at: Date.parse(replySourceMessage.date),
+      source: target.source, generation: target.generation } : undefined;
+  const followUp = target && selectedAccount?.canRead && readerMatchesSelection && readerMatchesThread ? host.linkedReply?.(target, observedReply, receipt => {
+    if (outcome?.id === receipt) host.writing.getState().change(outcomeKey, receipt);
+  }) : undefined;
+  const linkable = !replyDelivery?.pending && selectedAccount?.canRead && target && resume && replyBody.trim() &&
+    resume.epoch === target.epoch && resume.generation === target.generation && resume.source.accountId === target.source.accountId &&
+    resume.source.threadId === target.source.threadId && resume.source.provider === target.source.provider &&
+    acceptedReceipt(outcome, resume);
+  // Leave room to read the reply once a sent message is linked. Keep unfinished drafts and manual opens intact.
+  const collapsed = useRef<string | undefined>(undefined);
+  const collapseKey = followUp && outcome?.state === 'accepted' && !replyDelivery?.pending && !replyDelivery?.editing
+    ? JSON.stringify([replyJournalKey, outcome.id]) : undefined;
+  useEffect(() => {
+    if (!collapseKey || collapsed.current === collapseKey) return;
+    collapsed.current = collapseKey;
+    setShowReplyComposer(false);
+  }, [collapseKey, setShowReplyComposer]);
+  const resumedTarget = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const link = linkedState.target;
+    if (!link?.replyGeneration || !linkedEmail || !readerMatchesThread || !resume ||
+        resumedTarget.current === link.nonce || resume.messageId !== link.messageId ||
+        resume.generation !== link.replyGeneration || resume.source.accountId !== link.source.accountId ||
+        resume.source.threadId !== link.source.threadId || resume.epoch !== link.epoch) return;
+    resumedTarget.current = link.nonce;
+    if (!collapseKey) openReply();
+  }, [linkedState.target, linkedEmail, readerMatchesThread, resume, openReply, collapseKey]);
+
   const replyRecipients = useMemo(
     () => buildReplyRecipients(replySourceMessage, ownEmailSet, replyAll),
     [ownEmailSet, replyAll, replySourceMessage],
@@ -2926,6 +2977,7 @@ export function InboxPage() {
 
   const handleReplyDelivery = useCallback(async (mode: 'draft' | 'send') => {
     if (!selectedThreadItem || !selectedAccount?.generation || !replySourceMessage) return;
+    if (replyChanged) { setReplyError('Review the new message and recipients before continuing.'); return; }
     if (!replyBody.trim() && !replyFiles.entries.length) { setReplyError('Write the reply first.'); return; }
     if (!replyRecipients.to.length) { setReplyError('No reply recipient could be inferred from this thread.'); return; }
     const signatureHtml = includeSignature
@@ -2943,7 +2995,7 @@ export function InboxPage() {
     } catch (error) {
       addNotification({ category: 'error', severity: 'error', title: 'Mail review needs attention', body: error instanceof Error ? error.message : 'Open the original reply to check its saved status.' });
     } finally { mode === 'send' ? setSendingReply(false) : setSavingDraft(false); }
-  }, [host.delivery, host.files, host.epoch, replyFileReview, replyFiles.entries.length, replyJournalKey, addNotification, includeSignature, microsoftSignatureDraft, replyBody, replyRecipients.cc, replyRecipients.to, replySourceMessage, replySubject, selectedAccount, selectedAlias?.sendAsEmail, selectedAlias?.signature, selectedThreadItem]);
+  }, [replyChanged, host.delivery, host.files, host.epoch, replyFileReview, replyFiles.entries.length, replyJournalKey, addNotification, includeSignature, microsoftSignatureDraft, replyBody, replyRecipients.cc, replyRecipients.to, replySourceMessage, replySubject, selectedAccount, selectedAlias?.sendAsEmail, selectedAlias?.signature, selectedThreadItem]);
   const handleSaveDraft = () => handleReplyDelivery('draft');
   const handleSendReply = () => handleReplyDelivery('send');
 
@@ -3124,9 +3176,34 @@ export function InboxPage() {
 
   return (
     <PageTransition className="flex flex-1 min-h-0 flex-col overflow-hidden">
-      {linkedState.target && <div className="inbox-source-banner" role={linkedState.error || linkedState.storageError ? 'alert' : 'status'}>
-        <span><strong>{linkedState.target.eventId ? 'Email linked from Calendar' : 'Email linked from Contacts'}</strong><span>{linkedState.storageError || linkedState.error || (linkedEmail ? linkedEmail.account.email : 'Opening the original account and conversation…')}</span></span>
-        <div><button disabled={linkedState.status === 'loading'} onClick={() => void host.source.load(availableAccounts, host.scopeVersion, true)}>{linkedState.status === 'loading' ? 'Opening…' : linkedState.error ? 'Retry opening email' : 'Refresh email'}</button>{linkedState.error && <button onClick={host.openSettings}>Connections</button>}<button onClick={() => host.source.close()}>Return to folder</button></div>
+      {linkedState.target && <div key={linkedState.target.nonce} className="inbox-source-banner"
+        data-ready={!!linkedEmail && !linkedState.error && !linkedState.storageError || undefined}
+        role={linkedState.error || linkedState.storageError ? 'alert' : 'status'}>
+        <span>
+          <strong>{linkedState.target.replyGeneration ? 'Reply from Today' : linkedState.target.eventId ? 'Email linked from Calendar' : 'Email linked from Contacts'}</strong>
+          <span>{linkedState.storageError || linkedState.error ||
+            (linkedEmail ? <bdi>{linkedEmail.account.email}</bdi> : 'Opening the original account and conversation…')}</span>
+        </span>
+        <div>
+          <button type="button" className="inbox-source-refresh" disabled={linkedState.status === 'loading'}
+            aria-label={linkedState.status === 'loading' ? 'Opening…' : linkedState.error ? 'Retry opening email' : 'Refresh email'}
+            title={linkedState.error ? 'Retry opening email' : 'Refresh email'}
+            onClick={() => void host.source.load(availableAccounts, host.scopeVersion, true)}>
+            <RefreshCw size={16}/><span>{linkedState.status === 'loading' ? 'Opening…' : linkedState.error ? 'Retry opening email' : 'Refresh email'}</span>
+          </button>
+          {linkedState.error && <button type="button" onClick={host.openSettings}>Connections</button>}
+          <button type="button" className="inbox-source-return"
+            aria-label={splitReaderVisible && isListPaneCollapsed ? 'Close link and keep reading pane' : 'Return to folder'}
+            onClick={() => {
+              if (host.source.store.getState().target?.nonce !== linkedState.target?.nonce || !host.source.close()) return;
+              paneFocus.current = 'list';
+              setCompactReaderOpen(false);
+            }}>
+            {splitReaderVisible && isListPaneCollapsed
+              ? <><X size={16}/><span>Close Link</span></>
+              : <><ChevronLeft size={16}/><span>Folder</span></>}
+          </button>
+        </div>
       </div>}
 
       <div
@@ -3578,7 +3655,14 @@ export function InboxPage() {
                 <Edit3 size={15} />
                 <span className="hidden sm:inline">Compose</span>
               </button>
-                <details className="dc-inbox-sync"><summary><span className={syncStatus.warning ? 'dc-sync-warning' : ''}>{folderStatusLabel}</span><ChevronDown size={12}/></summary><div>
+                <details className="dc-inbox-sync" data-warning={syncStatus.warning && activeFolder === 'inbox' || undefined}
+                  onKeyDown={event => {
+                    if (event.key !== 'Escape' || !event.currentTarget.open) return;
+                    event.preventDefault(); event.stopPropagation();
+                    event.currentTarget.open = false;
+                    event.currentTarget.querySelector('summary')?.focus();
+                  }}>
+                  <summary><span className={syncStatus.warning ? 'dc-sync-warning' : ''}>{folderStatusLabel}</span><ChevronDown size={14}/></summary><div>
                   <p>{activeFolder === 'inbox' ? syncStatus.detail : `${allThreadItems.length.toLocaleString('en-US')} conversations loaded. Your loaded messages remain searchable.`}</p>
                   {indexingSnapshots.length > 0 && (
                     <button
@@ -3938,7 +4022,7 @@ export function InboxPage() {
                 {selectedThreadItem && selectedAccount ? (
                   <div className="dc-inbox-reader-header-content flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-aegis-border/20 pb-1.5">
-                      <div className="dc-inbox-reader-navigation flex flex-wrap items-center gap-0.5">
+                      <div data-neighbors={!!newerThreadItem || !!olderThreadItem} className="dc-inbox-reader-navigation flex flex-wrap items-center gap-0.5">
                         <button
                           type="button"
                           onClick={() => {
@@ -3961,26 +4045,28 @@ export function InboxPage() {
                         >
                           {isListPaneCollapsed ? <PanelLeftOpen size={12} /> : <PanelLeftClose size={12} />}
                         </button>}
-                        <button
-                          type="button"
-                          onClick={() => navigateToThread(newerThreadItem)}
-                          disabled={!newerThreadItem}
-                          aria-label="Go to newer thread"
-                          title="Previous newer thread"
-                          className={threadToolbarButtonClass}
-                        >
-                          <ChevronUp size={12} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => navigateToThread(olderThreadItem)}
-                          disabled={!olderThreadItem}
-                          aria-label="Go to older thread"
-                          title="Next older thread"
-                          className={threadToolbarButtonClass}
-                        >
-                          <ChevronDown size={12} />
-                        </button>
+                        {(newerThreadItem || olderThreadItem) && <>
+                          <button
+                            type="button"
+                            onClick={() => navigateToThread(newerThreadItem)}
+                            disabled={!newerThreadItem}
+                            aria-label="Go to newer thread"
+                            title="Previous newer thread"
+                            className={threadToolbarButtonClass}
+                          >
+                            <ChevronUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigateToThread(olderThreadItem)}
+                            disabled={!olderThreadItem}
+                            aria-label="Go to older thread"
+                            title="Next older thread"
+                            className={threadToolbarButtonClass}
+                          >
+                            <ChevronDown size={12} />
+                          </button>
+                        </>}
                       </div>
 
                       <div className="dc-inbox-reader-actions flex flex-wrap items-center gap-0.5">
@@ -3990,9 +4076,9 @@ export function InboxPage() {
                           disabled={!selectedAccount.canRead || !replySourceMessage}
                           aria-label={replyAll ? 'Continue reply all' : 'Reply'}
                           title={replySourceMessage ? (replyAll ? 'Continue reply all' : 'Reply') : 'Open this draft to edit it'}
-                          className={threadToolbarButtonClass}
+                          className={clsx(threadToolbarButtonClass, 'dc-inbox-reply-trigger')}
                         >
-                          <Reply size={12} />
+                          <Reply size={16}/><span>{replyAll ? 'Reply All' : 'Reply'}</span>
                         </button>
                         <InboxThreadMenu key={getInboxThreadKey(selectedThreadItem)} pinned={selectedThreadItem.isPinned} flagged={selectedThreadItem.isFlagged} canModify={selectedAccount.canModify} busy={mutatingThread || triageState.busy} inTrash={activeFolder === 'trash'}
                           onPin={handleTogglePin} onFlag={() => void handleToggleFlag()} onDelete={() => void handleThreadMutation('delete')} onRestore={() => void handleThreadMutation('restore')}
@@ -4124,10 +4210,10 @@ export function InboxPage() {
                               : '',
                           )}
                         >
-                          <div className="flex items-start justify-between gap-3 text-[11px] text-aegis-text-dim">
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-[15px] font-semibold text-aegis-text-muted">
-                                {host.openContact && selectedThreadItem && selectedAccount ? <button type="button" className="dc-inbox-contact-link" title="Open or create Contact" aria-label={`Open Contact for ${formatInboxSenderLabel(message.from)}`} onClick={() => host.openContact?.({ provider: selectedThreadItem.provider === 'gmail' ? 'google' : 'microsoft', accountId: selectedAccount.accountId, threadId: selectedThreadItem.id }, message.id)}>{formatInboxSenderLabel(message.from)}</button> : formatInboxSenderLabel(message.from)}
+                          <div className="dc-message-identity text-aegis-text-dim">
+                            <div className="dc-message-author min-w-0">
+                              <div className="dc-message-sender text-[15px] font-semibold text-aegis-text-muted">
+                                {host.openContact && selectedThreadItem && selectedAccount ? <button type="button" className="dc-inbox-contact-link" title="Open or create Contact" aria-label={`Open Contact for ${formatInboxSenderLabel(message.from)}`} onClick={() => host.openContact?.({ provider: selectedThreadItem.provider === 'gmail' ? 'google' : 'microsoft', accountId: selectedAccount.accountId, threadId: selectedThreadItem.id }, message.id)}><bdi>{formatInboxSenderLabel(message.from)}</bdi></button> : formatInboxSenderLabel(message.from)}
                               </div>
                               <details className="group mt-0.5 w-fit max-w-full">
                                 <summary
@@ -4185,6 +4271,7 @@ export function InboxPage() {
                       );
                     })}
                     </div>
+                    {followUp}
                   </div>
                 )}
               </div>
@@ -4226,7 +4313,26 @@ export function InboxPage() {
                       </div>
                     </div>
 
-                    <InboxDeliveryCard key={replyJournalKey} source={replyJournalKey}/>
+                    {replyChanged && (!replyDelivery?.review || replyDelivery.editing) && target && <div role="alert" className="dc-mail-delivery">
+                      <strong>The conversation changed</strong>
+                      <p>Your writing is kept. Review the latest message and its recipients before continuing.</p>
+                      <button type="button" onClick={() => host.writing.getState().change(resumeKey, JSON.stringify(target))}>Use This Message For My Reply</button>
+                    </div>}
+                    <InboxDeliveryCard key={replyJournalKey} source={replyJournalKey} reply={{
+                      messageId: replySourceMessage?.id, generation: selectedAccount.generation, accountId: selectedAccount.accountId,
+                    }}/>
+                    {outcome?.state === 'accepted' && !followUp && <div className="dc-mail-delivery">
+                      {composeWriting[outcomeKey] === outcome.id ? <p role="status">You confirmed the outcome.</p> :
+                        laterResponse ? <><p>A later reply from the same sender is here. Read it before confirming the outcome.</p>
+                          <button type="button" onClick={() => host.writing.getState().change(outcomeKey, outcome.id)}>I Confirm The Outcome</button></> :
+                          <p>Waiting for a matching reply. Sending does not confirm the outcome.</p>}
+                      {composeWriting[outcomeKey] !== outcome.id && linkable && host.linkReply?.(linkable)}
+                      {composeWriting[outcomeKey] !== outcome.id && <button type="button"
+                        onClick={() => host.writing.getState().change(resumeKey, composeWriting[resumeKey] ? '' : JSON.stringify(target ?? null))}
+                        disabled={!composeWriting[resumeKey] && (!target || target.messageId !== outcome.source?.messageId)}>
+                        {composeWriting[resumeKey] ? 'Remove From Today' : 'Follow In Today'}
+                      </button>}
+                    </div>}
                     <div style={{ display: replyDelivery && !replyDelivery.editing ? 'none' : undefined }} className="min-h-0 grid gap-3 lg:grid-cols-[minmax(0,1fr),220px]">
                       <div className="min-h-0 space-y-3">
                         {replyError && (
@@ -4249,7 +4355,8 @@ export function InboxPage() {
                           <textarea
                             value={replyBody}
                             aria-label="Reply body"
-                            onChange={(event) => setReplyBody(event.target.value)}
+                            onChange={event => host.writing.getState().changeReply(replyJournalKey, event.target.value,
+                              JSON.stringify(replyChanged && resume ? resume : target ?? null))}
                             placeholder="Write your reply. Review the complete message before saving or sending."
                             className="min-h-[120px] w-full rounded-xl border border-aegis-border bg-[rgb(var(--aegis-overlay)/0.03)] px-3 py-3 text-[12px] leading-relaxed text-aegis-text outline-none placeholder:text-aegis-text-dim"
                           />
@@ -4318,19 +4425,19 @@ export function InboxPage() {
                         {(!replyDelivery || replyDelivery.editing) && <>
                         <button
                           onClick={() => void handleSaveDraft()}
-                          disabled={savingDraft || !selectedAccount.canDraft || !replySourceMessage}
+                          disabled={replyChanged || savingDraft || !selectedAccount.canDraft || !replySourceMessage}
                           className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-aegis-border bg-[rgb(var(--aegis-overlay)/0.03)] px-3 py-2.5 text-[12px] font-medium text-aegis-text-muted hover:bg-[rgb(var(--aegis-overlay)/0.06)] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {savingDraft ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                          Save draft
+                          Review Draft
                         </button>
                         <button
                           onClick={() => void handleSendReply()}
-                          disabled={sendingReply || !selectedAccount.canSend || !replySourceMessage}
+                          disabled={replyChanged || sendingReply || !selectedAccount.canSend || !replySourceMessage}
                           className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-aegis-primary/20 bg-aegis-primary/12 px-3 py-2.5 text-[12px] font-medium text-aegis-primary hover:bg-aegis-primary/18 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {sendingReply ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                          Send reply
+                          Review Reply
                         </button>
                         </>}
                       </div>

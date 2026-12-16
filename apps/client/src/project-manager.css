@@ -1,16 +1,74 @@
-.project-manager{padding:16px;min-width:0;display:flex;flex-direction:column;gap:14px}
-.project-manager h3,.project-manager h4,.project-manager p{margin:0}
-.project-manager-toolbar,.project-manager-tabs{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.project-manager .section-heading{gap:12px;flex-wrap:wrap}
-.project-manager .section-heading h3{overflow-wrap:anywhere;min-width:0;flex:1}
-.project-manager-tabs button{min-height:36px;width:auto}
-.project-manager-tabs button[aria-pressed=true]{color:var(--accent);border-color:currentColor}
-.project-manager-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px}
-.project-manager-card{display:flex;text-align:left;align-items:flex-start;gap:12px;padding:14px;min-width:0;width:100%}
-.project-manager-card>span{display:flex;flex-direction:column;gap:6px;min-width:0}
-.project-manager-card strong,.project-manager-card small,.project-manager-card span{overflow-wrap:anywhere}
-.project-manager-card small{color:var(--muted)}
-.project-manager-card>span>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.project-manager {
+  min-width:0; display:flex; flex-direction:column; gap:12px;
+  container:projects / inline-size;
+}
+.project-manager h3,.project-manager h4,.project-manager p { margin:0; overflow-wrap:anywhere; }
+.project-manager-toolbar,.project-manager-tabs,.project-search-row,.project-search { display:flex; align-items:center; gap:8px; }
+.project-manager-toolbar { flex-wrap:wrap; }
+/* The panel owns the same guarded return on both desktop and mobile. */
+.workspace-tab-content .project-return,
+.workspace-tab-content .project-manager-toolbar:has(> .project-return:only-child) { display:none; }
+.project-search-row { gap:10px; }
+.project-search { flex:1; min-width:0; padding-inline:10px 0; border:1px solid var(--control); color:var(--muted); border-radius:var(--control-radius); }
+.project-search > svg,.project-search-row > button { flex:none; }
+.project-search:focus-within { outline:2px solid var(--focus); outline-offset:2px; }
+.project-manager .project-search input {
+  flex:1; min-width:0; width:0; height:44px; border:0; border-radius:inherit; padding:0; font-size:1rem;
+  box-shadow:none; outline:none; background:transparent;
+}
+:root .project-manager .project-search button {
+  min-height:44px; width:44px; flex:none; background:transparent; border:0; padding:0; box-shadow:none;
+}
+.project-manager-tabs {
+  display:grid; grid-auto-flow:column; grid-auto-columns:auto; gap:3px; padding:3px;
+  background:var(--canvas); border-radius:var(--control-radius);
+}
+:root .project-manager .project-manager-tabs button,
+:root .project-manager .project-setup-steps button {
+  width:auto; padding:4px 6px; min-width:0; min-height:44px; border:1px solid transparent;
+  background:transparent; box-shadow:none; color:var(--muted); font-size:.875rem; font-weight:600;
+}
+:root .project-manager .project-manager-tabs button[aria-pressed=true],
+:root .project-manager .project-setup-steps button[aria-pressed=true] {
+  color:var(--violet); border-color:color-mix(in srgb,var(--violet) 35%,var(--line)); background:var(--soft-violet); font-weight:750;
+}
+:root .project-manager .project-manager-tabs button:enabled:hover,
+:root .project-manager .project-setup-steps button:enabled:hover { border-color:var(--control); }
+.project-manager .project-manager-list {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,335px),1fr)); gap:0 20px;
+}
+:root .project-manager .project-manager-card {
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; text-align:start; align-items:center;
+  justify-content:start; gap:10px; padding:12px 5px; min-width:0; width:100%;
+  border:none; border-bottom:1px solid var(--line); border-radius:0; background:transparent;
+  box-shadow:none; color:var(--text); line-height:1.35; letter-spacing:normal;
+}
+:root .project-manager .project-manager-card:is(:hover,:focus-visible) { background:var(--canvas); }
+.project-manager-card > svg { color:var(--muted); }
+.project-symbol { display:grid; place-items:center; color:var(--violet); background:var(--soft-violet); width:38px; height:38px; border-radius:12px; }
+.project-manager-card[data-kind=work] .project-symbol { color:var(--sky); background:var(--soft-sky); }
+.project-manager-card[data-kind=deleted] .project-symbol { color:var(--muted); background:var(--canvas); }
+.project-manager-card[data-linked] .project-symbol { background:var(--soft-gold); color:var(--gold-ink); }
+.project-row-copy { display:grid; gap:3px; min-width:0; overflow-wrap:anywhere; }
+.project-row-copy strong { font-size:1rem; font-weight:700; }
+.project-row-copy small { color:var(--muted); font-weight:500; font-size:.8125rem; }
+.project-row-copy b { color:var(--green); }
+.project-purpose {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+  overflow:hidden; color:var(--muted); font-weight:400; font-size:.875rem;
+}
+.project-title { font-size:1.125rem; }
+.project-empty { padding:16px 6px; display:grid; justify-items:start; gap:8px; }
+.project-empty p { color:var(--muted); line-height:1.5; font-size:.9375rem; }
+@container projects (max-width:340px) {
+  .project-search-row { gap:6px; }
+  :root .project-manager .project-search-row > button { padding-inline:8px; font-size:.875rem; }
+  :root .project-manager .project-manager-tabs button,
+  :root .project-manager .project-setup-steps button { padding-inline:2px; font-size:.8125rem; }
+  .project-search { gap:4px; padding-inline-start:7px; }
+  .project-search-row > button > svg { display:none; }
+  .project-manager .project-setup-steps { gap:4px; }
+}
 .project-manager-details{display:flex;flex-direction:column;align-items:flex-start;gap:14px;min-width:0}
 .project-manager-details .source-link{max-width:100%;overflow-wrap:anywhere}
 .project-manager .project-editor-embedded{width:100%;min-width:0;max-width:760px}
@@ -19,7 +77,6 @@
 .project-editor-embedded label{min-width:0}
 .project-editor-embedded input,.project-editor-embedded textarea{box-sizing:border-box;min-width:0;width:100%}
 .project-editor-embedded .dialog-footer{position:static;flex-wrap:wrap;gap:8px}
-.project-setup-steps{display:flex;gap:8px;flex-wrap:wrap}
-.project-setup-steps button{min-height:36px}
+.project-setup-steps{display:grid;grid-template-columns:1fr auto 1fr;gap:8px}
 .project-setup-review{display:flex;flex-direction:column;gap:12px;overflow-wrap:anywhere}
-@media(pointer:coarse),(max-width:800px){.project-manager button,.project-manager .source-link,.project-setup-steps button{min-height:44px}.project-manager input,.project-manager textarea,.project-manager select{font-size:16px}.project-manager{padding:12px}.project-manager .section-heading .primary{flex:none}}
+@media(pointer:coarse),(max-width:800px){.project-manager button,.project-manager .source-link,.project-setup-steps button{min-height:44px}.project-manager input,.project-manager textarea,.project-manager select{font-size:16px}.project-manager .project-search-row>button{min-height:46px}}

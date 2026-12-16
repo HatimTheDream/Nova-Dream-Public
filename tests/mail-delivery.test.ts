@@ -285,3 +285,43 @@ test('an expired review can be cancelled and prepared again without trapping the
     assert.equal(refreshed.writerId,review.writerId);assert.equal(refreshed.message.bodyText,input.message.bodyText);assert.equal(writes,0);
   }finally{await delivery.close();await f.close();}
 });
+
+test('reviewed time is rechecked immediately before the send, not just when the confirmation arrives', async () => {
+  const { inspectMailTime, mailRange } = await import('../packages/domain/mail-time');
+  for (const change of ['busy', 'scope', 'clear'] as const) {
+    let posts = 0, checks = 0;
+    const f = fixture('google', (_url,init) => {
+      if (init.method !== 'POST') throw Error('Unexpected provider read');
+      posts++;
+      return json({ id: 'provider-result' });
+    });
+    const now = Date.parse('2032-02-10T10:30Z');
+    const slot = { date: '2032-02-11', timezone: 'UTC', start: '13:00', end: '15:00' };
+    const state: import('../packages/domain/calendar').CalendarState = {
+      selection: { showLocal: true, revision: 4, sourceIds: [], showTasks: true }, epoch: f.store.epoch,
+      deviceId: 'device-a', range: mailRange(slot), eventsLimited: false, sources: [], events: [], localEvents: [], jobs: [], accountMessages: [],
+    };
+    const service = new MailDeliveryService(f.store, f.accounts, () => now, (device, range) => {
+      assert.equal(device, state.deviceId); assert.deepEqual(range, state.range);
+      if (++checks === 2) {
+        if (change === 'busy') state.events.push({ sourceId: 'local', id: 'new', status: 'confirmed', location: '', notes: '',
+          title: 'Changed appointment', interval: { kind: 'instant', start: slot.date + 'T13:15Z', end: slot.date + 'T14:00Z' } });
+        if (change === 'scope') state.selection.revision++;
+      }
+      return state;
+    });
+    try {
+      const review = await service.prepare('device-a', { ...f.input(), mode: 'send' });
+      const calendar = inspectMailTime(slot, state, now).checked;
+      assert.ok(calendar);
+      const command = { ...f.confirm(review), calendar };
+      const result = await service.confirm('device-a', command);
+      assert.equal(result.state, change === 'clear' ? 'accepted' : 'failed', result.detail);
+      assert.equal(checks, 2);
+      if (change !== 'clear') assert.match(result.detail!, /calendar changed/);
+      assert.equal((await service.confirm('device-a', command)).state, result.state);
+      assert.equal(posts, change === 'clear' ? 1 : 0);
+      assert.equal(result.message.bodyText, review.message.bodyText);
+    } finally { await service.close(); await f.close(); }
+  }
+});

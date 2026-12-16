@@ -1,6 +1,8 @@
 import {outlookFilePlan,applyOutlookFileChange,verifiedFileChange,type OutlookFileChange,type OutlookFileProgress} from './outlook-draft-files.js';
 import {MailFiles} from './mail-files.js';
 import {mailDeliveryMessageSchema} from '../../packages/domain/mail-delivery.js';
+import { inspectMailTime, mailRange, type CheckedTime } from '../../packages/domain/mail-time.js';
+import type { CalendarRange, CalendarState } from '../../packages/domain/calendar.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AccountCapabilities, ConnectedAccount } from '../../packages/domain/accounts.js';
 import { canonical } from '../../packages/domain/contracts.js';
@@ -26,7 +28,8 @@ export class MailDeliveryService {
   private closed=false;
   private controller=new AbortController();
   private jobs=new Map<string,Promise<MailDeliveryReview>>();
-  constructor(private store:Store,private accounts:Pick<Accounts,'state'|'mailOperation'>,private now:()=>number=Date.now) {
+  constructor(private store:Store,private accounts:Pick<Accounts,'state'|'mailOperation'>,private now:()=>number=Date.now,
+    private calendar?: (device: string, range: CalendarRange) => CalendarState) {
     for(const head of store.internalList<Head>('mail:delivery:head:')) {
       if(head.review.epoch!==store.epoch)continue;
       if(head.review.state==='preparing')this.write(head,{state:'failed',detail:'Review preparation was interrupted. Your writing is kept; prepare it again.'});
@@ -86,6 +89,28 @@ export class MailDeliveryService {
     const superseded=!!owner&&owner.review.id!==head.review.id&&!returnedToOwnDraft;
     const canEditDraft=!superseded&&!!head.review.providerDraftId&&(head.review.state==='saved'||(head.review.state==='interrupted'&&!head.attempted&&head.completed.includes('update-draft')));
     return {...head.review,canEditDraft,superseded,message:{...message,attachments:message.attachments.map(({base64:_bytes,...file})=>file)}};
+  }
+  /** Validate only the accepted operation. No body, attachments, recipients or send credentials are loaded. */
+  followUp(device: string, id: string) {
+    this.open();
+    const head = this.head(id);
+    if (!head || head.device !== device) return;
+    const { review } = head;
+    if (review.id !== id || review.epoch !== this.store.epoch || review.mode !== 'send' ||
+        review.state !== 'accepted' || review.superseded || !review.source) return;
+    if (review.providerDraftId) {
+      const owner = this.draftOwner(review.accountId, review.providerDraftId);
+      if (owner && owner.review.id !== id) return;
+    }
+    const { accountId, generation, provider, source } = review;
+    const account = this.store.internalRead<ConnectedAccount>('accounts:item:' + accountId);
+    if (!account || account.id !== accountId || account.provider !== provider || account.generation !== generation ||
+        account.state !== 'connected' || !account.capabilities.mailRead) return;
+    const sender = (source.from.match(/<([^>]+)>/)?.[1] ?? source.from).trim().toLowerCase();
+    return { version: review.revision, sender: sender.length <= 320 && sender !== account.email.toLowerCase() ? sender : '',
+      pointer: { epoch: review.epoch, generation, messageId: source.messageId,
+        source: { provider, accountId, threadId: source.threadId },
+        subject: source.subject.slice(0, 500), updatedAt: Date.parse(review.updatedAt) } };
   }
   read(device:string,raw:unknown){const input=mailDeliveryReadSchema.parse(raw);return this.view(this.owned(device,input.epoch,input.operationId));}
   readFile(device:string,raw:unknown):MailDeliveryFile {
@@ -228,11 +253,20 @@ export class MailDeliveryService {
     });
     if(!admission.fresh)return this.jobs.get(known.review.id)??this.view(this.head(known.review.id)!);
     if(input.decision==='cancel')return this.view(this.head(known.review.id)!);
-    return this.tracked(known.review.id,()=>this.execute(known.review.id));
+    return this.tracked(known.review.id,()=>this.execute(known.review.id, device, input.calendar));
   }
-  private async execute(id:string):Promise<MailDeliveryReview> {
+  private async execute(id:string, device: string, slot?: CheckedTime):Promise<MailDeliveryReview> {
     let head=this.head(id)!;const content=this.content(id);
+    const recheck = () => {
+      if (!slot || head.review.mode !== 'send') return;
+      const state = this.calendar?.(device, mailRange(slot));
+      const check = state && state.epoch === head.review.epoch && state.deviceId === device
+        ? inspectMailTime(slot, state, this.now()) : undefined;
+      if (!check?.checked || canonical(check.checked) !== canonical(slot))
+        throw new Fault(409, 'mail_time_changed', 'The calendar changed or could not be checked. Review the time again. Your message stays here.');
+    };
     try {
+      recheck();
       const account=this.account(head.review.accountId,head.review.generation),permissions=this.permissions(account,head.review.mode);
       if(head.review.previousOperationId&&!permissions.includes('mailDraft'))permissions.push('mailDraft');
       const stages:MailDeliveryStage[]=head.review.previousOperationId
@@ -255,7 +289,7 @@ export class MailDeliveryService {
             head=this.write(head,{}, {completed:[...head.completed,phase]});continue;
           }
 
-          const before=()=>{this.open();check();this.store.assertUpdateAdmission();this.epoch(head.review.epoch);this.assertDraftOwner(head);head=this.write(head,{phase},{attempted:phase});};
+          const before=()=>{this.open();check();this.store.assertUpdateAdmission();this.epoch(head.review.epoch);this.assertDraftOwner(head);if(phase==='send'||phase==='send-draft')recheck();head=this.write(head,{phase},{attempted:phase});};
           const result=await applyDeliveryStage(request,current,{id,mode:head.review.mode,message:content.message,rawMime:content.rawMime!,phase,providerDraftId:head.review.providerDraftId,providerChangeKey:head.review.providerChangeKey,draft:head.files?.draft??content.draft,envelope:content.envelope},before);
           // Capture affirmative provider evidence even if the account disconnected
           // or shutdown began while that exact HTTP call was in flight.

@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { createMascotAppearance, defaultMascotAppearance, mascotOptions, resolveMascotAppearance } from '../packages/domain/mascot-appearance';
 import { creatorChoices, creatorColors, creatorLabels } from '../apps/client/src/nova/square-lynx/creator-state';
 import { creatorColorPosition } from '../apps/client/src/nova/square-lynx/creator-position';
+import { creatorLooks, portraitLooks, paletteOf } from '../apps/client/src/nova/square-lynx/creator-looks';
 
 const key = Symbol.for('nova.test.creator-controls'), react = pathToFileURL(createRequire(import.meta.url).resolve('react')).href;
 const loader = registerHooks({
@@ -85,6 +86,30 @@ test('opening, previewing and changing Shuffle locks never migrates an unsupport
   } finally { f.close(); }
 });
 
+test('a full look and a palette each undo in one step without touching a saved recipe', () => {
+  const saved = { catalogRevision: 'unrecognized', appearance: { original: 'preserve' } };
+  const f = fixture(saved);
+  const get = (name: string) => nodes(f.tree).find(node => node.type?.name === name).props;
+  try {
+    f.render();
+    get('CreatorTabs').select('outfit'); f.render();
+    get('CreatorTabs').select('looks'); f.render();
+    assert.equal(f.changes.length, 0);
+    const first = creatorLooks[3], colors = paletteOf(creatorLooks[6].appearance);
+    get('CreatorGallery').pick(first.appearance, ''); f.render();
+    get('CreatorPalettes').pick(colors, ''); f.render();
+    assert.equal(f.changes.length, 2);
+    assert.deepEqual(f.value, createMascotAppearance({ ...first.appearance, ...colors }));
+    f.click('Undo Appearance Change');
+    assert.deepEqual(f.value, createMascotAppearance(first.appearance));
+    f.click('Undo Appearance Change');
+    assert.deepEqual(f.value, saved);
+    f.click('Redo Appearance Change');
+    assert.deepEqual(f.value, createMascotAppearance(first.appearance));
+    assert.equal(f.saves.length, 0);
+  } finally { f.close(); }
+});
+
 test('ten Shuffle locks remain independent and explicit style choices still work while locked', () => {
   const f = fixture({ ...createMascotAppearance({ ...defaultMascotAppearance, glasses: 'round', glassesColor: '#123456' }) });
   try {
@@ -111,6 +136,41 @@ test('Saved preview and Save Look use different exact recipes without replacing 
     assert.equal(f.value, edited);assert.equal(f.changes.length, 0);
     f.props.saveDisabled = true;f.render();
     assert.equal(nodes(f.tree).find(n => n.type === 'button' && n.props.children === 'Save Look')!.props.disabled, true);
+  } finally { f.close(); }
+});
+
+test('comparing artwork and previewing expressions are reversible and save only the selected look', () => {
+  const original = { ...createMascotAppearance(portraitLooks[2].appearance) };
+  const f = fixture(original);
+  const click = (text: string) => {
+    nodes(f.tree).find(n => n.type === 'button' && n.props.children === text)!.props.onClick();
+    f.render();
+  };
+  const gallery = () => nodes(f.tree).find(n => n.type?.name === 'CreatorGallery').props;
+  try {
+    f.render();
+    f.select('Preview Expression', 'wink');
+    f.click('Replay Expression');
+    assert.equal(f.changes.length, 0);
+    click('Classic');
+    assert.deepEqual(f.value, createMascotAppearance(creatorLooks[2].appearance));
+    assert.equal(f.find('Preview Expression').props.value, 'idle');
+    click('Portrait');
+    assert.deepEqual(f.value, original);
+    assert.equal(f.find('Preview Expression').props.value, 'wink');
+    click('Classic');
+    nodes(f.tree).find(n => n.type?.name === 'CreatorTabs').props.select('details');
+    f.render();
+    assert.deepEqual(gallery().previousDetails, original.appearance.portrait);
+    gallery().pick({portrait: {...gallery().previousDetails, ears:'round'}}, 'Round ears.');
+    f.render();
+    assert.deepEqual(f.value, createMascotAppearance({
+      ...original.appearance, portrait: { ...original.appearance.portrait, ears: 'round' },
+    }));
+    assert.equal(f.saves.length, 0);
+    click('Save Look');
+    assert.deepEqual(f.saves, [f.value]);
+    assert.equal(original.appearance.portrait?.ears, 'tilted');
   } finally { f.close(); }
 });
 

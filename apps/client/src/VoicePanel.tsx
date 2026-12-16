@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { MessageSquare, Mic, MicOff, PhoneOff, Square, VolumeUp, X } from './icons';
+import type { Conversation } from '../../../packages/domain/assistant';
+import { matchesVoiceReturn, voiceReturn } from './voice-continuity';
 import type { VoiceController } from './voice-controller';
 import { voiceSourceLabels } from '../../../packages/domain/voice';
 import type { AppIconChoice } from '../../../packages/domain/contracts';
 import { NovaAssistantMark, type AssistantExpression } from './NovaAssistantMark';
 
 /** Presentation only: the workspace controller keeps audio alive across navigation. */
-export function VoicePanel({ controller, openConversation, appIcon, floating = false, conversationId }: { controller: VoiceController; openConversation: (id: string) => void; appIcon: AppIconChoice; floating?: boolean; conversationId?: string | null }) {
+export function VoicePanel({ controller, openConversation, appIcon, floating = false, conversationId, conversations, epoch }: { controller: VoiceController; conversations?: Conversation[]; epoch?: string; openConversation: (id: string) => boolean | void; appIcon: AppIconChoice; floating?: boolean; conversationId?: string | null }) {
   const voice = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const [expanded, setExpanded] = useState(false);
   const panel = useRef<HTMLElement>(null);
@@ -28,16 +30,38 @@ export function VoicePanel({ controller, openConversation, appIcon, floating = f
   // should also look attentive during the silence before the next turn.
   const expression = voice.phase === 'connected' ? voice.speaking ? 'speaking' : !voice.muted && !voice.processing ? 'listening' : 'idle' : 'idle';
   const title = finished || voice.phase === 'ending' ? 'Audio is off' : connecting ? 'Connecting' : voice.speaking ? 'Speaking' : voice.muted ? 'Muted' : voice.processing ? 'Thinking' : 'Listening';
+  const target = voiceReturn(voice.attempt);
+  const chat = target && conversations?.find(item => item.id === target.conversationId);
+  const canType = target && epoch && matchesVoiceReturn(target, epoch, chat) && voice.phase === 'connected';
+  const switchToText = () => {
+    if (!target || !epoch || !canType || !controller.switchToText(target.attemptId, epoch, chat)) return;
+    setExpanded(false);
+    if (openConversation(target.conversationId) === false) controller.cancelTextFocus(target.attemptId);
+  };
+  const state = voice.soundBlocked && !finished && voice.phase === 'connected' ? 'Sound Off' :
+    voice.phase === 'connected' && voice.stopped ? voice.muted ? 'Muted' : 'Reply Stopped' :
+    voice.phase === 'connected' && voice.playing && !voice.muted ? 'Speaking' : title;
   const otherChat = voice.attempt && voice.attempt.target.conversation.id !== conversationId;
-  return <section ref={panel} className={`voice-panel voice-bubble ${floating ? 'voice-floating' : ''}`} aria-label="Voice call">
-    <span className="sr-only" role="status">{title}{otherChat ? ` · ${voice.attempt!.target.conversation.title}` : ''}</span>
+  return <section ref={panel} className={`voice-panel voice-bubble ${floating ? 'voice-floating' : ''}`} data-state={voice.phase} aria-label="Voice call">
+    <span className="sr-only" role="status">{state}{otherChat ? ` · ${voice.attempt!.target.conversation.title}` : ''}</span>
     <VoiceActivityMark controller={controller} appIcon={appIcon} expression={expression} connecting={connecting} expanded={expanded} title={`${title} · ${voice.message}`} toggle={() => setExpanded(value => !value)}/>
+    <div className="voice-state-row">
+      <span aria-hidden="true">{state}</span>
+      {canType && <button type="button" className="voice-type" onClick={switchToText} aria-label="End audio and continue in text" title="End audio and continue in the original chat"><MessageSquare size={16}/>Type</button>}
+    </div>
     <div className="voice-controls">
-      {!finished && <><button className={`voice-mute ${voice.muted ? 'is-muted' : ''}`} aria-label={voice.muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={voice.muted} title={voice.muted ? 'Unmute microphone' : 'Mute microphone'} onClick={controller.mute}>{voice.muted ? <MicOff size={20}/> : <Mic size={20}/>}</button>{voice.soundBlocked ? <button aria-label="Enable sound" title="Enable sound" onClick={() => void controller.enableSound()}><VolumeUp size={20}/></button> : <button aria-label="Interrupt speech" title="Interrupt speech" disabled={!voice.speaking && !voice.processing} onClick={controller.interrupt}><Square size={18}/></button>}<button className="voice-end" aria-label="End voice call" title="End call" onClick={() => void controller.end()}><PhoneOff size={20}/></button></>}
+      {!finished && <><button className={`voice-mute ${voice.muted ? 'is-muted' : ''}`} aria-label={voice.muted ? 'Unmute microphone' : 'Mute microphone'} aria-pressed={voice.muted} title={voice.muted ? 'Unmute microphone' : 'Mute microphone'} disabled={voice.phase === 'ending'} onClick={controller.mute}>{voice.muted ? <MicOff size={20}/> : <Mic size={20}/>}</button>{voice.soundBlocked ? <button aria-label="Enable sound" title="Enable sound" onClick={() => void controller.enableSound()}><VolumeUp size={20}/></button> : <button aria-label="Interrupt speech" title="Interrupt speech" disabled={!voice.speaking && !voice.processing && !voice.playing} onClick={controller.interrupt}><Square size={18}/></button>}<button className="voice-end" disabled={voice.phase === 'ending'} aria-label="End voice call" title="End call" onClick={() => void controller.end()}><PhoneOff size={20}/></button></>}
       {finished && <button className={voice.unsaved ? 'voice-retry-save' : undefined} aria-label={voice.unsaved ? 'Retry saving voice captions' : 'Close voice call'} title={voice.unsaved ? 'Retry saving captions' : 'Close voice call'} onClick={() => void controller.recover()}>{voice.unsaved ? 'Retry Save' : <X size={20}/>}</button>}
     </div>
+    {finished && voice.unsaved > 0 && !expanded && <p className="voice-waiting">{voice.unsaved} caption{voice.unsaved === 1 ? '' : 's'} waiting to save</p>}
     {expanded && <div className="voice-details"><div className="voice-status"><p>{voice.message}</p>{voice.soundBlocked && <button onClick={() => void controller.enableSound()}><VolumeUp size={16}/>Enable sound</button>}{voice.unsaved > 0 && <p className="metadata">{voice.unsaved} caption{voice.unsaved === 1 ? '' : 's'} awaiting history save</p>}</div>
-      {voice.attempt && <button className="voice-conversation" onClick={() => { openConversation(voice.attempt!.target.conversation.id); setExpanded(false); }}><MessageSquare size={15}/><span>{voice.attempt.target.conversation.title}</span></button>}
+      {voice.attempt && (!conversations || matchesVoiceReturn(target, epoch ?? '', chat)) && <button className="voice-conversation" onClick={() => { openConversation(voice.attempt!.target.conversation.id); setExpanded(false); }}><MessageSquare size={15}/><span>{voice.attempt.target.conversation.title}</span></button>}
+      {canType && <p className="voice-hint">Type stops the mic and audio. Your existing draft stays in the original chat.</p>}
+      {!!voice.turns.length && !otherChat && (!conversations || matchesVoiceReturn(target, epoch ?? '', chat)) && <div className="voice-captions" aria-label="Recent captions">
+        {voice.turns.filter(turn => turn.text.trim()).slice(-2).map(turn => <p key={turn.turnId}>
+          <strong>{turn.role === 'user' ? 'You' : 'Nova'}</strong><span>{turn.text}{(!turn.final || turn.unconfirmed) && <small> · {finished || turn.unconfirmed ? 'Unconfirmed' : 'Live'}</small>}</span>
+        </p>)}
+      </div>}
       {!!voice.attempt?.target.memory?.entries.length && <details className="voice-sources"><summary>Memories · {voice.attempt.target.memory.entries.length}</summary>{voice.attempt.target.memory.entries.map(entry => <p className="preserve-lines" key={entry.id}>{entry.text}</p>)}<p className="metadata">Captured when this call started.</p></details>}
       {!!voice.attempt?.sources?.length && <details className="voice-sources"><summary>Sources · {voice.attempt.sources.length}</summary>{voice.attempt.sources.map(source => <p className="metadata" key={source.file.id}><a href={`/api/attachments/${source.file.id}`}>{source.file.name}</a> · {source.origin === 'refinement' ? 'Original output · ' : ''}{voiceSourceLabels[source.state]}</p>)}</details>}
     </div>}

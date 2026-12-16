@@ -140,13 +140,13 @@ export function createInboxDeliveryJournal(
       const next={...fresh,editing:true};durable(source,next);return next;
     });
   }
-  function confirm(source: string, expected: { id: string; revision: number; digest: string }, decision: Confirm['decision']) {
+  function confirm(source: string, expected: { id: string; revision: number; digest: string }, decision: Confirm['decision'], calendar?: Confirm['calendar']) {
     return tracked(source, async () => {
       const record = current(source), review = record.review;
       if (!review || review.id !== expected.id || review.revision !== expected.revision || review.digest !== expected.digest) throw new Error('The mail review changed. Open its current status before continuing.');
       if (record.pending) throw new Error('Check or retry the original request before starting another action.');
       if (!['prepared', 'interrupted'].includes(review.state)) throw new Error('This mail operation cannot be confirmed again. Open its current status.');
-      const confirmation: Confirm = { epoch: scope.epoch, requestId: crypto.randomUUID(), operationId: review.id, expectedRevision: review.revision, digest: expected.digest, decision };
+      const confirmation: Confirm = { epoch: scope.epoch, requestId: crypto.randomUUID(), operationId: review.id, expectedRevision: review.revision, digest: expected.digest, decision, ...(calendar && decision === 'confirm' ? { calendar } : {}) };
       durable(source, { ...record, confirmation, pending: 'confirm', error: undefined });
       return dispatch(source, 'confirm', confirmation);
     });

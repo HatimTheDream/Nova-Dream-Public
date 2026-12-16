@@ -1,0 +1,88 @@
+.hub-exchange, .hub-history {
+  color: var(--text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-secondary);
+  line-height: 1.45;
+}
+.hub-exchange {
+  padding: 14px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: radial-gradient(ellipse at 90% 0,#76c9bc24,transparent 64%),
+    linear-gradient(115deg,var(--soft-gold),var(--surface) 74%);
+  margin-top: 12px;
+}
+.hub-exchange header, .hub-line-heading, .hub-links {
+  display: flex;
+  align-items: center;
+  gap: 1px 12px;
+  flex-wrap: wrap;
+}
+.hub-exchange header { justify-content: space-between; margin-bottom: 8px; }
+.hub-exchange h3 { margin: 2px 0 0; font-size: 1.1rem; letter-spacing: -.04em; }
+.hub-exchange small, .hub-history small, .hub-line-heading span { color: var(--muted); font-size: var(--text-secondary); }
+.hub-exchange[data-active=true] header small { font-weight: 640; color: var(--text); }
+.hub-pair { display: grid; align-items: start; min-width: 0; }
+.hub-pair[data-paired=true] { grid-template-columns: minmax(0,1fr) 48px minmax(0,1fr); }
+.hub-line { display: flex; align-items: flex-start; min-width: 0; gap: 11px; }
+.hub-history { display: grid; gap: 14px; }
+:root :is(.hub-exchange,.hub-history) button.hub-speaker, :root :is(.hub-exchange,.hub-history) .hub-links button {
+  min-width: 0; min-height: 44px; height: auto; padding: 2px 0; border-radius: 8px; border: none;
+  --button-depth: 0px; box-shadow: none; background: transparent; font-size: inherit; color: var(--text);
+  display: inline-flex; align-items: center; gap: 6px; white-space: normal; font-weight: 600;
+}
+:root :is(.hub-exchange,.hub-history) .hub-links button:hover { text-decoration: underline; text-underline-offset: 3px; }
+:root :is(.hub-exchange,.hub-history) button.hub-speaker { flex: none; }
+.hub-speaker .square-lynx { height: 58px !important; width: 58px !important; }
+.hub-bubble {
+  min-width: 0; flex: 1; background: var(--surface); border: 1px solid var(--line); border-radius: 6px 18px 18px;
+  padding: 11px 14px 2px; box-shadow: 0 2px 4px #37260607;
+}
+.hub-line[data-live=true] .hub-bubble { border-color: #50ab99; }
+.hub-bubble > :last-child:not(.hub-links) { margin-bottom: 10px; }
+.hub-line-heading strong { font-size: .98rem; }
+.hub-line-heading span::first-letter { text-transform: uppercase; }
+.hub-line p { margin: 5px 0 1px; white-space: pre-line; }
+.hub-line .hub-links { justify-content: space-between; }
+.hub-line .hub-links:empty { display: none; }
+.hub-memory i {
+  background: #168870; box-shadow: 0 0 0 4px #62caae30, 0 0 12px #29c29980;
+  width: 9px; height: 9px; margin: 0 4px; border-radius: 50%; flex: none;
+}
+.hub-note { border-top: 1px solid var(--line); padding-top: 10px; }
+.hub-note > div { padding: 10px; border-radius: 10px; background: var(--soft-gold); margin-top: 8px; }
+.hub-bridge { margin: 24px 5px 0; display: flex; align-items: center; color: var(--muted); }
+.hub-bridge::before { content: ''; height: 3px; flex: 1; border-radius: 4px; background: currentColor; }
+.hub-exchange[data-active=true] .hub-bridge { color: #158472; }
+.hub-exchange[data-active=true] .hub-bridge::before { background: linear-gradient(90deg,#1d9686 10%,#f2ae28 50%,#1d9686 90%); background-size: 200%; }
+.chart-branches .hub-path { stroke: #128e80; stroke-width: 4; stroke-linecap: round; }
+.chart-branches .hub-path circle { fill: #fbb63e; stroke: var(--surface); stroke-width: 2; }
+.chart-branches .hub-path path + path { stroke: #f7bd43; stroke-dasharray: 6 94; stroke-dashoffset: -47; }
+.chart-seat[data-speaking=true] .chart-portrait { box-shadow: 0 0 0 4px #61d6bb51, 0 0 20px #10be9450; }
+.chart-quote {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  border-radius: 4px 12px 12px; background: var(--surface); border: 1px solid var(--line);
+  padding: 6px 8px; text-align: left;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chart-branches .hub-path path + path { animation: hub-transfer 1.6s ease-in-out 2; }
+  .hub-exchange[data-active=true] .hub-bridge::before { animation: hub-wave 1.6s linear 2; }
+}
+@keyframes hub-transfer { from { stroke-dashoffset: 6; } to { stroke-dashoffset: -94; } }
+@keyframes hub-wave { from { background-position: 200% 0; } to { background-position: 0 0; } }
+@container team-chart (max-width: 790px) {
+  .hub-pair[data-paired=true] { grid-template-columns: minmax(0,1fr); }
+  .hub-bridge { width: 28px; height: 26px; margin: 2px 0 2px 9px; transform: rotate(90deg); }
+  .hub-bridge .e3-icon:not([data-icon=arrow-right]) { flex: none; }
+  .hub-speaker .square-lynx { width: 46px !important; height: 46px !important; }
+  .hub-line { gap: 7px; }
+  .hub-exchange { padding: 10px; }
+  .hub-bubble { padding-inline: 10px; }
+  .hub-exchange header { margin-bottom: 2px; }
+  .chart-quote { grid-column: 2/-1; }
+}
+@media (forced-colors: active) {
+  .hub-memory i { border: 1px solid ButtonText; }
+  .chart-branches .hub-path { stroke: Highlight; }
+}

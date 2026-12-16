@@ -93,6 +93,23 @@ For the first channel release only, replace the previous feed argument with `ini
 
 One shared controller check serves all browsers. Successful automatic checks are spaced at least a day apart with jitter; manual checks have a minimum interval and failures back off. The cache retains signed last-good bytes, error state, highest sequence, and notification identity. Metadata is reverified after restart and before an install is admitted. Conditional HTTP responses cannot extend signed expiry.
 
+## Reading Connection Checks
+
+The owner's Software Update view shows a snapshot of the current OpenClaw connection. It separates missing access, missing methods, unknown information and versions outside each connector's support. A reported method is not a successful call. The separate schedule controller, direct-agent plugin, worker authorization, native suspension, signed pair and recovery checks still decide each operation.
+
+Activity groups come from acknowledged workspace reports within 35 seconds of the service read. Reports from the future, another workspace, another installed candidate or a disconnected controller are discarded. The interface labels the observation time. A quiet snapshot cannot authorize a hold. A single active routine can still keep maintenance waiting. This report neither moves jobs nor enables unattended installation.
+
+## Recovering An Interrupted Request
+
+On a controller advertising `receiptLookup`, **Check saved request** makes an owner-only lookup using the saved epoch, candidate, optional exact release digest, timing and original request ID. The local controller accepts `POST /v1/receipt` on its existing socket. It returns a limited receipt, a detached job or a missing result. It cannot create a job, take a hold, replace a receipt or restart a worker.
+
+- A matching receipt identifies the original job, even when a newer job is now visible. Current activity is refreshed separately.
+- After an uncertain journal write, a detached request requires an explicit same-key retry to adopt the durable job. If no receipt exists, retrying can start the original update. Clearing a missing local request checks again first and leaves the host journal untouched.
+- A lost reply, invalid response or changed release leaves the request available for investigation. Older controllers only support explicit same-key retry. Never infer the outcome from another job with the same candidate.
+- Cancellation is bound to the job and release shown before refreshing. The controller checks its current job, epoch and cancellable phase again. Preparation checks the full reviewed offer before and after read-only preflight. A newer catalog can renew the same offer.
+
+The regular OpenClaw discovery check follows the [calendar release channel rules](https://docs.openclaw.ai/install/development-channels), including numeric corrections and the extended-stable boundary. [GitHub's latest release](https://docs.github.com/en/rest/releases/releases?apiVersion=latest#get-the-latest-release) is a single observation. Unsupported channels, invalid tags and interrupted checks leave discovery unavailable. Only the separately verified Nova manifest can offer an installation.
+
 ## Verification limits
 
 Automated fixtures exercise signature tampering, stale/offline information, compatibility, bounds, persisted checks, request receipts, maintenance holds, and simulated installer outcomes. They do not prove real cross-version OpenClaw migration, closed snapshots, credential/history retention, or paired rollback on a production host. No unreviewed engine upgrade becomes qualified by this generic controller. A real reviewed runner and exact host rehearsal are required before publishing an installable pair; the initial integration may retain OpenClaw 2026.9.2.

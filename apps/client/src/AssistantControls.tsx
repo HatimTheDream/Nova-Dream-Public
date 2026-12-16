@@ -1,6 +1,7 @@
-import { LoadingRing } from './ModuleLoading';
+import { ModelChoices, responseModel } from './ModelChoices';
+import type { ModelCatalogView } from './useModelCatalog';
 import { useEffect, useRef, useState } from 'react';
-import type { AssistantModel, Conversation, PermissionMode } from '../../../packages/domain/assistant';
+import type { Conversation, PermissionMode } from '../../../packages/domain/assistant';
 import { effortPreference, responseEffortLevels } from '../../../packages/domain/auto-effort';
 import { request } from './api';
 import { Check, ChevronDown, Reset, Shield, Zap } from './icons';
@@ -9,37 +10,78 @@ import { ArrowLeft } from './icons';
 export type ResponsePreferences = { model: string | null; thinking: string | null; fastMode: boolean | 'auto' | null };
 export const effortLabel = (value: string | null | undefined) => { const preference = effortPreference(value); return ({ xhigh: 'Extra high' }[preference] ?? preference[0].toUpperCase() + preference.slice(1)); };
 export const accessLabels: Record<PermissionMode, string> = { 'read-only': 'Read only', guarded: 'Ask first', workspace: 'Workspace access', full: 'Full access' };
-export function responseModel(models: AssistantModel[], id: string | null) {
-  if (id) return models.find(model => model.id === id);
-  const defaults = models.filter(model => model.isDefault);
-  return defaults.length === 1 ? defaults[0] : undefined;
-}
-export function ResponseControls({ value, models, modelStatus, retryModels, blocked, save }: { value: ResponsePreferences; models: AssistantModel[]; modelStatus: 'loading' | 'ready' | 'error' | 'offline'; retryModels: () => Promise<void>; blocked: boolean; save: (value: ResponsePreferences) => Promise<unknown> }) {
+export { responseModel } from './ModelChoices';
+export function ResponseControls({ value, models, modelStatus, retryModels, catalogSource, blocked, save, existing = false }:
+  ModelCatalogView & { value: ResponsePreferences; blocked: boolean; existing?: boolean; save: (value: ResponsePreferences) => Promise<unknown> }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [selectingModel, setSelectingModel] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null), back = useRef<HTMLButtonElement>(null);
+  const applying = useRef(false);
   const model = responseModel(models, value.model), levels = responseEffortLevels(model?.reasoning), thinking = effortPreference(value.thinking);
-  const key = JSON.stringify([value.model, model?.id, value.thinking, model?.reasoning]);
-  const [preview, setPreview] = useState<{ key: string; index: number }>();
-  const proposed = preview?.key === key ? preview : undefined, level = proposed?.index ?? Math.max(0, levels.indexOf(thinking));
-  const shown = proposed ? levels[level] : thinking, applying = useRef(false);
-  const unavailable = blocked || busy || modelStatus !== 'ready';
-  const change = async (patch: Partial<ResponsePreferences>) => {
-    if (unavailable || applying.current) return;
-    applying.current = true; setBusy(true); setError('');
-    try { await save({ ...value, ...patch }); } catch (e) { setError(e instanceof Error ? e.message : 'The setting was not confirmed.'); } finally { applying.current = false; setBusy(false); setPreview(undefined); }
+  const locked = blocked || busy || modelStatus !== 'ready';
+  const missing = modelStatus === 'ready' && (!!value.model || !!model) && !model?.available;
+  const [announcement, announce] = useState('');
+  const showList = (open: boolean) => {
+    setSelectingModel(open); setError(''); announce('');
+    requestAnimationFrame(() => (open ? back : trigger).current?.focus({preventScroll:true}));
   };
-  const applyEffort = () => { if (proposed && levels[level] !== undefined && levels[level] !== value.thinking) void change({ thinking: levels[level] }); };
-  return <div className="response-picker">
-    {selectingModel ? <><button className="text-button" onClick={() => setSelectingModel(false)}><ArrowLeft size={17}/>Response</button><span className="menu-heading">Select model</span><div className="response-model-list" role="group" aria-label="Select model">
-      <button disabled={unavailable} aria-pressed={!value.model} onClick={() => { void change({ model: null, thinking: 'auto' }); setSelectingModel(false); }}><span>Default<small>{responseModel(models, null)?.name ?? 'Configured model'}</small></span>{!value.model && <Check size={17}/>}</button>
-      {models.map(m => <button key={m.id} disabled={unavailable || !m.available} aria-pressed={m.id === value.model} onClick={() => { void change({ model: m.id, thinking: 'auto' }); setSelectingModel(false); }}><span>{m.name}{!m.available && <small>Unavailable</small>}</span>{m.id === value.model && <Check size={17}/>}</button>)}
-    </div>{modelStatus === 'ready' && !models.some(m => m.available) && <p className="metadata">No models are available for this connection yet.</p>}</> : <>
-      <div className="effort-heading"><button className={`response-speed ${value.fastMode === true ? 'enabled' : ''}`} aria-label={`Speed: ${value.fastMode === true ? 'Fast' : value.fastMode === false ? 'Standard' : value.fastMode === 'auto' ? 'Automatic' : 'Default'}`} aria-pressed={value.fastMode === true} title={value.fastMode === true ? 'Use standard speed' : 'Use fast speed'} disabled={unavailable} onClick={() => void change({ fastMode: value.fastMode === true ? false : true })}><Zap size={18}/></button><strong>{effortLabel(shown)}</strong><button aria-label="Reset response settings" title="Reset effort and speed" disabled={unavailable} onClick={() => void change({ thinking: 'auto', fastMode: null })}><Reset size={18}/></button></div>
-      <button className="response-model-choice" onClick={() => setSelectingModel(true)}><span>{model?.name ?? value.model ?? 'Default model'}</span><ChevronDown size={16}/></button>
-      <input className="effort-slider" type="range" aria-label="Response effort" aria-valuetext={effortLabel(shown)} min={0} max={Math.max(1, levels.length - 1)} step={1} value={level} disabled={unavailable || !model?.available || levels.length < 2} onChange={e => setPreview({ key, index: Number(e.target.value) })} onPointerUp={applyEffort} onKeyUp={applyEffort} onBlur={applyEffort}/>
-      {modelStatus === 'ready' && levels.length < 2 && <p className="metadata effort-unavailable">{model ? 'This model does not expose effort settings.' : 'Choose a model to set effort.'}</p>}<div className="effort-scale"><span>{levels.length > 1 ? 'Auto' : ''}</span><span>{levels.length > 1 ? effortLabel(levels.at(-1)) : ''}</span></div>
+  const change = async (patch: Partial<ResponsePreferences>) => {
+    if (locked || applying.current) return;
+    applying.current = true; setBusy(true); setError(''); announce('');
+    try {
+      const next = { ...value, ...patch };
+      const result = await save(next);
+      if (result && typeof result === 'object' && 'pendingSettings' in result && result.pendingSettings)
+        throw Error('Waiting for the host to confirm. Check the original setting.');
+      if (patch.model !== undefined) showList(false);
+      announce(existing ? 'Updated for this conversation.' : 'Saved for new chats on this device.');
+    } catch (e) { setError(e instanceof Error ? e.message : 'The setting was not confirmed.'); }
+    finally { applying.current = false; setBusy(false); }
+  };
+  const choose = (id: string | null) => {
+    if (id === value.model) { showList(false); return; }
+    if (id && !models.some(m => m.available && m.id === id)) return;
+    const next = responseModel(models, id);
+    if (next?.available === false) return;
+    // Keep explicit effort. Require a separate decision if it is unsupported.
+    if (thinking !== 'auto' && !next?.reasoning?.includes(thinking)) {
+      setError('This model has different effort options. Set reasoning to Auto first. Your choice is still saved.'); return;
+    }
+    if (value.fastMode === true && next?.supportsFastMode === false) {
+      setError('Turn off Fast first. This model does not support it.'); return;
+    }
+    void change({model:id});
+  };
+  return <div className="response-picker response-sheet">
+    {selectingModel ? <>
+      <button type="button" ref={back} className="response-back" onClick={()=>showList(false)}><ArrowLeft size={17}/>Choose Model</button>
+      <ModelChoices models={models} modelStatus={modelStatus} retryModels={retryModels} catalogSource={catalogSource}
+        selected={value.model} choose={choose} blocked={blocked || busy}/>
+    </> : <>
+      <div className="response-top"><strong>{existing ? 'This Chat' : 'New Chats'}</strong>
+        <button type="button" aria-label="Reset response settings" title="Reset effort and speed" disabled={locked}
+          onClick={() => void change({ thinking: 'auto', fastMode: null })}><Reset size={17}/>Reset</button></div>
+      <button type="button" ref={trigger} className="response-model-choice" aria-label="Choose model" onClick={()=>showList(true)}>
+        <span><small>{value.model ? 'Model' : 'Host default'}</small><strong>{model?.name ?? value.model ?? 'OpenClaw'}</strong></span>
+        <ChevronDown size={17}/></button>
+      {missing && <p role="status" className="catalog-help">Saved model unavailable. Select another or refresh the list.</p>}
+      {modelStatus !== 'ready' && <p className="catalog-help" role="status">{modelStatus==='loading' ? 'Checking models…'
+        : modelStatus === 'offline' ? 'Connect the Assistant to change models.' : 'Model check failed. Open the list to refresh.'}</p>}
+      <div className="response-reasoning"><strong>Reasoning</strong><small>{thinking==='auto' ? 'Adapts to each task' : 'Fixed effort'}</small></div>
+      <div className="response-levels" role="group" aria-label="Response effort">
+        {levels.map(level=><button type="button" key={level} aria-pressed={level===thinking}
+          disabled={locked || (!!level && level!=='auto' && !model?.available)}
+          onClick={()=>{ if(level!==thinking)void change({thinking:level}); }}>{effortLabel(level)}</button>)}
+      </div>
+      {!levels.includes(thinking) && <p className="catalog-help">Saved effort · {effortLabel(thinking)}. Choose Auto to use the current model’s options.</p>}
+      {levels.length===1 && !missing && modelStatus==='ready' && <p className="catalog-help">The host manages effort for this model.</p>}
+      <button type="button" className="response-quick" role="switch" aria-label="Fast speed" aria-checked={value.fastMode===true}
+        disabled={locked || value.fastMode !== true && (model?.supportsFastMode === false || missing)}
+        onClick={() => void change({ fastMode: value.fastMode === true ? false : true })}>
+        <Zap size={17}/><span>Fast<small>{model?.supportsFastMode === false ? 'Unavailable for this model' :
+          value.fastMode === 'auto' ? 'Automatic speed' : 'May use more of your allowance'}</small></span><i aria-hidden="true"/></button>
     </>}
-    {modelStatus !== 'ready' && <p className="metadata" role="status">{modelStatus === 'loading' ? <LoadingRing label="Loading models"/> : modelStatus === 'offline' ? 'Connect the Assistant to change models.' : <>Models could not load. <button type="button" onClick={() => void retryModels()}>Retry models</button></>}</p>}
-    {busy && <p className="metadata" role="status">Applying…</p>}{error && <p className="field-error" role="alert">{error}</p>}
+    {(busy || announcement) && <p className="catalog-status" role="status">{busy ? 'Applying…' : announcement}</p>}
+    {error && <p className="field-error" role="alert">{error}</p>}
   </div>;
 }
 

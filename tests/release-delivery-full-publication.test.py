@@ -19,6 +19,29 @@ class Client:
  def download(self,asset,spec,out):
   (out/spec['name']).write_bytes(self.data)
   return {'id':9,'name':spec['name'],'bytes':len(self.data),'sha256':F.sha(self.data),'authenticatedDownloadVerified':True}
+class DependencyUploadTests(unittest.TestCase):
+ def test_one_longer_dependency_post_does_not_authorize_a_second_attempt(self):
+  data=b'one reviewed upload'
+  for suffix,budget in [('app-dependencies.tgz',300),('app.tgz',120),('operator-bundle.json',120),('stable.json',120),('other-app-dependencies.tgz',120)]:
+   with self.subTest(suffix=suffix),tempfile.TemporaryDirectory() as directory:
+    root=P(directory).resolve()
+    name='nova-2.42.0-'+suffix
+    path=root/name
+    path.write_bytes(data)
+    def upload():
+     return F.upload_verified(None,'fixture',{'operationId':'unit-check'},{'id':10},root,name,path,len(data),F.sha(data))
+    with patch.object(F.urllib.request,'build_opener') as factory:
+     send=factory.return_value.open
+     send.side_effect=TimeoutError('unconfirmed')
+     with self.assertRaises(TimeoutError):upload()
+     with self.assertRaises(FileExistsError):upload()
+     send.assert_called_once()
+     self.assertEqual(send.call_args.kwargs,{'timeout':budget})
+     self.assertEqual(send.call_args.args[0].get_method(),'POST')
+     self.assertEqual(send.call_args.args[0].data,data)
+     self.assertFalse(json.loads((root/(name+'.upload.intent.json')).read_bytes())['automaticRetry'])
+     self.assertFalse((root/(name+'.upload.json')).exists())
+
 class PublicationTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.root=P(self.tmp.name).resolve();self.data=b'actual opaque bundle fixture'

@@ -1,4 +1,6 @@
 import { useRememberWorkRoute } from './useRememberWorkRoute';
+import type { TeamChartView } from './team-chart';
+import { TeamChartNavigation } from './TeamChartNavigation';
 import { useConnectedWorkList } from './useConnectedWorkList';
 import { LibraryWorkRoutes } from './LibraryWorkNavigation';
 import { listLibraryWorkDrafts } from './library-work-draft';
@@ -6,7 +8,7 @@ import { LoadingRing } from './ModuleLoading';
 import type { MailContactSource } from '../../../packages/domain/mail-contact';
 import type { AssistantOutput } from '../../../packages/domain/assistant';
 import { ContentOutputLibrary } from './ContentOutputs';
-import { Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { lazy } from './preload-lazy';
 import type { Entity, Snapshot, Task } from '../../../packages/domain/contracts';
 import { blankRecord, contentStages, recordTitle, type Content, type Assignment, type RecordKind, type RecordValue, type ContentOutputSource } from '../../../packages/domain/workspace-records';
@@ -62,7 +64,14 @@ export default function RecordsPage({ page, announced, snapshot, refresh, editTa
   const alive = useRef(true), currentScope = useRef(scope); currentScope.current = scope;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const storage = { getItem: (key: string) => localStorage.getItem(key), setItem: (key: string, value: string) => localStorage.setItem(key, value) };
-  const [viewRead, setViewRead] = useState<AgentSelectionRead>(() => readAgentSelection(storage, agentViewKey));
+  const routes = useContext(TeamChartNavigation);
+  const [localChart, setLocalChart] = useState<TeamChartView>({});
+  const chartView = routes?.view ?? localChart;
+  const changeChart = routes?.change ?? setLocalChart;
+  const [viewRead, setViewRead] = useState<AgentSelectionRead>(() => {
+    const read = readAgentSelection(storage, agentViewKey);
+    return page === 'agents' && read.ok && read.raw === null ? { ...read, value: { view: 'hub' } } : read;
+  });
   const viewRef = useRef(viewRead); viewRef.current = viewRead;
   const agentSelection = viewRead.ok ? viewRead.value : { view: 'agent' as const };
   const [navigationError, setNavigationError] = useState('');
@@ -98,6 +107,11 @@ export default function RecordsPage({ page, announced, snapshot, refresh, editTa
     if (!saved.ok) { setNavigationError(saved.error); return false; }
     viewRef.current = saved; setViewRead(saved); setDismissedTarget(target?.nonce); setNavigationError(''); return true;
   };
+  useLayoutEffect(() => {
+    if (page !== 'agents' || !routes?.pending) return;
+    if (setAgentView('hub')) changeChart({ ...chartView, project: routes.pending, office: false });
+    routes.consume();
+  }, [page, routes?.pending]);
   const navigateIndex = (destination: 'agent' | 'hub' | 'assignment' | 'routines', kept: NonNullable<ReturnType<typeof readIndex>>, next: LocalIndex, journal?: { key: string; value: unknown }, seenTarget?: string) => {
     if (pendingNavigation.current) { setNavigationError('Retry opening the original kept writing before starting another selection.'); return false; }
     if (!canNavigate()) { setNavigationError('Keep the current writing before opening another item.'); return false; }
@@ -133,10 +147,12 @@ export default function RecordsPage({ page, announced, snapshot, refresh, editTa
     const kept = readIndex('agent', next.selected ?? undefined); if (!kept) return false;
     return navigateIndex(agentView === 'hub' ? 'hub' : 'agent', kept, next);
   };
-  const openDesign = (id?: string) => {
+  const [skillsFor, setSkillsFor] = useState<string>();
+  const openDesign = (id?: string, section?: 'skills') => {
     if (pendingNavigation.current) { setNavigationError('Retry opening the original kept item first.'); return; }
     const kept = readIndex('agent', id); if (!kept) return;
     const selected = id ?? `agent:${crypto.randomUUID()}`;
+    setSkillsFor(section === 'skills' ? selected : undefined);
     navigateIndex(agentView === 'hub' ? 'hub' : 'agent', kept, { ...kept.value, selected, drafts: id ? kept.value.drafts : [...kept.value.drafts, selected] });
   };
   const closeDesign = () => keepAgentIndex({ ...agentIndex, selected: null });
@@ -182,8 +198,14 @@ export default function RecordsPage({ page, announced, snapshot, refresh, editTa
     {page !== 'agents' && page !== 'content' && <div className="page-intro"><h1>{heading.eyebrow}</h1><ComposerMenu label={`About ${heading.eyebrow}`} icon={<Help size={20}/>} placement="below" align="right">{() => <p>{heading.detail}</p>}</ComposerMenu></div>}
     {page === 'agents' && <><AgentsWorkspaceNavigation view={agentView} choose={setAgentView}/>{!viewRead.ok && <p className="field-error" role="alert">{viewRead.error}</p>}{kind === 'routines' || kind === 'skills' ? <h1 className="sr-only">{kind === 'routines' ? 'Routines' : 'Skills'}</h1> : null}</>}
     {navigationError && <p role="alert" className="field-error">{navigationError}</p>}{hasPendingNavigation && <button className="compact-action" onClick={() => pendingNavigation.current?.()}>Retry Opening Kept Writing</button>}
-    {preparing ? null : kind === 'skills' ? <Suspense fallback={<LoadingRing label="Opening skills…"/>}><AgentSkills key={scope} snapshot={snapshot}/></Suspense> : page === 'agents' && (kind === 'hub' || kind === 'agent') ? <Suspense fallback={<LoadingRing label="Opening your team…"/>}><AgentHub openChat={openAgentChat ? (id, revision) => continueFromAgent(() => openAgentChat(id, revision)) : undefined} openSettings={openAssistantSettings ? () => continueFromAgent(openAssistantSettings) : undefined} key={scope} snapshot={snapshot} openWork={openWork ? id => continueFromAgent(() => openWork(id)) : undefined} presentation={kind === 'hub' ? 'hub' : 'team'} setPresentation={view => setAgentView(view === 'hub' ? 'hub' : 'agent')} openAgent={openDesign} assignWork={assignWork} openPlan={openPlan} openRoutine={openRoutine} openContent={agentContent} editTask={agentTask} manage={setAgentView} unfinished={agentIndex.drafts.filter(id => !snapshot.records?.agent.some(a => a.id === id))}/></Suspense> : kind === 'routines' ? <AgentRoutines key={scope} snapshot={snapshot} openPlan={openPlan}/> : kind === 'profile' ? <Suspense fallback={<LoadingRing label="Opening Profile…"/>}><ProfilePage announced={announced} key={`${snapshot.deviceId}:${snapshot.epoch}`} snapshot={snapshot} refresh={refresh} editTask={editTask}/></Suspense> : <RecordCollection key={page === 'agents' ? `${scope}:${kind}` : `${snapshot.deviceId}:${snapshot.epoch}:${kind}`} kind={kind as RecordKind} snapshot={snapshot} refresh={refresh} editTask={page === 'agents' ? agentTask : editTask} target={target} outputs={outputs} openContent={page === 'agents' ? agentContent : openContent} openSource={page === 'agents' ? agentSource : openSource} openEmail={openEmail} openAssistantSettings={openAssistantSettings}/>}
-    {page === 'agents' && !preparing && (!target?.fromChat || kind === 'agent' || kind === 'hub') && agentIndex.selected && <Dialog title={snapshot.records?.agent.some(a => a.id === agentIndex.selected) ? 'Agent settings' : 'Create agent'} close={closeDesign}><RecordEditor kind="agent" id={agentIndex.selected} key={`${scope}:${agentIndex.selected}`} entity={snapshot.records?.agent.find(a => a.id === agentIndex.selected)} snapshot={snapshot} refresh={refresh} editTask={agentTask} onSaved={closeDesign} removeDraft={() => keepAgentIndex({ selected: null, drafts: agentIndex.drafts.filter(id => id !== agentIndex.selected) })}/></Dialog>}
+    {preparing ? null : kind === 'skills' ? <Suspense fallback={<LoadingRing label="Opening skills…"/>}><AgentSkills key={scope} snapshot={snapshot} edit={id => openDesign(id, 'skills')}/></Suspense> : page === 'agents' && (kind === 'hub' || kind === 'agent') ? <Suspense fallback={<LoadingRing label="Opening your team…"/>}><AgentHub editingDesign={!!agentIndex.selected} openChat={openAgentChat ? (id, revision) => continueFromAgent(() => openAgentChat(id, revision)) : undefined} openSettings={openAssistantSettings ? () => continueFromAgent(openAssistantSettings) : undefined} key={scope} snapshot={snapshot} openWork={openWork ? id => continueFromAgent(() => openWork(id)) : undefined} chartView={chartView} changeChart={changeChart}
+        presentation={kind === 'hub' ? chartView.office ? 'hub' : 'chart' : 'team'}
+        setPresentation={view => {
+          if (!setAgentView(view === 'team' ? 'agent' : 'hub')) return false;
+          if (view !== 'team') changeChart({ ...chartView, office: view === 'hub' });
+          return true;
+        }} openAgent={openDesign} assignWork={assignWork} openPlan={openPlan} openRoutine={openRoutine} openContent={agentContent} editTask={agentTask} manage={setAgentView} unfinished={agentIndex.drafts.filter(id => !snapshot.records?.agent.some(a => a.id === id))}/></Suspense> : kind === 'routines' ? <AgentRoutines key={scope} snapshot={snapshot} openPlan={openPlan}/> : kind === 'profile' ? <Suspense fallback={<LoadingRing label="Opening Profile…"/>}><ProfilePage announced={announced} key={`${snapshot.deviceId}:${snapshot.epoch}`} snapshot={snapshot} refresh={refresh} editTask={editTask}/></Suspense> : <RecordCollection key={page === 'agents' ? `${scope}:${kind}` : `${snapshot.deviceId}:${snapshot.epoch}:${kind}`} kind={kind as RecordKind} snapshot={snapshot} refresh={refresh} editTask={page === 'agents' ? agentTask : editTask} target={target} outputs={outputs} openContent={page === 'agents' ? agentContent : openContent} openSource={page === 'agents' ? agentSource : openSource} openEmail={openEmail} openAssistantSettings={openAssistantSettings}/>}
+    {page === 'agents' && !preparing && (!target?.fromChat || kind === 'agent' || kind === 'hub') && agentIndex.selected && <Dialog title={snapshot.records?.agent.some(a => a.id === agentIndex.selected) ? 'Agent settings' : 'Create agent'} close={closeDesign}><RecordEditor kind="agent" initialSkills={agentIndex.selected === skillsFor} id={agentIndex.selected} key={`${scope}:${agentIndex.selected}`} entity={snapshot.records?.agent.find(a => a.id === agentIndex.selected)} snapshot={snapshot} refresh={refresh} editTask={agentTask} onSaved={closeDesign} removeDraft={() => keepAgentIndex({ selected: null, drafts: agentIndex.drafts.filter(id => id !== agentIndex.selected) })}/></Dialog>}
   </main>;
 }
 function RecordCollection({ kind, snapshot, refresh, editTask, target, outputs, openContent, openSource, openEmail, openWork, openAssistantSettings }: SourceActions & { kind: RecordKind; snapshot: Snapshot; refresh: () => Promise<void>; editTask: (task: Entity<Task>) => void; target?: RecordTarget | null }) {

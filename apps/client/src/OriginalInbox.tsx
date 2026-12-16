@@ -110,7 +110,7 @@ export default function OriginalInbox(props: InboxProps) {
   const [ready, setReady] = useState(!!prepared && !!identity), [error, setError] = useState(''), [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true, first = 0, second = 0;
-    setError('');
+    setError(''); setProgress({ phase: 'accounts', completed: 0 });
     void Promise.all([calendarWindowIdentity(), props.prepare === false ? Promise.resolve(undefined) : prepareInboxStartup(props.snapshot, value => { if (active) setProgress(value); })]).then(([identity, accounts]) => {
       if (!active) return;
       setIdentity(identity); setAccounts(accounts);
@@ -118,5 +118,6 @@ export default function OriginalInbox(props: InboxProps) {
     }).catch(() => { if (active) setError('Your mail needs a moment. Try again when your connection is ready.'); });
     return () => { active = false; cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [props.snapshot.deviceId, props.snapshot.epoch, props.prepare, attempt]);
-  return ready && identity ? <InboxWorkspace key={`${props.snapshot.deviceId}:${props.snapshot.epoch}:${identity.id}`} {...props} identity={identity} initialAccounts={accounts} initialScope={retainedScope?.key} acceptMailScope={acceptMailScope}/> : <ModuleLoading module="Inbox" percent={inboxLoadingPercent(progress)} error={error} retry={() => setAttempt(value => value + 1)}/>;
+  return ready && identity ? <InboxWorkspace key={`${props.snapshot.deviceId}:${props.snapshot.epoch}:${identity.id}`} {...props} identity={identity} initialAccounts={accounts} initialScope={retainedScope?.key} acceptMailScope={acceptMailScope}/> : <ModuleLoading module="Inbox" percent={progress.phase === 'accounts' ? undefined : inboxLoadingPercent(progress)}
+    stage={progress.phase === 'messages' ? 'Preparing recent messages' : progress.phase === 'mailboxes' ? 'Opening folders' : progress.phase === 'ready' ? 'Opening your inbox' : undefined} error={error} retry={() => setAttempt(value => value + 1)}/>;
 }

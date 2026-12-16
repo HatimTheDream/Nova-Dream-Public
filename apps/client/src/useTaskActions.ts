@@ -1,13 +1,14 @@
 import { useEffect, useReducer, useRef } from 'react';
 import type { Command, Snapshot, Task } from '../../../packages/domain/contracts';
 import { commit, readLocal, saveLocal } from './api';
+import { confirmedCompletion, feedback, intendsCompletion } from './interaction-feedback';
 import { createTaskActions, type TaskChange, type TaskJournal } from './task-actions';
 import type { ProfileProgress } from '../../../packages/domain/profile-progression';
 import { readPreparedView } from './prepared-views';
 import { calendarWindowIdentity } from './calendar-window';
 
 type Engine = ReturnType<typeof createTaskActions>;
-type FreshChange = { journal: TaskJournal; deviceId: string; before?: ProfileProgress };
+type FreshChange = { journal: TaskJournal; deviceId: string; completed?: number; before?: ProfileProgress };
 
 export function useTaskActions(snapshot: Snapshot, refresh: () => Promise<void>) {
   const [, render] = useReducer(value => value + 1, 0), current = useRef({ refresh, epoch: snapshot.epoch }); current.current = { refresh, epoch: snapshot.epoch };
@@ -32,24 +33,31 @@ export function useTaskActions(snapshot: Snapshot, refresh: () => Promise<void>)
 
   // A recovered journal still supports undo. Only a change started in this
   // window has a trustworthy baseline for announcing a new achievement.
-  async function perform(start: (engine: Engine) => Promise<boolean>) {
+  async function perform(start: (engine: Engine) => Promise<boolean>, changes: TaskChange[] = []) {
     const engine = owner.current;
     if (!engine || engine.busy || engine.state.queue.length) return false;
     recent.current = undefined;
     const before = readPreparedView<ProfileProgress>(snapshot, 'profile/progress');
-    const saved = await start(engine);
-    if (saved && owner.current === engine && !engine.busy && engine.state.notice) {
-      recent.current = { journal: engine.state, deviceId: snapshot.deviceId, before };
-      render();
-    }
-    return saved;
+    const completing = intendsCompletion(changes);
+    const cue = completing ? feedback.prepare() : undefined;
+    let played = false;
+    try {
+      const saved = await start(engine);
+      if (saved && owner.current === engine && !engine.busy && engine.state.notice && current.current.epoch === snapshot.epoch) {
+        const completed = completing ? confirmedCompletion(engine.state) : 0;
+        recent.current = { journal: engine.state, deviceId: snapshot.deviceId, before, completed };
+        if (completed && cue) { played = true; void cue.play(); }
+        render();
+      }
+      return saved;
+    } finally { if (!played) cue?.stop(); }
   }
 
   return {
     get state() { return owner.current?.state ?? opening.current; },
     get busy() { return !owner.current || owner.current.busy; },
     get recent() { return recent.current?.journal === owner.current?.state ? recent.current : undefined; },
-    run: (changes: TaskChange[], label: string) => perform(engine => engine.run(changes, label)),
+    run: (changes: TaskChange[], label: string) => perform(engine => engine.run(changes, label), changes),
     retry: () => owner.current?.retry() ?? Promise.resolve(false),
     undo: () => perform(engine => engine.undo()),
     dismiss() {

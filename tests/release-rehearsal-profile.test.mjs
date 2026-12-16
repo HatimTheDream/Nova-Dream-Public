@@ -19,7 +19,7 @@ function factsFor(version, build) {
 
 for (const [version, build, reader] of [
   ['2.28.39', '1.0.412', 'capture'], ['2.28.50', '1.0.423', 'ordinary'],
-  ['2.29.0', '1.0.424', 'ordinary'], ['2.36.4', '1.0.445', 'ordinary'],
+  ['2.29.0', '1.0.424', 'ordinary'], ['2.36.4', '1.0.445', 'ordinary'], ['2.36.5', '1.0.446', 'ordinary'],
 ]) {
   test(`select the ${reader} reader before staging from ${version}`, () => {
     const { facts, spec } = factsFor(version, build);
@@ -41,7 +41,7 @@ for (const [version, build, reader] of [
 }
 
 test('refuse unreviewed or mispaired builds with matching host reports', () => {
-  for (const pair of [['2.29.0', '1.0.445'], ['2.36.4', '1.0.424'], ['2.37.0', '1.0.446']]) {
+  for (const pair of [['2.29.0', '1.0.445'], ['2.36.4', '1.0.424'], ['2.37.0', '1.0.446'], ['2.36.5', '1.0.445'], ['2.36.4', '1.0.446']]) {
     const { facts, spec } = factsFor(...pair);
     assert.throws(() => verifyFullFacts(facts, spec, facts.observedAtMilliseconds), /unqualified/);
   }

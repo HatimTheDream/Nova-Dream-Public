@@ -6,7 +6,12 @@ The caller creates no account, installs no package and changes no existing ACL.
 import base64, hashlib, json, os, pathlib, re, signal, subprocess, time, uuid, shutil
 
 NAMES = ('release-delivery-browser-primitives.mjs', 'release-delivery-browser-checks.mjs', 'release-delivery-browser-remote-worker.mjs')
+# Reclaim transient browser cache before the fixed per-unit limit.
+# This applies only to the disposable browser, never the app or host.
+MEMORY_HIGH_BYTES = 1408 * 1024**2
 MEMORY_MAX_BYTES = 2 * 1024**3
+def browser_memory_properties():
+    return ['--property=MemoryHigh='+str(MEMORY_HIGH_BYTES), '--property=MemoryMax='+str(MEMORY_MAX_BYTES)]
 HOST_RESERVE_BYTES = 2147483648
 def need(value, reason):
     if not value: raise RuntimeError(reason)
@@ -155,7 +160,7 @@ def main(data):
             remaining=max(1,int((original['deadlineAtMs']-time.time()*1000)/1000))
             argv=['systemd-run','--quiet','--collect','--unit='+unit,'--uid='+options['user'],'--gid='+str(who.pw_gid),
                   '--property=RuntimeMaxSec='+str(remaining),'--property=TimeoutStopSec=15','--property=KillMode=control-group',
-                  '--property=MemoryMax='+str(MEMORY_MAX_BYTES),'--working-directory='+str(path),'--setenv=HOME='+str(path),
+                  *browser_memory_properties(),'--working-directory='+str(path),'--setenv=HOME='+str(path),
                   '--setenv=XDG_CONFIG_HOME='+str(path/'config'),'--setenv=XDG_CACHE_HOME='+str(path/'cache'),
                   options['node']['path'],str(tool/NAMES[-1]),str(path/'original.json')]
             result=subprocess.run(argv,capture_output=True,text=True,timeout=15)

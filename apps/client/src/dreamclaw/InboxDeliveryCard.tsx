@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useStore } from 'zustand';
 import { ChevronDown } from './components/icons';
 import { useInboxHost } from './inbox-host';
+import { MailConfirmation } from './MailTimeCheck';
 
 const titles = {
   preparing: 'Preparing your message', prepared: 'Review your message', running: 'Waiting for the provider',
@@ -9,8 +10,8 @@ const titles = {
   interrupted: 'Draft needs attention', failed: 'Mail action stopped', cancelled: 'Review cancelled',
 };
 /** Disclosure within the original composer, without replacing its writing UI. */
-export function InboxDeliveryCard({ source }: { source: string }) {
-  const { delivery } = useInboxHost();
+export function InboxDeliveryCard({ source, reply }: { source: string; reply?: { messageId?: string; generation?: string; accountId?: string } }) {
+  const { delivery, writing } = useInboxHost();
   const record = useStore(delivery.store, state => state.records[source]);
   const busy = useStore(delivery.store, state => !!state.busy[source]);
   const [error, setError] = useState('');
@@ -50,14 +51,22 @@ export function InboxDeliveryCard({ source }: { source: string }) {
     </details>}
     <div className="dc-mail-delivery-actions">
       {confirmable && <>
-        <button type="button" disabled={busy} className="dc-mail-delivery-confirm" onClick={() => void act(() => delivery.confirm(source, expected, 'confirm'))}>{review?.mode === 'send' ? review.previousOperationId ? 'Send this draft' : 'Send this message' : review?.state === 'interrupted' ? 'Continue saving draft' : review?.previousOperationId ? review.draft?.changed ? 'Replace saved draft' : 'Update this draft' : 'Save this draft'}</button>
+        {review?.mode === 'send' ? <MailConfirmation key={review.id} recipients={review.message} source={source} reviewId={review.id} revision={review.revision}
+          busy={busy} label={review.previousOperationId ? 'Send this draft' : 'Send this message'}
+          staleReply={!!reply && (!reply.messageId || review.source?.messageId !== reply.messageId ||
+            reply.generation !== review.generation || reply.accountId !== review.accountId)}
+          confirm={calendar => void act(() => delivery.confirm(source, expected, 'confirm', calendar))}/>
+          : <button type="button" disabled={busy} className="dc-mail-delivery-confirm" onClick={() => void act(() => delivery.confirm(source, expected, 'confirm'))}>{review?.state === 'interrupted' ? 'Continue saving draft' : review?.previousOperationId ? review.draft?.changed ? 'Replace saved draft' : 'Update this draft' : 'Save this draft'}</button>}
         <button type="button" disabled={busy} onClick={() => void act(async () => { const result = await delivery.confirm(source, expected, 'cancel'); if (result.review?.state === 'cancelled') delivery.release(source, result.review.id); })}>Keep editing</button>
       </>}
       {record.pending && !busy && <button type="button" disabled={busy} onClick={() => void act(() => delivery.retry(source))}>Retry original request</button>}
       {review && (review.superseded || record.pending || ['uncertain', 'interrupted', 'running', 'preparing'].includes(review.state)) && <button type="button" disabled={busy} onClick={() => void act(() => delivery.check(source))}>Check status</button>}
       {!review && !record.opening && <button type="button" disabled={busy} onClick={() => void act(() => delivery.discardPreparation(source))}>Keep editing</button>}
       {review && !review.superseded && !record.pending && !record.editing && (review.state==='saved'||review.canEditDraft) && <button type="button" disabled={busy} onClick={() => void act(() => delivery.editSaved(source))}>Edit saved draft</button>}
-      {review && ['accepted', 'failed', 'cancelled'].includes(review.state) && !record.pending && <button type="button" disabled={busy} onClick={() => void act(() => delivery.release(source, review.id))}>{review.state === 'accepted' ? 'Use this writing for another message' : 'Keep editing'}</button>}
+      {review && ['accepted', 'failed', 'cancelled'].includes(review.state) && !record.pending && <button type="button" disabled={busy} onClick={() => void act(() => {
+        delivery.release(source, review.id);
+        if (review.state === 'accepted' && reply) writing.getState().change(JSON.stringify([source, 'replyResume']), '');
+      })}>{review.state === 'accepted' ? 'Use this writing for another message' : 'Keep editing'}</button>}
     </div>
     {review?.state === 'saved' && !record.editing && !review.superseded && <p>Your draft is saved in {review.provider === 'google' ? 'Gmail' : 'Outlook'}. Your writing is also kept here.</p>}
   </section>;

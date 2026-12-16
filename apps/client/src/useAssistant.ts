@@ -1,8 +1,9 @@
+import { useModelCatalog } from './useModelCatalog';
 import { assistantSpace, type AssistantSpace } from '../../../packages/domain/assistant-space';
 import type { ConversationRemoval, RemoveConversation } from '../../../packages/domain/conversation-removal';
 import type { MessagePin } from '../../../packages/domain/message-pins';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ConversationChanges, AssistantModel, AssistantOutput, AssistantState, Conversation, ConversationHistory, ConversationMessage, MessageAttachment } from '../../../packages/domain/assistant';
+import type { ConversationChanges, AssistantOutput, AssistantState, Conversation, ConversationHistory, ConversationMessage, MessageAttachment } from '../../../packages/domain/assistant';
 import type { Snapshot } from '../../../packages/domain/contracts';
 import { canonical } from '../../../packages/domain/contracts';
 import { ApiError, mayPoll, readLocal, request, saveLocal } from './api';
@@ -18,7 +19,7 @@ import { pendingChatRequest } from './project-choice';
 import { directChatStorage, keepDirectChatSelection, mayLeaveDirectChat, readDirectSelection, settleDirectSelection, type PreparedDirectView } from './direct-agent-chat';
 
 const initial: AssistantState = { connection: { state: 'unconfigured', message: 'Connect OpenClaw to use your ChatGPT account.', methods: [], grantedScopes: [], modelAuthReady: false }, conversations: [], operations: [] };
-export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?: { id: string | null; space: AssistantSpace }) {
+export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?: { id: string | null; space: AssistantSpace }, catalogVisible = visible) {
   const [state, setState] = useState<AssistantState>(initial);
   const spaceKey = `e3:assistant-space:${snapshot.epoch}:${snapshot.deviceId}`;
   const [selectionRecovery] = useState(() => readDirectSelection(directChatStorage, snapshot.epoch, snapshot.deviceId));
@@ -27,10 +28,9 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
   const selectionKey = (value: AssistantSpace) => `e3:conversation:${snapshot.deviceId}${value === 'work' ? ':work' : ''}`;
   const [selectedId, setSelectedId] = useState<string | null>(() => selectionRecovery ? selectionRecovery.id : setupSelection ? setupSelection.id : readLocal<string>(selectionKey(space)) ?? null);
   const [history, setHistory] = useState<ConversationHistory>();
-  const [models, setModels] = useState<AssistantModel[]>([]);
-  const [modelStatus, setModelStatus] = useState<'loading' | 'ready' | 'error' | 'offline'>('loading');
   const [outputs, setOutputs] = useState<AssistantOutput[]>([]);
   const [statusRead, setStatusRead] = useState<'loading' | 'ready' | 'error'>('loading');
+  const catalog = useModelCatalog(snapshot.epoch, snapshot.deviceId, state.connection, catalogVisible, statusRead === 'ready');
   const [error, setError] = useState(selectionRecovery?.error ?? '');
   const [historyError, setHistoryError] = useState('');
   const [historySource, setHistorySource] = useState<'live' | 'saved'>();
@@ -40,13 +40,6 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
   const historyRequest = useRef(0), mounted = useRef(false);
   const historyReader = useRef<AssistantHistoryReader>(undefined);
   const context = useRef({ snapshot, state, history }); context.current = { snapshot, state, history };
-  const [modelReader] = useState(() => new RefreshReader({
-    identity: () => canonical([context.current.snapshot.epoch, context.current.snapshot.deviceId, context.current.state.connection.state, context.current.state.connection.generation, context.current.state.connection.url]),
-    read: signal => request<AssistantModel[]>('assistant/models', undefined, signal),
-    accept: next => { setModels(current => canonical(current) === canonical(next) ? current : next); setModelStatus('ready'); },
-    fail: () => setModelStatus('error'),
-  }));
-  const retryModels = useCallback(async () => { if (context.current.state.connection.state === 'ready') { setModelStatus('loading'); await modelReader.poll(); } }, [modelReader]);
   const [readers] = useState(() => {
     const identity = () => canonical([context.current.snapshot.epoch, context.current.snapshot.deviceId]);
     return [
@@ -59,7 +52,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
   }, [readers]);
   useEffect(() => {
     mounted.current = true;
-    setStatusRead('loading'); setState(initial); setOutputs([]); setModels([]); setHistory(undefined); setHistorySource(undefined); setHistoryError('');
+    setStatusRead('loading'); setState(initial); setOutputs([]); setHistory(undefined); setHistorySource(undefined); setHistoryError('');
     generation.current++; historyRequest.current++;
     void refresh();
     return () => { mounted.current = false; readers.forEach(reader => reader.cancel()); historyReader.current?.cancel(); };
@@ -73,7 +66,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
   }, [visible, readers]);
   const active = state.operations.some(op => ['prepared', 'dispatching', 'accepted', 'running'].includes(op.state)) || state.plans?.some(plan => plan.kind === 'research' && plan.state === 'ready' && !!plan.autoStartAt);
   useEffect(() => {
-    const stops = readers.map(reader => pollReader(reader, () => active ? 1500 : visible ? 15000 : 60000, 60000));
+    const stops = readers.map((reader, index) => pollReader(reader, () => active && index === 0 ? 1500 : visible ? 15000 : 60000, 60000));
     return () => stops.forEach(stop => stop());
   }, [readers, active, visible, snapshot.epoch, snapshot.deviceId]);
   const select = (id: string | null, hint?: AssistantSpace) => {
@@ -155,13 +148,11 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     const stamp = state.operations.filter(op => op.conversationId === selectedId).map(op => `${op.id}:${op.state}`).join(',');
     if (stamp !== previousOperations.current) { previousOperations.current = stamp; if (selectedId) void pollHistory(selectedId); }
   }, [state.operations, selectedId, pollHistory]);
-  useEffect(() => {
-    setModels([]); setModelStatus(state.connection.state === 'ready' ? 'loading' : 'offline');
-    const stop = state.connection.state === 'ready' ? pollReader(modelReader, () => modelReader.failed ? 5000 : 60000, 120000) : undefined;
-    return () => { stop?.(); modelReader.cancel(); };
-  }, [modelReader, snapshot.epoch, snapshot.deviceId, state.connection.state, state.connection.generation, state.connection.url, state.connection.modelAuthReady]);
   const create = async (input: { space?: AssistantSpace; requestId: string; title: string; autoTitle?: boolean; projectId: string | null; model?: string; thinking?: string; fastMode?: boolean | 'auto'; permissionMode?: Conversation['permissionMode']; refineSource?: Conversation['refineSource'] }) => {
-    const conversation = await request<Conversation>('assistant/conversations', { ...input, epoch: snapshot.epoch }, undefined, 30000); await refresh(); return conversation;
+    const conversation = await request<Conversation>('assistant/conversations', { ...input, epoch: snapshot.epoch }, undefined, 30000);
+    // The next step needs the conversation, never the unrelated output shelf.
+    if (mounted.current) await readers[0].refresh();
+    return conversation;
   };
   const edit = async (conversation: Conversation, changes: ConversationChanges) => {
     if (changes.projectId !== undefined && pendingChatRequest(snapshot.deviceId, conversation.id))
@@ -244,6 +235,6 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     if (!saveLocal(key, intent)) throw new Error('Free browser storage before saving this output.');
     const output = await request<AssistantOutput>('assistant/artifact/save', intent); localStorage.removeItem(key); await refresh(); return output;
   };
-  return { ...state, visible, checkConnection: () => readers[0].refresh(), space, switchSpace, statusRead, selectedId, conversation: state.conversations.find(c => c.id === selectedId), history, historyError, historySource, models, modelStatus, retryModels, outputs, remove, pinMessage, saveOutput, saveArtifact, error, setError, loading, select, selectDirect, selectRetained, selectAccount, create, edit, recoverSettings, refresh, loadHistory, checkStatus };
+  return { ...state, visible, checkConnection: () => readers[0].refresh(), space, switchSpace, statusRead, selectedId, conversation: state.conversations.find(c => c.id === selectedId), history, historyError, historySource, ...catalog, outputs, remove, pinMessage, saveOutput, saveArtifact, error, setError, loading, select, selectDirect, selectRetained, selectAccount, create, edit, recoverSettings, refresh, loadHistory, checkStatus };
 }
 export type AssistantController = ReturnType<typeof useAssistant>;

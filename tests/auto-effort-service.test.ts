@@ -200,3 +200,39 @@ test('Goal keeps its separate native session effort contract without claiming ad
   assert.equal(sent.params.thinking, undefined); assert.equal(sent.params.intent.kind, 'session-goal-start');
   assert.equal(f.calls.filter(call => call.method === 'models').length, 0);
 });
+
+test('a slow optional catalog cannot delay dispatch indefinitely or reclassify a sent message', async t => {
+  const f = await fixture(t), input = f.draft('Define a byte.');
+  let resolve!: (models: AssistantModel[]) => void;
+  const blocked = new Promise<AssistantModel[]>(done => { resolve = done; });
+  f.gateway.models = () => blocked;
+  const submitted = f.service().submit(f.device, input);
+  try {
+    const op = await f.wait(submitted.id);
+    assert.equal(op.state, 'accepted');
+    assert.equal(op.model, 'test/model');
+    assert.equal(op.autoEffort?.reason, 'capability-unavailable');
+    assert.equal(f.calls.find(c => c.method === 'chat.send')?.params.thinking, undefined);
+  } finally {
+    resolve([{id:'test/model',provider:'test',name:'Test',available:true,reasoning:['high']}]);
+    await blocked;
+  }
+  await new Promise(r => setImmediate(r));
+  assert.equal(f.service().submit(f.device, input).autoEffort?.level, null);
+  assert.equal(f.calls.filter(c => c.method === 'chat.send').length, 1);
+});
+
+test('a slow catalog still observes the final admission checks and never resends after a late failure', async t => {
+  const f = await fixture(t);
+  let reject!: (reason: Error) => void;
+  f.gateway.models = () => new Promise((_, fail) => {
+    reject = fail;
+    f.store.setUpdateMaintenanceHeld(true);
+  });
+  const op = await f.wait(f.service().submit(f.device, f.draft('Define a byte.')).id);
+  assert.equal(f.calls.some(c => c.method === 'chat.send'), false);
+  assert.notEqual(op.state, 'prepared');
+  reject(Error('catalog timed out'));
+  await new Promise(r => setImmediate(r));
+  assert.equal(f.calls.some(c => c.method === 'chat.send'), false);
+});

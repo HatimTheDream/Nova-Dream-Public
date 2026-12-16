@@ -1,0 +1,70 @@
+/* Light, local feedback for a task already confirmed by the service. */
+.feedback-settings > h3 { font-size: var(--text-body); margin: 0; }
+.feedback-settings > p, .feedback-settings .setting-row p {
+  margin: 4px 0; color: var(--muted); font-size: var(--text-secondary); line-height: 1.45;
+}
+.feedback-settings .setting-row { gap: 8px 14px; flex-wrap: wrap; }
+.feedback-settings .setting-row > div:first-child { flex: 1 1 auto; min-width: min(100%, 185px); }
+.feedback-settings .setting-row > .feedback-choices { flex: 0 0 auto; max-width: 100%; }
+@media (min-width: 720px) {
+  .feedback-settings .setting-row > div:first-child { max-width: min(100%, 380px); }
+}
+:root .settings-page .feedback-settings :is(select, button) { min-height: 44px; max-width: 100%; }
+:root .settings-page .feedback-settings select { min-width: 0; width: auto; max-width: 100%; }
+:root .settings-page .feedback-settings .setting-row { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+:root .settings-page .feedback-settings .setting-row > .feedback-choices { flex: 0 1 auto; }
+.feedback-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+:root .feedback-choices [role=switch] { min-width: 80px; gap: 7px; }
+:root .settings-page .feedback-choices [aria-checked=true] { background: var(--soft-gold); color: var(--text); border-color: var(--action); }
+:root .task-feedback { gap: 8px; align-items: center; padding: 7px 10px; border-radius: 16px; }
+:root .task-feedback button { min-height: 44px; min-width: 44px; }
+:root .task-feedback .task-result { flex-wrap: wrap; line-height: 1.4; }
+.task-feedback .task-confirmation {
+  position: relative; width: 30px; height: 30px; display: grid; place-items: center;
+  border-radius: 50%; color: var(--text); background: var(--soft-gold); flex: none;
+}
+.task-feedback .task-result > span:nth-child(2) { min-width: 0; flex: 1 1 110px; }
+:root .task-feedback[data-completed] {
+  --feedback-ink: color-mix(in srgb, #14806b 72%, var(--text));
+  border-color: color-mix(in srgb, var(--feedback-ink) 35%, var(--line));
+  background: linear-gradient(100deg, color-mix(in srgb, #16ab7a 9%, var(--surface)), var(--surface) 77%);
+}
+.task-feedback[data-completed] .task-confirmation { background: #0c725b; color: white; }
+.task-feedback[role=alert] .task-confirmation { color: var(--danger); background: var(--surface); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-nova-motion=reduce]) .task-feedback[data-completed] .task-confirmation {
+    animation: confirmed-check 290ms cubic-bezier(.2,.7,.25,1);
+  }
+  :root:not([data-nova-motion=reduce]) .task-feedback[data-completed] .task-confirmation::after {
+    content: ''; position: absolute; inset: 0; border: 2px solid var(--feedback-ink); border-radius: inherit;
+    animation: confirmed-halo 430ms ease-out forwards; pointer-events: none;
+  }
+  :root:not([data-nova-motion=reduce]) .agent-profile .agent-signature,
+  :root:not([data-nova-motion=reduce]) .task-guide .guide-preview {
+    animation: reveal-choice 160ms ease-out;
+  }
+}
+@keyframes confirmed-check {
+  from { transform: scale(.8); }
+  63% { transform: scale(1.09); }
+  to { transform: none; }
+}
+@keyframes confirmed-halo { from { opacity: .55; } to { transform: scale(1.52); opacity: 0; } }
+@keyframes reveal-choice { from { opacity: .6; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (max-width: 540px) {
+  :root .task-feedback { padding: 6px 8px; gap: 5px; margin-inline: 8px; }
+  :root .task-feedback .task-result { flex: 1 1 135px; min-width: 116px; gap: 4px 7px; }
+  .task-feedback .task-result > span:nth-child(2) { flex: 1 1 68px; }
+  .task-feedback .task-milestone { order: 1; flex-basis: 100%; }
+  .feedback-settings select { font-size: max(16px, var(--text-body)); }
+}
+:root[data-nova-motion=reduce] :is(.square-lynx, .square-lynx *, .square-hub-sprite, .square-hub-walk, .lynx-portrait *, .hub-path path, .voice-connection-pulse),
+:root[data-nova-motion=reduce] .hub-exchange .hub-bridge::before { animation: none !important; }
+:root[data-nova-motion=reduce] .voice-bubble > button.voice-summary { transform: none; }
+:root[data-nova-motion=reduce] :is(.voice-ear-wave, .voice-ear-wave-outer) { opacity: .75; }
+:root[data-nova-motion=reduce] :is(button, .chart-seat, .chart-portrait, .mc-main-preview *, .task-feedback, .hub-exchange *, .home-today *, .task-guide *, .voice-panel *) {
+  transition: none !important;
+}
+@media (forced-colors: active) {
+  .task-feedback .task-confirmation, .feedback-choices [aria-checked=true] { outline: 2px solid Highlight; }
+}

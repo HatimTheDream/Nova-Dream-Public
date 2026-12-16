@@ -157,3 +157,12 @@
 .conversation-sources :is(p, .metadata) { font-size: var(--text-secondary); line-height: 1.5; }
 .conversation-sources .workspace-source-row { padding-block: 6px; }
 .conversation-sources .source-link > span { min-width: 0; }
+
+:root .conversation-action-menu button:not(.primary):not(.icon-button) {
+  min-height:44px; font-size:var(--text-secondary); line-height:1.35; gap:11px;
+  white-space:normal; overflow-wrap:anywhere;
+}
+.conversation-action-menu button > .e3-icon { color:var(--muted); }
+:root .conversation-action-menu .chat-delete-action:not(:disabled),
+:root .conversation-action-menu .chat-delete-action:not(:disabled) .e3-icon { color:var(--danger); }
+:root .conversation-action-menu button:focus-visible { outline-offset:-3px; }

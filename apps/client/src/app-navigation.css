@@ -181,3 +181,64 @@
   .bottom-navigation-strip { scroll-behavior:auto; }
   :root .bottom-navigation > .bottom-navigation-item.reorder-floating { scale:1; translate:0 0; transition:none; }
 }
+
+/* One visible way to reach the entire list, including off-screen dock items. */
+:root .topbar-leading > .skip-to-section {
+  position:fixed; inset:8px auto auto 8px; translate:0 -160%; z-index:20;
+  border:2px solid var(--focus); background:var(--surface); max-width:calc(100vw - 16px);
+}
+:root .topbar-leading > .skip-to-section:focus { translate:none; }
+#nova-workspace:focus-visible { outline:2px solid var(--focus); outline-offset:-3px; }
+:root .breadcrumb .section-switch {
+  max-width:100%; padding-inline:10px; gap:7px; border-radius:12px;
+  border:1px solid var(--line); background:var(--canvas);
+}
+:root .breadcrumb .section-switch:is(:hover,[aria-expanded=true]) { background:var(--soft-gold); }
+:root .breadcrumb .section-switch [data-nova-icon=sections] { color:var(--violet); }
+:root dialog.dialog.dialog-choice:has(.section-chooser) { width:min(410px,calc(100vw - 24px)); }
+:root .section-choices button {
+  gap:9px; padding:8px; min-height:52px; overflow-wrap:anywhere; line-height:1.35;
+}
+.section-glyph {
+  color:var(--violet); display:grid; place-items:center; position:relative; flex:none;
+  width:32px; height:32px; border-radius:10px; background:color-mix(in srgb,currentColor 11%,var(--surface));
+}
+.section-choices .section-glyph .e3-icon { color:inherit; }
+:is([data-section=home],[data-section=content]) .section-glyph { color:rgb(var(--accent-rgb)); }
+:is([data-section=tasks],[data-section=inbox],[data-section=contacts]) .section-glyph { color:var(--green); }
+.section-choices [aria-current] .section-glyph { color:var(--action-ink); background:var(--action); }
+@media(max-width:390px) {
+  :root .section-choices button { gap:5px; padding-inline:5px; }
+  :root:is([data-interface-text-size=large],[data-interface-text-size=extra-large]) .section-glyph { display:none; }
+}
+@media(max-width:354px) {
+  :root .breadcrumb .section-switch { gap:4px; padding-inline:6px; }
+  .breadcrumb .section-switch [data-nova-icon=sections] { display:none !important; }
+  .section-glyph { background:transparent; width:20px; border-radius:6px; }
+}
+:root .module-loading { min-height:min(190px,100%); padding:20px; text-align:center; overflow:auto; }
+.module-load-status, .module-loading-error {
+  display:grid; gap:12px; justify-items:center; max-width:100%; min-width:0; overflow-wrap:anywhere;
+}
+.module-load-status [role=status] { display:grid; gap:5px; }
+.module-load-status [role=status] span, .module-loading-error p {
+  color:var(--muted); font-size:var(--text-secondary); line-height:1.55;
+}
+.module-loading-error p { margin:6px auto 0; max-width:38ch; }
+.module-load-meter {
+  display:flex; align-items:center; gap:10px; width:min(220px,100%); min-width:0;
+  font-size:var(--text-secondary); font-variant-numeric:tabular-nums; font-weight:600;
+}
+.module-load-meter progress {
+  flex:1; min-width:0; height:8px; border-radius:10px; border:0; background:var(--line); color:var(--violet);
+  appearance:none; overflow:hidden;
+}
+.module-load-meter progress::-webkit-progress-bar { background:var(--line); }
+.module-load-meter progress::-webkit-progress-value { background:var(--violet); border-radius:10px; }
+.module-load-meter progress::-moz-progress-bar { background:var(--violet); border-radius:10px; }
+:root[data-nova-motion=reduce] .nova-loading-ring { animation:none; }
+@media(prefers-reduced-motion:reduce) { :root .nova-loading-ring { animation:none; } }
+@media(forced-colors:active) {
+  .module-load-meter progress { appearance:auto; }
+  .section-choices [aria-current], .primary-rail [aria-current], .bottom-navigation [aria-current] { outline:2px solid Highlight; outline-offset:-3px; }
+}

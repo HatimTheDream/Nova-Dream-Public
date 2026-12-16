@@ -224,7 +224,9 @@ test('old scope callbacks cannot dispatch or replace new writing; failed old-sco
   f.failed = true;staleChange({ target: { value: 'Previous workspace text' } });tree = render();
   props.snapshot = { ...props.snapshot, epoch: crypto.randomUUID() };render();tree = render();
   staleChange({ target: { value: 'Late old callback' } });assert.equal(changed.length, 0);
-  assert.match(text(tree), /Previous workspace text/);assert.doesNotMatch(text(tree), /Late old callback/);
+  assert.doesNotMatch(text(tree), /Previous workspace text|Late old callback/);
+  assert.match(text(tree), /previous workspace/i);
+  assert.equal(mayLeaveHomeDraft(), false);
   f.failed = false;button(tree, 'Retry Keeping Writing').props.onClick();assert.equal(JSON.parse(f.rows.get(quickKey)!).title, 'Previous workspace text');
   assert.equal(f.rows.has(`e3:quick-task:${props.snapshot.epoch}:${props.snapshot.deviceId}`), false);
   f.close();const before = f.writes.length;staleChange({ target: { value: 'After unmount' } });assert.equal(f.writes.length, before);
@@ -431,5 +433,60 @@ test('completion control belongs to its compact hit-area label and preserves the
   const input = nodes(label).find(row => row.type === 'input');
   assert.equal(input.props['aria-label'], 'Complete Finish this');input.props.onChange();
   assert.equal(changed.length, 1);assert.equal(changed[0][0].task, task);assert.deepEqual(changed[0][0].value, { ...task.value, status: 'done' });
+ } finally { f.close(); }
+});
+
+const stepPicker = (tree: any) => nodes(tree).find(row => row.props?.capture === true);
+const proposal = { checklist:[{ id:crypto.randomUUID(), text:'Pick one decision', done:false }], estimateMinutes:5 };
+
+test('a second task arriving while reviewing steps never changes Enter into a plain submit', async context => {
+ const { f, props, render, changed, quickKey, resolve } = setup();
+ context.mock.method(Date,'now',()=>f.now);
+ try {
+  capture(render()).props.onChange({target:{value:'Prepare a meeting'}});
+  button(render(),'Break It Down').props.onClick();
+  const original = JSON.parse(f.rows.get(quickKey)!);
+  assert.ok(stepPicker(render()));
+  props.snapshot = { ...props.snapshot, tasks:[{id:'task:other',revision:1,deviceId:'other',updatedAt:'',
+   value:{title:'From another device',status:'open',planned:'2026-10-19',due:'',notes:''}}] };
+  const tree = render();
+  const picker = stepPicker(tree);
+  assert.ok(picker);
+  form(tree).props.onSubmit({preventDefault(){}});
+  assert.equal(changed.length,0);
+  picker.props.change({...proposal, title:'Cannot replace my title',status:'done'});
+  picker.props.change(proposal);
+  assert.equal(changed.length,1);
+  assert.equal(changed[0][0].task.id,original.id);
+  assert.equal(changed[0][0].value.title,original.title);
+  assert.equal(changed[0][0].value.status,'open');
+  assert.equal(changed[0][0].value.estimateMinutes,5);
+  assert.equal(changed[0][0].value.checklist[0].text,'Pick one decision');
+  resolve(false);await tick();assert.ok(stepPicker(render()));
+  assert.deepEqual(JSON.parse(f.rows.get(quickKey)!),original);
+ } finally {f.close();}
+});
+
+test('reviewed steps require the same day and scope and cannot bypass a changed local title', async context => {
+ const {f, props, render, changed, quickKey} = setup();
+ context.mock.method(Date,'now',()=>f.now);
+ try {
+  capture(render()).props.onChange({target:{value:'Prepare a meeting'}});
+  button(render(),'Break It Down').props.onClick();
+  const old = stepPicker(render()).props;
+  f.now += 86400000;
+  old.change(proposal);
+  assert.equal(changed.length,0);
+  const next = render();assert.ok(stepPicker(next));assert.ok(button(next,'Use Today’s Date'));
+  button(next,'Use Today’s Date').props.onClick();
+  const fresh = stepPicker(render()).props;
+  old.change(proposal);
+  assert.equal(changed.length,0);
+  const other = JSON.stringify({ ...JSON.parse(f.rows.get(quickKey)!), title:'Different draft' });
+  f.rows.set(quickKey,other);fresh.change(proposal);
+  assert.equal(changed.length,0);assert.equal(f.rows.get(quickKey),other);
+  props.snapshot = {...props.snapshot,epoch:crypto.randomUUID()};render();render();
+  fresh.change(proposal);assert.equal(changed.length,0);
+  assert.equal(f.rows.get(quickKey),other);
  } finally { f.close(); }
 });

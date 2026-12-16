@@ -4,6 +4,72 @@
 
 Follow the [update naming rules](RELEASING.md#update-names-and-dates) and [release history](RELEASE-HISTORY.md). The app and both GitHub editions share a compact generation, an individual title for each update and a recorded date. Keep the interface, service, and offered release identities independent. Preserve exact numeric IDs for comparisons and recovery.
 
+## Check An Upgrade Path Early
+
+Use this diagnostic when planning a **full update that relies on retained startup and browser evidence**. Run it from each application root with the version and build in the authenticated, accepted **service** manifest. A local preview, the last numbered changelog entry and the currently loaded interface can all differ from that service. A future version missing from this route can still be a valid development build. This check does not select the delivery route.
+
+```sh
+node tests/retained-transitions.mjs PRIOR_VERSION PRIOR_BUILD
+```
+
+The command reads the target from the local package and release metadata. It uses the installed application dependencies and Python 3 (set `NOVA_TEST_PYTHON` for an explicit interpreter). Exit 0 means the inspected source registrations agree. Exit 1 means a mismatch or a failed check. Exit 2 means invalid arguments. Compare both outputs, including the target build. The diagnostic never contacts a host or reads a deployment profile. A clean report cannot establish which version is installed, whether a given artifact is authentic, or whether an upgrade will succeed.
+
+| Early finding | What to do before spending time on delivery |
+| --- | --- |
+| Wrong prior or wrong build | Reconcile the original accepted manifest and operation. For example, the historical 2.36.3 route expects service 2.29.0 build 1.0.424. The consecutive number 2.36.2 gives the wrong answer. |
+| Missing browser or retained startup case | Confirm which route applies. For a new full retained transition, review the exact producer family and predecessor, qualify the settled first start, restart and restoration independently, and obtain the actual retained browser evidence. Never copy a previous qualification to fill the gap. |
+| Helper digest differs | Check `git ls-files --eol` and the committed blob against the reviewed hash. Preserve local edits and investigate any content change. The path-specific [Git attributes](https://git-scm.com/docs/gitattributes) keep reviewed bytes stable on fresh Windows checkouts. Existing working files may still need a clean checkout. Never normalize evidence during verification. |
+| Test case and consumers disagree | Fix the owner of the mismatch. Keep the independent test expectations in [retained-transitions.mjs](../tests/retained-transitions.mjs). Add a rejected neighboring build alongside each supported transition. Browser, startup binding and projection regressions reuse the same cases. |
+
+The ordinary test suite checks the historical cases, the Python predicate, JavaScript source selection, browser policy, release history and the bytes of pinned helpers. The explicit command also checks a proposed pair. Run the focused tests after changes to those contracts.
+
+```sh
+node --test --test-concurrency=1 tests/retained-transitions.test.mjs tests/release-delivery-startup-retained.test.mjs tests/release-startup-deferred-projection.test.mjs tests/release-ordinary-retained-browser.test.mjs
+```
+
+### Check The 4.1 Startup Sources
+
+The provisional full transition requires the accepted **service** 2.36.5 build 1.0.446 and both target editions at 2.42.0 build 1.0.480. Reconcile any different service or target before using this route. Matching version rules alone leave the diagnostic red until both consumers know the same reviewed producer.
+
+From a private operator workspace, compare the original four files with a separate technical review using its previously verified SHA-256. Supply absolute paths. Keep the review, sources and output outside the repository.
+
+```sh
+node tests/review-retained-sources.mjs SOURCE_DIRECTORY TECHNICAL_REVIEW_FILE REVIEW_SHA256
+```
+
+This reads the originals without running them. It checks the review status, call contracts, isolation, held bootstrap and the exact source hashes. It cannot establish review provenance. Verify that separately. Reject a reused startup runner even if its helpers changed. After independent review, record **only** the resulting `sources` map at the marked locations in `retainedServiceUpgrade` (JavaScript) and `RETAINED_SERVICE_UPGRADE` (Python). Never take pins from a request, a sample, the prior release or an environment override.
+
+Run the focused tests above plus `node --test tests/review-retained-sources.test.mjs` and `python3 -B tests/release-startup-retained-proof.test.py RetainedTargetBinding` in both copies. Check the exact transition again. The release still needs its original closed parent, verified native state through settled startup, restart and restoration, fresh retained browser proof and the remaining hosted release checks. A source comparison grants no installation authority.
+
+### Keep Failures From Recurring
+
+1. **Before preparation**, record the first mismatching input, its owner, a minimal failing example and a nearby case that must still work. Preserve the existing evidence. Check the same inputs in the two independent trees. Stable inputs make failures reproducible, and a regression belongs in the test suite. See Google SRE on [release engineering](https://sre.google/sre-book/release-engineering/) and [regression testing](https://sre.google/sre-book/testing-reliability/).
+2. **Before maintenance**, use the maintained [delivery workflow](RELEASE-DELIVERY-INPUT.md) and storage checks. Confirm artifacts, capacity through cleanup, the compatible recovery pair and the required browser controls. Exercise upgrade and restoration on representative isolated state. Compare saved work and derived state separately. See Amazon’s [rollback safety guidance](https://aws.amazon.com/builders-library/ensuring-rollback-safety-during-deployments/).
+3. **After an interrupted operation**, identify the original journal, operation and effect before resuming. A timeout alone leaves the result unknown. Reconcile the same request before another mutation. Keep backend success, browser reload with the draft intact, and final cleanup as separate outcomes. See Amazon’s [guidance on retrying safely](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/).
+4. **After acceptance or recovery**, record the first failing stage, recovery result, time spent in preparation, rehearsal, installation, acceptance and closeout, and the regression added. Track how many preventable failures first appeared after maintenance began. Use that evidence to move the next check earlier.
+
+The diagnostic is separate from installation. It cannot approve a candidate, replace exact-source CI or replace any signature, capacity, startup, recovery, rehearsal or browser acceptance check.
+
+### Check A Maintenance Window Without Starting Work
+
+Run the following **local diagnostic** in each application root. It uses the same retained source checks and adds an explanation of the next step. The final argument picks an invented timing example. Replace the first two arguments with the accepted service version and build.
+
+```sh
+node tests/update-review.mjs PRIOR_VERSION PRIOR_BUILD briefing
+```
+
+| Example | What it checks |
+| --- | --- |
+| `call` | Voice, an agent and a backup are active. Wait for fresh observations. |
+| `briefing` | Keep a fixed calendar event intact. Look for a contiguous gap that includes verification and a full recovery allowance. |
+| `flexible` | If no clear gap fits, consider one specifically permitted routine occurrence and preserve its deadline. |
+| `uncertain` | Reconcile the existing operation before considering a new one. |
+| `unqualified` | The unattended route and both scheduling systems must be separately qualified. |
+
+For a custom **synthetic** example, pipe up to 128 KiB of JSON to the command with `--stdin`. Use [the schema and examples](../tests/update-window.mjs). Timestamps are Unix seconds and durations are seconds. Include complete device coverage, both schedulers, pending work, the review expiry, calendar coverage and separate estimates for maintenance, acceptance, restore, restore verification and margin. The observation must be less than ten seconds old at evaluation. The search covers up to one day within the known schedule and review interval. Calendar events stay fixed. A flexible job requires one-occurrence permission and an explicit finish deadline. The algorithm prefers a clear interval and never proposes more than one change.
+
+The result always has `authority: none`. An observation is unverified input. The example budgets have no bearing on real downtime. Exit 0 means that the source and timing calculation reached the recheck step. Exit 1 reports an issue, pending review or failed check. Exit 2 indicates incorrect arguments. A proposed interval still requires a fresh review of the actual signed pair, authorization, capacity, recovery, devices and scheduler state. The diagnostic never reads live data, creates an appointment, moves a job, pauses work or starts an installation.
+
 ## Planning
 
 Stage 3 adds receipt-backed local preparation, described below. Stage 1 implements read-only evidence planning and a Linux host observer. Stage 2

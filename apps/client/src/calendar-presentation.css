@@ -185,3 +185,90 @@
  .dreamclaw-module.calendar-module { overflow-y:auto; }
  .calendar-module .dc-calendar-page { flex-shrink:0; min-height:360px; }
 }
+
+/* Narrow columns share one date target. Names and times live in the agenda
+   immediately underneath, so a date never shows a fragment of a title. */
+.calendar-module .dc-calendar-layout[data-calendar-view=month] { overflow-y:auto; }
+.calendar-module .dc-calendar-main:has([data-month-counts]) {
+  min-height:332px; height:332px; flex:none;
+}
+.calendar-module .dc-calendar-layout:has([data-month-counts]) {
+  grid-template-rows:max-content auto; align-content:start;
+}
+.calendar-module [data-month-counts] .dc-calendar-month-cell { padding:0; }
+.calendar-module [data-month-counts] .dc-calendar-month-events { display:none; }
+:root .dreamclaw-module.calendar-module [data-month-counts] button.dc-calendar-date[data-calendar-day] {
+  flex:1; min-height:44px; height:100%; width:100%; flex-direction:column; align-items:center;
+  gap:1px; justify-content:center; font-size:var(--text-secondary); border-radius:0;
+}
+.calendar-module [data-month-counts] .dc-calendar-date-number { width:28px; height:25px; border-radius:9px; }
+.calendar-module [data-month-counts] .dc-calendar-date[aria-pressed=true] .dc-calendar-date-number {
+  background:var(--action); color:var(--action-ink);
+}
+.dc-calendar-activity {
+  height:16px; display:flex; justify-content:center; align-items:center;
+  font-size:var(--type-meta); font-weight:650; line-height:1; font-variant-numeric:tabular-nums;
+}
+.dc-calendar-activity > span { display:inline-flex; align-items:center; gap:3px; color:var(--violet); }
+.dc-calendar-activity > span::before { content:""; width:6px; height:6px; background:currentColor; border-radius:50%; }
+:root .calendar-module .dc-calendar-month-events button.dc-calendar-month-event {
+  font-size:var(--type-meta); min-height:24px; line-height:1.25; padding:2px 4px;
+}
+:root .calendar-module .dc-calendar-month-events button.dc-calendar-more { font-size:var(--type-meta); }
+:root .calendar-module .dc-calendar-agenda > button.dc-calendar-agenda-event {
+  display:grid; grid-template-columns:4.2em minmax(0,1fr); gap:10px; align-items:center;
+  text-align:start; justify-content:stretch; overflow-wrap:anywhere; white-space:normal;
+  line-height:1.4; padding:9px 10px; background:var(--canvas); min-width:0; border-radius:5px 12px 12px 5px;
+}
+:root .calendar-module .dc-calendar-agenda > button .agenda-time {
+  display:grid; font-size:var(--text-secondary); line-height:1.5; color:var(--text);
+  font-variant-numeric:tabular-nums; text-align:start;
+}
+:root .calendar-module .agenda-time > span + span { color:var(--muted); font-weight:500; }
+:root .calendar-module .dc-calendar-agenda > button .agenda-text {
+  display:grid; min-width:0; margin:0; text-align:start; font-size:var(--text-secondary); gap:2px;
+}
+:root .calendar-module .agenda-text strong { color:var(--text); font-weight:650; font-size:var(--text-body); }
+:root .calendar-module .dc-calendar-day-count {
+  margin:3px 0 0; font-size:var(--text-secondary); line-height:1.4; color:var(--muted);
+}
+@container calendar-page (max-width:675px) {
+  .calendar-module .dc-calendar-heading { margin-bottom:8px; }
+  .calendar-module .dc-calendar-controls { gap:8px; }
+  .calendar-module .dc-calendar-period-nav { flex:0 0 auto; gap:2px; }
+  .calendar-module .dc-calendar-view {
+    flex:1 1 auto; display:flex; gap:2px; padding:2px; margin:0; background:var(--canvas); width:auto;
+  }
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-view > button,
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-period-nav > button {
+    flex:1 0 auto; min-width:44px; min-height:44px; padding:5px 8px;
+    font-size:var(--text-secondary); box-shadow:none; line-height:1.3;
+  }
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-period-nav > button {
+    background:transparent; border-color:transparent;
+  }
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-view > button {
+    border:0; background:transparent; border-radius:10px;
+  }
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-view > button[aria-pressed=true] {
+    background:var(--soft-gold); color:var(--text);
+  }
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-actions > button:first-child { padding-inline:11px; }
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-actions > button:not(:first-child) {
+    background:transparent; border:0; box-shadow:none;
+  }
+  .calendar-module .dc-calendar-context { padding:10px 12px; }
+}
+@container calendar-page (max-width:365px) {
+  .calendar-module .dc-calendar-title h1 { font-size:18px; }
+  .calendar-module .dc-calendar-actions button .calendar-new-label { display:none; }
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-actions > button:has(.calendar-new-label) {
+    width:44px; gap:0;
+  }
+  .calendar-module .dc-calendar-period-nav { flex:1 1 100%; }
+  .calendar-module .dc-calendar-view { flex:1 1 100%; }
+  :root .calendar-module .dc-calendar-toolbar .dc-calendar-actions > button:first-child { padding-inline:7px; }
+}
+@media (forced-colors:active) {
+  .dc-calendar-date[aria-pressed=true] .dc-calendar-date-number, .dc-calendar-view [aria-pressed=true] { outline:2px solid Highlight; }
+}

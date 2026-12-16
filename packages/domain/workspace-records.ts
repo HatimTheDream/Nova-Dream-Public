@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { editRulesSchema } from './workspace-skills.js';
 import { agentAccessSchema } from './agent-capabilities.js';
 import { clockTime, localDate, timezone } from './tasks.js';
 import { reminderInstant } from './reminders.js';
@@ -77,7 +78,7 @@ export const agentSchema = z.object({
   name: title, position: z.string().trim().min(1).max(240), purpose: z.string().max(10000),
   instructions: z.string().max(20000), knowledge: z.string().max(20000),
   nonGoals: z.string().max(10000), reviewCriteria: z.string().max(10000),
-  appearance, archived: z.boolean(), access: agentAccessSchema.optional(),
+  appearance, archived: z.boolean(), access: agentAccessSchema.optional(), editRules: editRulesSchema.optional(),
 }).strict();
 export const assignmentSourceSchema = z.object({ kind: z.enum(['contact', 'content']), id, revision: z.number().int().positive() }).strict();
 export const assignmentSchema = z.object({

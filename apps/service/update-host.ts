@@ -61,7 +61,7 @@ export function managedAgentNode(config: Pick<UpdateHostConfig,'agentNodePath'|'
   guardedUpdatePath(selected,false);return selected;
 }
 
-type HostController = Pick<UpdateSupervisor, 'view' | 'check' | 'request' | 'cancel' | 'beat'>;
+type HostController = Pick<UpdateSupervisor, 'view' | 'check' | 'request' | 'cancel' | 'beat' | 'receipt'>;
 export function updateHostRequestHandler(supervisor: HostController) {
   return async (request: IncomingMessage, response: ServerResponse) => {
     const send = (status: number, body: unknown) => {
@@ -70,7 +70,7 @@ export function updateHostRequestHandler(supervisor: HostController) {
       if (bytes.length > 65536) { response.writeHead(500, { 'Content-Type': 'application/json' }); response.end('{"message":"The update state needs host review."}'); return; }
       response.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': bytes.length, 'Cache-Control': 'no-store', Connection: 'close' }); response.end(bytes);
     };
-    if (request.method !== 'POST' || !/^\/v1\/(status|check|install|cancel|heartbeat)$/.test(request.url ?? '') || request.headers.origin || !/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers['content-type'] ?? '')) { send(400, { message: 'Invalid local update request.' }); request.resume(); return; }
+    if (request.method !== 'POST' || !/^\/v1\/(status|check|install|cancel|heartbeat|receipt)$/.test(request.url ?? '') || request.headers.origin || !/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers['content-type'] ?? '')) { send(400, { message: 'Invalid local update request.' }); request.resume(); return; }
     const declared = request.headers['content-length'];
     if (declared && (!/^\d+$/.test(declared) || Number(declared) > 65536)) { send(413, { message: 'The update request is too large.' }); request.resume(); return; }
     try {
@@ -80,6 +80,7 @@ export function updateHostRequestHandler(supervisor: HostController) {
       switch (request.url) {
         case '/v1/status': z.object({}).strict().parse(value); send(200, supervisor.view()); break;
         case '/v1/check': z.object({}).strict().parse(value); send(200, await supervisor.check()); break;
+        case '/v1/receipt': send(200, supervisor.receipt(value)); break;
         case '/v1/install': send(200, await supervisor.request(value)); break;
         case '/v1/cancel': send(200, supervisor.cancel(value)); break;
         case '/v1/heartbeat': send(200, supervisor.beat(updateHeartbeatSchema.parse(value))); break;
@@ -123,14 +124,22 @@ export async function startUpdateHost(configurationPath: string, verifyCandidate
   const group = groupText.split('\n').find(line => line.startsWith(config.socketGroup + ':'))?.split(':');
   if (!group || !/^\d+$/.test(group[2])) throw Error('Provision the update socket group first.');
   const gid = Number(group[2]);
-  let installed = installedUpdateIdentity(config, verifyCandidate), observedAt = Date.now();
-  const current = () => {
-    // Root-protected candidates are immutable. Recheck the complete bytes after a pointer change or each minute.
-    if (Date.now() - observedAt > 60_000 || realpathSync(config.appCurrent) !== selectedPath || realpathSync(config.agentDirectory) !== selectedAgent) { installed = installedUpdateIdentity(config, verifyCandidate); selectedPath = realpathSync(config.appCurrent); selectedAgent = realpathSync(config.agentDirectory); observedAt = Date.now(); }
-    return installed;
+  const observe=()=>{
+    const path=realpathSync(config.appCurrent), agent=realpathSync(config.agentDirectory);
+    const identity=installedUpdateIdentity(config,verifyCandidate);
+    if (realpathSync(config.appCurrent)!==path || realpathSync(config.agentDirectory)!==agent)
+      throw Error('The selected installation changed during verification.');
+    return {identity,path,agent,at:Date.now()};
   };
-  let selectedPath = realpathSync(config.appCurrent);
-  let selectedAgent = realpathSync(config.agentDirectory);
+  let selected = observe();
+  const current = (verify=false) => {
+    // Cache normal status reads for immutable paths. Before accepting an update
+    // or restore, always verify the selected candidate and runtime again.
+    const age=Date.now()-selected.at;
+    if (verify || age<0 || age>60_000 || realpathSync(config.appCurrent)!==selected.path ||
+        realpathSync(config.agentDirectory)!==selected.agent) selected=observe();
+    return selected.identity;
+  };
   const cacheFile = join(config.stateDirectory, 'feed.json');
   const agentCache = join(config.stateDirectory, 'openclaw-release.json');
   const agentFeed = new OpenClawUpdateFeed({ installed: () => current().agentVersion, read: () => existsSync(agentCache) ? readUpdateJson(agentCache, 4096) : undefined, write: value => writeUpdateJson(agentCache, value) });
@@ -140,12 +149,12 @@ export async function startUpdateHost(configurationPath: string, verifyCandidate
   for (const path of [join(config.stateDirectory, 'jobs'), join(config.stateDirectory, 'staging')]) { mkdirSync(path, { recursive: true, mode: 0o700 }); guardedUpdatePath(path, true); }
   let supervisor:UpdateSupervisor;
   const frontend = new FrontendLease(new FileFrontendLeaseStore(join(config.stateDirectory,'frontend-lease')),()=>{
-    const identity=current(),path=join(selectedPath,'dist/candidate.json');guardedUpdatePath(path,false);
+    const identity=current(),path=join(selected.path,'dist/candidate.json');guardedUpdatePath(path,false);
     const manifest=z.object({apiVersion:z.literal(1),schemaVersion:z.number().int().positive(),frontendCompatibility:z.object({format:z.literal(2),eligibility:z.literal('client-behavior'),serviceInputsSha256:z.string().regex(/^[a-f0-9]{64}$/)}).passthrough()}).passthrough().parse(readUpdateJson(path,4*1024*1024));
     return {candidateId:identity.candidateId,serviceInputsSha256:manifest.frontendCompatibility.serviceInputsSha256,apiVersion:manifest.apiVersion,schemaVersion:manifest.schemaVersion};
   },()=>supervisor.assertFrontendAdmission());
   const operator = new OperatorMaintenance(new FileOperatorLeaseStore(join(config.stateDirectory,'operator-maintenance')),()=>current().candidateId,()=>supervisor.assertOperatorAdmission());
-  supervisor = new UpdateSupervisor(feed, new FileUpdateJournal(join(config.stateDirectory, 'jobs')), new ManagedUpdateInstaller(join(config.stateDirectory, 'staging'), configurationPath), () => current().candidateId,Date.now,operator,frontend);
+  supervisor = new UpdateSupervisor(feed, new FileUpdateJournal(join(config.stateDirectory, 'jobs')), new ManagedUpdateInstaller(join(config.stateDirectory, 'staging'), configurationPath), current,Date.now,operator,frontend);
   await clearAbandonedSocket(updateHostSocket,gid);
   await clearAbandonedSocket(operatorMaintenanceSocket,0);
   await clearAbandonedSocket(frontendControlSocket,0);

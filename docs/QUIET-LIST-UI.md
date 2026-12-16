@@ -1,6 +1,6 @@
 # Quiet List UI contract
 
-This is the selected shared direction for Nova's interface: clear reading order, useful density, content-driven height, and familiar raised controls. It supplements [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) and replaces its older fixed-size Home widget arrangement where they conflict. It describes the current source contract, not exhaustive visual acceptance or proof of a live release.
+This is the selected shared direction for Nova's interface: clear reading order, useful density, content-driven height, and familiar raised controls. Use it with [the design decisions and supporting research](DESIGN-SYSTEM.md#what-to-keep-visible). It describes the current source contract, not exhaustive visual acceptance or proof of a live release.
 
 ## Identity and hierarchy
 
@@ -23,14 +23,14 @@ Use the semantic roles in `theme.css` and the preference handling in `typography
 | Spacing | 4, 8, 12, 16, 24, 32px |
 | Standard / spacious card inset | 16px / 24px |
 | Dialog inset | 24px, reducing to 16px on narrow screens |
-| Action / icon-button minimum target | 44px high / 44px square |
+| Standard action / icon-button minimum target | 44px high / 44px square |
 | Control / card radius | 12px / 16px |
 
-Action buttons retain Nova's 2px outline and solid 2–4px lower edge, with a 12px corner radius. Primary actions and the active global destination use gold; secondary action buttons keep a warm white face. Full content rows, calendar cells and text disclosures keep their own flat geometry. Navigation uses icons only, with accessible names and hover/focus labels; do not add persistent captions beside or beneath navigation icons.
+Full-size action buttons have a 12px radius and a solid lower edge. Primary actions and the active destination use a gold face, a transparent 2px border and a 4px edge. Neutral buttons use a 2px divider border and 2px edge. [Compact actions](DESIGN-SYSTEM.md#controls-surfaces-and-accessibility) are flat and use smaller desktop minimums. Keep 44px touch targets. Full content rows, calendar cells and text disclosures keep their own flat geometry. The desktop rail uses named icons with hover and focus labels. The phone dock includes visible captions.
 
 The container owns its content inset. A card's status block, header, body, and actions must have an explicit shared inset; paragraph margins only separate paragraphs. Do not rely on a paragraph's horizontal margin to keep text away from a card edge. Do not add competing blanket descendant resets.
 
-Rows and action groups must yield to long content. Use `min-width: 0`, wrapping labels, flexible columns, and content-driven height. At narrow content widths, actions move below the text rather than shrinking text or forcing horizontal scrolling. A deliberately bounded preview must offer a route to the full content.
+Rows and action groups must yield to long content. Use `min-width: 0`, wrapping labels, flexible columns, and content-driven height. Keep a short action beside the name when both fit. Let the action group wrap when the remaining column becomes too narrow to read. A deliberately bounded preview must offer a route to the full content.
 
 Keep interface and message preferences independent. Semantic text tokens resolve the interface scale; the existing build transform handles supported literal sizes and control-token consumers. Do not multiply an already scaled semantic token again. Assistant prose and saved answer text keep the user's message font and size. Growing text must grow its container, including focusable controls.
 
@@ -41,14 +41,14 @@ The 44px target is Nova's product default. Spatial cells and inline content requ
 | Surface | Application of the contract |
 | --- | --- |
 | Shared shell, cards, dialogs, notices, and action groups | `theme.css`, `buttons.css`, and `quiet-ui.css` provide common roles, raised controls, wrapping headers, and consistent dialog slots. These shared styles affect existing screens; they do not constitute a separate redesign of every screen. |
-| Responsive navigation | At 800px and below, a bottom row uses the saved navigation order and offers remaining sections through More. At 400px and below it shows three destinations plus More; from 401px to 800px it shows four plus More. A real layout row and safe-area padding keep it clear of content and composers. Wider windows retain the side rail. Resizing never changes navigation preferences. |
+| Responsive navigation | At 800 px and below, a labeled horizontal strip follows saved order and keeps Settings fixed. The number of visible slots adapts to the available space and text size. Wider windows use the rail. Preserve navigation preferences when resizing. |
 | Home: Today | A single reading order presents the greeting, upcoming schedule, grouped briefing rows, and Assistant activity. Details and secondary actions expand within the relevant row. |
-| Home: My space | Saved widgets become consistently wide, content-driven sections. There is no mixed-size tile packing or Tetris layout. Existing widget IDs, order, settings, colors, notes, links, hidden items, and saved size metadata are retained; the renderer no longer uses the old sizes to determine geometry. |
+| Home · Library, Ideas and Feed | Use the existing four Home tabs. Distinguish source types, preserve saved selections and show the way back. Retain legacy widget writing and settings when presenting sources. |
 | Assistant plans and approvals | Padded status containers, readable semantic labels, restrained dividers, and wrapping controls. Exact proposal versions, decision handlers, retained writing, and recovery actions retain their existing authority. |
 | Saved question receipts | Questions and answers retain their pairing and full saved text, with consistent separation and keyboard-accessible disclosure. Secret answers remain hidden. |
 | Records and existing module views | Shared controls and surface adapters reduce visual inconsistency while preserving the module's editing and navigation model. Further screen-specific redesigns need their own scope and evidence. |
 
-The Home integration also separates an explicit saved-draft preview from ordinary Assistant/activity navigation, uses a ticking clock for the upcoming schedule, and restores the complete inherited palette for an uncolored clock section. These prevent stale destinations, frozen time labels, and mixed light/dark control colors; they are implementation safeguards, not a claim of exhaustive rendered verification.
+Earlier Home work also separated an explicit saved-draft preview from ordinary Assistant/activity navigation, used a ticking clock for the upcoming schedule, and restored the complete inherited palette for an uncolored clock section. These prevent stale destinations, frozen time labels, and mixed light/dark control colors. Rendered coverage remains partial.
 
 ## Intentional exceptions
 

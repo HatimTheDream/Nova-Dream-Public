@@ -10,18 +10,27 @@ export function useAssignmentApprovals(key: string, enabled: boolean, polling: b
   const current = useRef(key), mounted = useRef(false), sequence = useRef(0);
   const refresh = useCallback(async () => {
     if (!mounted.current || current.current !== key) return;
-    const id = ++sequence.current, state = await request<ApprovalState>('assignments/approvals');
-    if (mounted.current && current.current === key && id === sequence.current) { setSaved({ key, state }); setError(''); }
+    const id = ++sequence.current;
+    const latest = () => mounted.current && current.current === key && id === sequence.current;
+    try {
+      const state = await request<ApprovalState>('assignments/approvals');
+      if (latest()) { setSaved({ key, state }); setError(''); }
+    } catch (reason) {
+      if (!latest()) return;
+      setSaved(row => row?.key === key ? { key, state: { ...row.state, state: 'error' } } : undefined);
+      setError(reason instanceof Error && reason.message || 'Approvals could not load.');
+      throw reason;
+    }
   }, [key]);
   useEffect(() => {
     current.current = key; mounted.current = true; setError('');
     let alive = true, timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try { await refresh(); }
-      catch (reason) { if (alive) setError(reason instanceof Error ? reason.message : 'Approvals could not load.'); }
+      catch { /* Only the newest request can change availability. */ }
       finally { if (alive && polling) timer = setTimeout(() => void poll(), 2500); }
     };
-    if (enabled) void poll();
+    if (enabled) void poll(); else setSaved(undefined);
     return () => { alive = false; mounted.current = false; sequence.current++; clearTimeout(timer); };
   }, [key, enabled, polling, refresh]);
   return { state: enabled && saved?.key === key ? saved.state : undefined, error, refresh };

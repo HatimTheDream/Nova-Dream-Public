@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { mailCalendarSourceSchema } from '../../../packages/domain/calendar-followups';
 import { readLocal, saveLocal } from './api';
-export const inboxTargetSchema = z.object({ nonce: z.uuid(), epoch: z.uuid(), eventId: z.uuid().optional(), messageId: z.string().min(1).max(2048).optional(), source: mailCalendarSourceSchema }).strict();
+export const inboxTargetSchema = z.object({ nonce: z.uuid(), epoch: z.uuid(), replyGeneration: z.uuid().optional(), eventId: z.uuid().optional(), messageId: z.string().min(1).max(2048).optional(), source: mailCalendarSourceSchema }).strict();
 export type InboxTarget = z.infer<typeof inboxTargetSchema>;
 export const inboxTargetKey = (deviceId: string, windowId: string) => `e3:inbox-target:${deviceId}:${windowId}`;
 export function keepInboxTarget(deviceId: string, windowId: string, value: Omit<InboxTarget, 'nonce'>) {

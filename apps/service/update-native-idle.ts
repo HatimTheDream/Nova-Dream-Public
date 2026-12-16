@@ -14,6 +14,9 @@ type Saved=z.infer<typeof savedSchema>;
 const key=(jobId:string)=>'update:native-lease:'+jobId;
 const methods=['system.info','gateway.suspend.prepare','gateway.suspend.status','gateway.suspend.resume'];
 const readyResult=z.object({status:z.literal('ready'),suspensionId:id,expiresAtMs:z.number().int().nonnegative(),activeCount:z.literal(0),blockers:z.array(z.unknown()).length(0)}).strict();
+// The pinned GatewaySuspendStatusReadyResultSchema carries status and
+// expiry only. It supplements the version-specific prepare and custody checks.
+const readyStatus=readyResult.pick({status:true,expiresAtMs:true}).strict();
 const busyResult=z.object({status:z.literal('busy'),reason:z.enum(['active-work','gateway-draining']),activeCount:z.number().int().nonnegative(),retryAfterMs:z.number().int().nonnegative(),blockers:z.array(z.object({kind:id,count:z.number().int().nonnegative(),message:z.string()}).passthrough())}).strict();
 // OpenClaw 2026.9.6/2026.9.8 gateway-active-work/lifecycle-write-custody includes these
 // outstanding writes in totalActive. Ready therefore requires no custody facts.
@@ -35,7 +38,9 @@ const same=(a:Identity,b:Identity|undefined)=>!!b&&Object.keys(a).every(k=>a[k a
 export class NativeUpdateLease {
   private transport?:Transport;
   private sequence:Promise<unknown>=Promise.resolve();
-  private verified?:Saved;
+  private verified?:(Saved & {observedAt:number});
+  private observation=0;
+  private statusPrompt?:number;
   private unsubscribe?:()=>void;
   private startupCheck?:{key:string;blockers:NativeUpdateBlocker[]};
   private closed=false;
@@ -51,13 +56,31 @@ export class NativeUpdateLease {
     // predecessor receipts as current holds.
     return [...ids].filter(jobId=>{const saved=this.read(jobId);if(!saved)throw Error('Current update receipt is missing.');return saved.state!=='released';});
   }
+  private controlReady(transport:Transport,owned:Identity){
+    const state=transport.status(),info=transport.serviceInfo?.();
+    return !this.closed&&this.transport===transport&&state.state==='ready'&&state.url===owned.url&&state.generation===owned.generation
+      &&state.grantedScopes.includes('operator.admin')&&state.grantedScopes.includes('operator.read')
+      &&methods.every(m=>state.methods.includes(m))&&info?.id==='openclaw'&&info.state==='ready'&&info.version===owned.version;
+  }
   private async connection(owned:Identity){
     if(this.closed)return;
     if(this.transport&&(!['unconfigured','connecting','ready'].includes(this.transport.status().state)||this.transport.status().generation&&this.transport.status().generation!==owned.generation)){this.unsubscribe?.();await this.transport.stop();this.transport=undefined;}
-    if(!this.transport){this.transport=this.factory();this.unsubscribe=this.transport.subscribe(event=>{if(['e3.connected','e3.disconnected','e3.connection-stopped','e3.history-gap'].includes(event.event)||event.event==='gateway.suspension')this.verified=undefined;});this.transport.start();}
-    const state=this.transport.status(),info=this.transport.serviceInfo?.();
-    if(state.state!=='ready'||state.url!==owned.url||state.generation!==owned.generation||!state.grantedScopes.includes('operator.admin')||!state.grantedScopes.includes('operator.read')||!methods.every(m=>state.methods.includes(m))||info?.id!=='openclaw'||info.version!==owned.version)return;
-    return this.transport;
+    if(!this.transport){
+      this.transport=this.factory();
+      this.startupCheck=undefined;
+      this.unsubscribe=this.transport.subscribe(event=>{
+        if(!['e3.connected','e3.disconnected','e3.connection-stopped','e3.history-gap','gateway.suspension'].includes(event.event))return;
+        // A reconnect can keep the same URL and generation. Invalidate both
+        // in-flight observations and cached startup qualification.
+        this.verified=undefined;
+        this.startupCheck=undefined;
+        this.observation++;
+        this.statusPrompt=event.event==='gateway.suspension'&&(event.payload as {phase?:unknown}|undefined)?.phase==='suspended'
+          ?this.observation:undefined;
+      });
+      this.transport.start();
+    }
+    if(this.controlReady(this.transport,owned))return this.transport;
   }
   private async readyAfterResume(owned:Identity){
     if(!this.assistant||this.closed||!this.store.updateMaintenanceHeld)return false;
@@ -74,9 +97,20 @@ export class NativeUpdateLease {
     return matches()&&this.assistant.status().modelAuthReady;
   }
   snapshot(jobId:string|null){
-    const value=this.verified,connection=this.transport?.status();
-    const nativeSuspended=!this.closed&&!!value&&value.jobId===jobId&&value.state==='held'&&!!value.suspensionId&&!!value.expiresAtMs&&value.expiresAtMs-this.now()>15000&&this.store.updateMaintenanceHeld&&same(value.identity,this.runtime.updateIdentity())&&connection?.state==='ready'&&connection.url===value.identity.url&&connection.generation===value.identity.generation;
-    return {nativeSuspended,...(nativeSuspended?{expiresAtMs:value!.expiresAtMs}:{})};
+    const value=this.verified;
+    if(!value || value.jobId!==jobId)return {nativeSuspended:false};
+    const now=this.now();
+    // A silent scope/version change or a reversed clock can make a retained
+    // event stream look fresh. Require a new acquisition after either.
+    if(value.state!=='held'||!value.suspensionId||!value.expiresAtMs||
+        !Number.isFinite(now)||now<value.observedAt||value.expiresAtMs-now<=15000||
+        !this.store.updateMaintenanceHeld||!same(value.identity,this.runtime.updateIdentity())||
+        !this.transport||!this.controlReady(this.transport,value.identity)||value!==this.verified){
+      this.verified=undefined;
+      this.startupCheck=undefined;
+      return {nativeSuspended:false};
+    }
+    return {nativeSuspended:true,expiresAtMs:value.expiresAtMs};
   }
   acquire(jobId:string):Promise<NativeUpdateBlocker[]>{return this.serial(()=>this.prepare(jobId));}
   private async prepare(jobId:string):Promise<NativeUpdateBlocker[]>{
@@ -85,7 +119,10 @@ export class NativeUpdateLease {
       z.uuid().parse(jobId);
       if(this.closed||!this.store.updateMaintenanceHeld)return unknown();
       const owned=this.runtime.updateIdentity();if(!owned)return unknown();
-      const transport=await this.connection(owned);if(!transport||!same(owned,this.runtime.updateIdentity()))return unknown();
+      const transport=await this.connection(owned);if(!transport)return unknown();
+      const current=()=>this.store.updateMaintenanceHeld&&same(owned,this.runtime.updateIdentity())&&this.controlReady(transport,owned);
+      if(!current())return unknown();
+      const before=this.observation, started=this.now();
       let saved=this.read(jobId);
       if(saved&&!same(saved.identity,owned)){
         // A new owned child cannot inherit its predecessor's process-local lease.
@@ -95,23 +132,40 @@ export class NativeUpdateLease {
       }
       if(!saved||saved.state==='released'){
         const info=z.object({pid:z.number().int().positive(),processInstanceId:id}).passthrough().parse(await transport.request('system.info',{}));
-        if(info.pid!==owned.pid||!same(owned,this.runtime.updateIdentity())||!this.store.updateMaintenanceHeld)return unknown();
+        if(info.pid!==owned.pid||before!==this.observation||!current())return unknown();
         saved=this.save({jobId,requestId:randomUUID(),identity:owned,processInstanceId:info.processInstanceId,state:'preparing'});
       }
       const result=await transport.request<Record<string,unknown>>('gateway.suspend.prepare',{requestId:saved.requestId,terminalPolicy:'preserve',drain:false});
       if(!same(owned,this.runtime.updateIdentity()))return unknown();
       if(result.status==='busy'){
         const busy=(custodyVersions.has(owned.version)?busyWithCustody:busyResult).parse(result);
+        if(before!==this.observation||!current())return unknown();
         this.save({...saved,state:'released',suspensionId:undefined,expiresAtMs:undefined});
         return [{code:'native_busy',message:busy.blockers.some(b=>b.kind==='terminal-session')?'Close the Assistant’s open terminals before updating.':'Waiting for the Assistant’s current work and saved results to finish.'}];
       }
       const ready=(custodyVersions.has(owned.version)?readyWithCustody:readyResult).parse(result);
+      const observed=this.observation;
+      if(observed!==before&&saved.suspensionId&&saved.suspensionId!==ready.suspensionId)return unknown();
+      // A late reply can still identify our suspension for recovery. Saving
+      // the original receipt and reporting readiness are separate decisions.
       saved=this.save({...saved,state:'held',suspensionId:ready.suspensionId,expiresAtMs:ready.expiresAtMs});
-      if(ready.expiresAtMs-this.now()<=15000||ready.expiresAtMs-this.now()>125000)return unknown();
+      const fresh=()=>{const now=this.now(),left=ready.expiresAtMs-now;return now>=started&&left>15000&&left<=125000&&current()&&observed===this.observation;};
+      if(!fresh())return unknown();
+      if(observed!==before){
+        // A single suspended notification can race its own reply. It is only
+        // a prompt to read this lease, never authority or a source of IDs.
+        if(observed!==before+1||this.statusPrompt!==observed)return unknown();
+        const status=readyStatus.parse(await transport.request('gateway.suspend.status',{suspensionId:ready.suspensionId}));
+        if(status.expiresAtMs!==ready.expiresAtMs||!fresh())return unknown();
+      }
       const checkKey=JSON.stringify([owned,ready.suspensionId]);
-      if(this.startupCheck?.key!==checkKey)this.startupCheck={key:checkKey,blockers:this.runtime.updateStartupBlockers()};
+      if(this.startupCheck?.key!==checkKey){
+        const blockers=this.runtime.updateStartupBlockers();
+        if(!fresh())return unknown();
+        this.startupCheck={key:checkKey,blockers};
+      }
       if(this.startupCheck.blockers.length)return this.startupCheck.blockers;
-      this.verified=saved;
+      this.verified={...saved,observedAt:this.now()};
       return this.snapshot(jobId).nativeSuspended?[]:unknown();
     }catch{return unknown();}
   }

@@ -28,7 +28,7 @@ export function homeTodayState(snapshot: Source, now: number) {
  }), order);
  for (const task of attention) visible.add(task);
  const other = todo.filter(task => !visible.has(task));
- return { date, timezone, context, tasks, todo, routines, overdue, candidates, planned, attention, other };
+ return { date, timezone, context, tasks, todo, routines, overdue, candidates, planned, attention, other, ready: home.ready, active: home.active };
 }
 export function taskEstimate(tasks: readonly Entity<Task>[]) {
  const unfinished = tasks.filter(task => !['done', 'skipped'].includes(task.value.status));

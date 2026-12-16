@@ -22,6 +22,10 @@ export type InboxHost = {
   storageWarning?: string;
   openContact?(source: MailCalendarSource, messageId: string): void;
   source: InboxSource; followups: InboxFollowups; openCalendar(eventId: string): void;
+  calendarScope?: { deviceId: string; timezone: string };
+  linkReply?(receipt: string): ReactNode;
+  linkedReply?(pointer: import('./reply-resume').ReplyResume, seen: import('../../../../packages/domain/reply-links').Observation | undefined,
+    remember: (receipt: string) => void): ReactNode;
   epoch: string; files:InboxFileJournal; delivery: InboxDeliveryJournal; triage: InboxTriageJournal;
   scopeVersion: string; portal: HTMLElement; searchParams: URLSearchParams; writing: StoreApi<InboxWriting>;
   view: PageViewState; patchPageView(page: 'inbox', patch: Partial<PageViewState>): void;

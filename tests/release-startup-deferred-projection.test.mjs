@@ -1,9 +1,10 @@
+import {retainedReleases} from './retained-transitions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sha256} from '../scripts/release-plan.mjs';
 import {DEFERRED_CAPTURE_STARTUP_SOURCES,DEFERRED_CAPTURE_STARTUP_HELPERS,
   COMPLETE_CAPTURE_STARTUP_SOURCES,COMPLETE_CAPTURE_STARTUP_HELPERS,PARKED_CAPTURE_STARTUP_HELPERS,
-  RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_2_35_1_STARTUP_SOURCES,RETAINED_2_35_4_STARTUP_SOURCES,RETAINED_2_36_1_STARTUP_SOURCES,RETAINED_2_36_2_STARTUP_SOURCES,RETAINED_2_36_3_STARTUP_SOURCES,RETAINED_2_36_4_STARTUP_SOURCES,RETAINED_2_36_5_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS,
+  RETAINED_BINDINGS_STARTUP_HELPERS,
   verifyStartupRetainedProjection} from '../scripts/release-delivery-startup-retained.mjs';
 import {startupCommandFixture,helperBytes} from '../support/startup-command-fixture.mjs';
 
@@ -14,22 +15,12 @@ const ref=(path,sha=sha256(path))=>({path,sha256:sha,bytes:123});
 function projection(t,sources=DEFERRED_CAPTURE_STARTUP_SOURCES){
   const {proof}=startupCommandFixture(t,{sameSchema60:true,sources});
   const binding=proof.qualificationBinding;
-  const release = new Map([
-    [RETAINED_233_STARTUP_SOURCES, {version:'2.33.0',buildVersion:'1.0.431'}],
-    [RETAINED_235_STARTUP_SOURCES, {version:'2.35.0',buildVersion:'1.0.433'}],
-    [RETAINED_2_35_1_STARTUP_SOURCES, {version:'2.35.1',buildVersion:'1.0.434'}],
-    [RETAINED_2_35_4_STARTUP_SOURCES, {version:'2.35.4',buildVersion:'1.0.437'}],
-    [RETAINED_2_36_1_STARTUP_SOURCES, {version:'2.36.1',buildVersion:'1.0.442'}],
-    [RETAINED_2_36_2_STARTUP_SOURCES, {version:'2.36.2',buildVersion:'1.0.443'}],
-    [RETAINED_2_36_3_STARTUP_SOURCES, {version:'2.36.3',buildVersion:'1.0.444'}],
-    [RETAINED_2_36_4_STARTUP_SOURCES, {version:'2.36.4',buildVersion:'1.0.445'}],
-    [RETAINED_2_36_5_STARTUP_SOURCES, {version:'2.36.5',buildVersion:'1.0.446'}],
-  ]).get(sources);
+  const release = retainedReleases.find(row => row.sources === sources);
   if(release){
     // Only the projection contract is synthetic. No host records or signatures are produced.
     binding.helpers={...RETAINED_BINDINGS_STARTUP_HELPERS};
-    binding.prior.version=sources===RETAINED_2_36_5_STARTUP_SOURCES?'2.36.4':'2.29.0';
-    for(const target of Object.values(binding.targets))Object.assign(target,release);
+    binding.prior.version=release.prior.version;
+    for(const target of Object.values(binding.targets))Object.assign(target,{version:release.version,buildVersion:release.buildVersion});
     proof.baselineLineage='verified-closed-schema60-target-retained';
     for(const role of ['baselineManifest','baselineVerified','retainedParent','retainedRoles','retainedClosure','retainedSecondPreservation'])
       proof.references[role]=ref('/fixture/evidence/'+role+'.json');
@@ -119,17 +110,7 @@ test('a pristine restore can use its original retired-only evidence after a meas
   assert.throws(()=>verifyStartupRetainedProjection(proof,proof.request));
 });
 
-for (const [version, sources] of [
-  ['2.33', RETAINED_233_STARTUP_SOURCES],
-  ['2.35', RETAINED_235_STARTUP_SOURCES],
-  ['2.35.1', RETAINED_2_35_1_STARTUP_SOURCES],
-  ['2.35.4', RETAINED_2_35_4_STARTUP_SOURCES],
-  ['2.36.1', RETAINED_2_36_1_STARTUP_SOURCES],
-  ['2.36.2', RETAINED_2_36_2_STARTUP_SOURCES],
-  ['2.36.3', RETAINED_2_36_3_STARTUP_SOURCES],
-  ['2.36.4', RETAINED_2_36_4_STARTUP_SOURCES],
-  ['2.36.5', RETAINED_2_36_5_STARTUP_SOURCES],
-]) test('synthetic '+version+' projection requires separate retained history and all three retired transitions',t=>{
+for (const {version, sources} of retainedReleases.filter(row => row.prior.version !== '2.28.50')) test('synthetic '+version+' projection requires separate retained history and all three retired transitions',t=>{
   const proof=projection(t,sources);
   const {references,scenarios,deferredCaptureHistory:history}=proof;
   const originals={parent:references.retainedParent};

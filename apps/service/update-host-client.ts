@@ -9,7 +9,7 @@ type UpdateHostDiagnostic = 'request_too_large' | 'controller_rejected' | 'contr
 function recordUpdateHostFailure(action: string, code: UpdateHostDiagnostic) {
   // Private service diagnostics contain only fixed labels. Never log a socket,
   // request/response body, error text, workspace identity or credentials.
-  const label = ['status', 'check', 'install', 'cancel', 'heartbeat'].includes(action) ? action : 'unknown';
+  const label = ['status', 'check', 'install', 'cancel', 'heartbeat', 'receipt'].includes(action) ? action : 'unknown';
   try { console.warn('[nova-update-host]', label, code); } catch { /* Logging cannot change update request semantics. */ }
 }
 
@@ -19,7 +19,7 @@ export class UpdateHostClient {
   constructor(private readonly socket: string) {
     if (!isAbsolute(socket) || socket.length > 1000) throw new Error('Use an absolute managed update socket.');
   }
-  call<T>(action: 'status' | 'check' | 'install' | 'cancel' | 'heartbeat', value: unknown = {}): Promise<T> {
+  call<T>(action: 'status' | 'check' | 'install' | 'cancel' | 'heartbeat' | 'receipt', value: unknown = {}): Promise<T> {
     const bytes = Buffer.from(JSON.stringify(value));
     let reported = false;
     const diagnose = (code: UpdateHostDiagnostic) => { if (!reported) { reported = true; recordUpdateHostFailure(action, code); } };
@@ -48,4 +48,4 @@ export const updateHeartbeatSchema = z.object({
   nativeSuspended: z.boolean(),
 }).strict();
 export type UpdateHeartbeat = z.infer<typeof updateHeartbeatSchema>;
-export type UpdateHostView = Pick<SoftwareUpdateStatus, 'availability' | 'checkedAt' | 'release' | 'error' | 'installation' | 'job' | 'blocker' | 'agentUpdate'> & { holdFor: string | null };
+export type UpdateHostView = Pick<SoftwareUpdateStatus, 'availability' | 'checkedAt' | 'release' | 'error' | 'installation' | 'job' | 'blocker' | 'agentUpdate' | 'receiptLookup'> & { holdFor: string | null };

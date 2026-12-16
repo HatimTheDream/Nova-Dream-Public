@@ -137,7 +137,7 @@ test('selected recovered workspace serves signed frontend and refuses workspace 
     () => ({ candidateId, serviceInputsSha256, apiVersion: 1, schemaVersion: 55 }), () => supervisor.assertFrontendAdmission());
   supervisor = new UpdateSupervisor({ status: () => ({ availability: 'current' as const }), check: async () => ({ availability: 'current' as const }), verifiedRelease: () => undefined },
     { current: () => undefined, find: () => undefined, save: () => { throw Error('No full installation belongs in this fixture.'); } },
-    { prepare: async () => {}, preflight: async () => {}, run: async () => 'unchanged' as const, reconcile: async () => undefined }, () => candidateId, Date.now, undefined, lease);
+    { prepare: async () => {}, preflight: async () => {}, run: async () => 'unchanged' as const, reconcile: async () => undefined }, ()=>({candidateId,novaVersion:'2.3.0',schemaVersion:55,protocolVersion:4,platform:'linux',arch:'x64',nodeMajor:24}), Date.now, undefined, lease);
   let failTransport = false;
   const updateHostClient = { async call<T>(action: string, value?: unknown): Promise<T> {
     if (failTransport) throw Error('Synthetic controller unavailable.');

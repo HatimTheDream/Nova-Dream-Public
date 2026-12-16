@@ -165,4 +165,4 @@ export type DirectConnectionStatus = { conversationId: string; originalRequestId
   setupRevision: number; conversationRevision: number; state: 'preparing' | 'dispatching' | 'ready' | 'failed' | 'unknown';
   canContinueUnsent: boolean };
 export type AssistantState = { plans?: import('./assistant-plan.js').AssistantPlan[]; removals?: import('./conversation-removal.js').ConversationRemoval[]; memory?: import('./memory.js').MemoryState; questions?: import('./questions.js').QuestionState; approvals?: import('./approvals.js').ApprovalState; connection: AssistantConnection; conversations: Conversation[]; operations: AssistantOperation[]; pins?: import('./message-pins.js').MessagePin[]; historyVersions?: Record<string, number>; queue?: QueuedMessage[]; directConnections?: DirectConnectionStatus[] };
-export type AssistantModel = { id: string; name: string; provider: string; reasoning?: string[]; available: boolean; isDefault?: boolean };
+export type AssistantModel = { id: string; name: string; provider: string; reasoning?: string[]; available: boolean; isDefault?: boolean; supportsFastMode?: boolean };

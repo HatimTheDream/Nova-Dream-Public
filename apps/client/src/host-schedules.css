@@ -1,0 +1,52 @@
+.host-schedules {
+  --job-ink: color-mix(in srgb, #157865 75%, var(--text));
+  container: host-jobs / inline-size;
+  padding: 4px 12px; margin-block: 8px 14px; background: var(--surface);
+  border-radius: 16px; border: 1px solid var(--line); min-width: 0; width: 100%;
+  color: var(--text); text-align: left; overflow-wrap: anywhere;
+}
+:root .host-schedules :is(button,input,select) { min-height: 44px; max-width: 100%; }
+.host-schedules-heading, .host-actions, .host-job-profile { display: flex; align-items: center; gap: 8px; }
+:root .host-schedules-heading > button, :root .host-schedules button.host-job {
+  display: flex; align-items: center; flex: 1; gap: 10px; text-align: left; justify-content: flex-start;
+  white-space: normal; padding: 7px 0; width: 100%; border: 0; background: none; box-shadow: none;
+  min-width: 0; line-height: 1.35; border-radius: 8px; font-size: var(--text-body);
+}
+:root .host-schedules .host-schedules-heading button:hover,
+:root .host-schedules .host-job:is(:hover,[aria-expanded=true]) { color: var(--job-ink); }
+:root .host-schedules-heading > button:disabled, :root .host-schedules .host-job:disabled { opacity: 1; }
+.host-schedules button span { min-width: 0; overflow-wrap: anywhere; }
+.host-schedules-heading button > svg { margin-left: auto; flex: none; }
+.host-schedules-heading button[aria-expanded=true] > svg { transform: rotate(180deg); }
+:root .host-schedules-heading > button[aria-label] { flex: 0 0 44px; padding: 0 13px; }
+:root .host-schedules-heading button[aria-expanded] {
+  border: 0; box-shadow: none; background: none; padding: 6px 0;
+}
+.host-schedules .schedule-sign {
+  display: grid; place-items: center; flex: 0 0 34px; height: 34px;
+  background: color-mix(in srgb, #41bfa0 17%, var(--surface)); color: var(--job-ink); border-radius: 11px;
+}
+.host-schedules article { border-top: 1px solid var(--line); }
+:root .host-schedules :is(p,small), .host-schedules [data-state] {
+  font-size: var(--text-secondary); line-height: 1.45; color: var(--muted); font-weight: 450; margin: 4px 0;
+}
+:root .host-schedules [role=alert] { color: var(--danger); }
+.host-schedules small:not(.host-job-profile) { display: block; }
+:root .host-schedules .host-job-profile { display: flex; gap: 5px; align-items: center; }
+:root .host-schedules .host-job [data-state] { margin-inline-start: auto; color: var(--text); font-weight: 600; flex: none; }
+:root .host-schedules [data-state="Scheduled"] { color: var(--job-ink); }
+.host-job-detail { padding: 0 0 10px; }
+.host-job-detail p svg { vertical-align: middle; margin-right: 3px; }
+.host-schedules .host-actions { margin-top: 9px; flex-wrap: wrap; }
+:root .host-actions button { padding: 7px 12px; font-size: var(--text-secondary); width: auto; white-space: normal; }
+.host-confirm { padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--soft-gold); }
+:root .host-confirm label { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; font-size: var(--text-body); }
+:root .host-schedules :is(select,input) { flex: 1 1 135px; height: 46px; min-width: 0; font-size: max(16px, var(--text-body)); }
+@container host-jobs (max-width: 365px) {
+  :root .host-schedules button.host-job { flex-wrap: wrap; gap: 2px 8px; }
+  :root .host-schedules .host-job [data-state] { margin-inline: 0; flex: 0 1 auto; }
+  :root .host-schedules .host-job small { word-break: normal; }
+  :root .host-schedules .host-confirm input[type=time] { padding-inline: 7px; }
+  :root .host-schedules .host-job > span:first-child { flex: 1 1 160px; }
+  :root .host-schedules .host-actions button { flex: 1 1 auto; }
+}

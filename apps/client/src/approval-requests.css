@@ -52,3 +52,59 @@
 @media(max-width:480px) {
   :root .request-card.question-card textarea, :root .request-card.question-card input[type=password] { font-size:max(16px,var(--type-control)); }
 }
+
+/* Keep decisions together, with the full supplied scope above them. */
+:root .assistant-workspace button.approval-preview {
+  background:var(--surface); border:0; border-top:1px solid var(--line);
+  padding:10px 14px; border-radius:0; box-shadow:none; min-height:64px; max-width:100%; width:100%;
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center;
+  gap:10px; text-align:start; white-space:normal; overflow-wrap:anywhere; line-height:1.45;
+}
+:root .assistant-workspace button.approval-preview:focus-visible { outline-offset:-4px; }
+.approval-preview > .e3-icon { color:var(--violet); }
+.approval-preview > span:nth-child(2) { display:grid; gap:2px; min-width:0; }
+.approval-preview strong { font-size:var(--text-body); font-weight:650; }
+.approval-preview strong + span { font-size:var(--text-secondary); font-weight:500; color:var(--muted); }
+.approval-preview b {
+  color:var(--text); background:var(--soft-gold); border-radius:9px;
+  font-size:var(--text-secondary); padding:8px; font-weight:600;
+}
+:root .request-card.action-review { overflow-wrap:anywhere; min-width:0; }
+:root .request-card.action-review .approval-scope {
+  background:var(--canvas); white-space:pre-wrap; color:var(--text);
+  border-inline-start:3px solid var(--violet); padding:9px 12px; border-radius:4px 10px 10px 4px;
+}
+.action-review .request-context time { font-variant-numeric:tabular-nums; }
+:root .request-card.action-review .request-actions { gap:6px; }
+:root .request-card.action-review .request-actions button {
+  border:1px solid var(--line); box-shadow:none; min-height:44px;
+  max-width:100%; min-width:0; white-space:normal; font-weight:600;
+  color:var(--text); padding:9px 12px;
+}
+:root .request-card.action-review .request-actions .request-primary {
+  background:var(--action); border-color:transparent; color:var(--action-ink);
+}
+:root .request-card.action-review .request-actions [data-choice=allow-always] {
+  color:var(--violet); border-color:transparent;
+}
+:root .request-card.action-review .request-actions [data-choice=deny] { margin-inline-start:auto; }
+:root .action-review .request-actions span { min-width:0; overflow-wrap:anywhere; }
+:root dialog.dialog.dialog-choice:has(.action-review) { width:min(510px,calc(100vw - 20px)); }
+:root .dialog-inner > .action-review { padding:0; }
+:root .dialog-inner > .action-review pre { max-height:min(240px,33dvh); }
+@media (max-width:420px) {
+  :root .dialog-inner > .action-review .request-actions { display:grid; grid-template-columns:minmax(0,1fr); }
+  :root .dialog-inner > .action-review .request-actions button { width:100%; }
+  :root .dialog-inner > .action-review .request-actions [data-choice=allow-always] { border-color:var(--line); }
+}
+@media (max-width:360px) {
+  :root .assistant-workspace button.approval-preview { grid-template-columns:minmax(0,1fr) auto; gap:6px; }
+  :root .assistant-workspace button.approval-preview > .e3-icon { display:none !important; }
+}
+
+:root .assistant-workspace .request-tray:has(.approval-preview) { overflow:hidden; }
+:root .request-card.action-review:focus-visible { outline:2px solid var(--focus); outline-offset:-3px; }
+:root .request-actions .provider-decision { overflow-wrap:anywhere; min-width:0; }
+@media(min-width:801px) and (min-height:761px) {
+  :root .assistant-workspace .request-tray .approval-tray-content:has(.action-review) { max-height:min(43dvh,390px); }
+}

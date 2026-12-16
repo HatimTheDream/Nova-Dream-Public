@@ -254,6 +254,26 @@ export const RETAINED_2_36_5_STARTUP_SOURCES=Object.freeze({
   "qualified-parent.py": "87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66",
   "qualified-startup.py": "963626d4c16ba737e4792b5bb2d69cdd9f5d345830eab4044d4fad5f0a81d6c4"
 });
+// A release requirement is distinct from a reviewed producer. The reviewed
+// four-file map belongs in this source after its original bytes are checked.
+// Never infer it from the predecessor, a receipt supplied at runtime or a test.
+export const retainedServiceUpgrade = Object.freeze({
+  prior:'2.36.5',priorBuild:'1.0.446',version:'2.42.0',build:'1.0.480',
+  sources:Object.freeze({
+    'contracts.py':'143fc429bf27eb4545103d0a48294ebc1856d38b5b31a7ccbbafd3a5eb50239a',
+    'produce-startup-inputs.py':'4a3c58ab811f86e1b8c78d71052bc2a6c531501036fc402674ee9a16f0ab15ea',
+    'qualified-parent.py':'87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
+    'qualified-startup.py':'8ae6c591d57115f259216249dfa4a93e449ea32369094eaddb8e7d67bc354da7',
+  }),
+});
+export function checkRetainedServicePair(prior,targets){
+  const rule=retainedServiceUpgrade;
+  if(prior?.version!==rule.prior || prior.buildVersion!==rule.priorBuild
+    || !same(Object.keys(targets??{}).sort(),['private','public'])
+    || !Object.values(targets).every(t=>t?.version===rule.version&&t.buildVersion===rule.build))
+    throw Error('retained-service-version-or-build-changed');
+}
+const requiresServiceUpgrade=targets=>Object.values(targets).some(t=>t?.version===retainedServiceUpgrade.version);
 // Match each complete producer family to one transition, even if two
 // releases share their installed predecessor and installation helpers.
 const retainedTargetReleases=[
@@ -268,14 +288,40 @@ const retainedTargetReleases=[
   {sources:RETAINED_2_36_4_STARTUP_SOURCES,prior:'2.29.0',version:'2.36.4',build:'1.0.445'},
   {sources:RETAINED_2_36_5_STARTUP_SOURCES,prior:'2.36.4',version:'2.36.5',build:'1.0.446'},
 ];
-const retainedTargetRelease=sources=>retainedTargetReleases.find(row=>same(sources,row.sources));
 const parkedReleases=[
   [PARKED_CAPTURE_STARTUP_SOURCES,'2.28.48'],
   [RETAINED_BINDINGS_STARTUP_SOURCES,'2.28.49'],
   [RETAINED_WINDOW_STARTUP_SOURCES,'2.28.50'],
 ];
 const parkedVersion=sources=>parkedReleases.find(([family])=>same(family,sources))?.[1];
+const CAPTURE_RETIREMENT_PRODUCER='bf65b3f46cdabb5272c7bc2a6824fd242b46d761255f2633887a6f9b61b3fd58';
+const CAPTURE_REAPING_PRODUCER='7ca0aa07ead0d6d6672352a59a520cd93e42295993cd36064994bfb701cfe6eb';
+const CAPTURE_REAPING_PRODUCERS=new Set([CAPTURE_REAPING_PRODUCER,'352ce2f79419c0722e902a15df639a04b7854d87d3bab6ed7d79484148da6db9','4e1f6d0aaa729b5df938bb0566e7442be6abf9bfc832c0b5ab1cfcd1746b7dd3',
+  '479a10e7303411aaf5e76a08d857747798cf6a65362fdd75a2808d7f2a585294',
+  '4404a1c0a7658c206b49d6daa64e4f7c1c0bf8ffa905ce19a4015312c823d599',
+  'f1004fc0fafec1669c5bd4822cf27925d64e861b0bb74301a033a431becccc10',
+  'f8de414f4822707675dbe0fca150ad0dd917202579bacd8432a6115c4a218a28',QUALIFIED_STARTUP_SOURCES['qualified-startup.py']]);
+const replicaObservationProducers=new Set([CAPTURE_RETIREMENT_PRODUCER,...CAPTURE_REAPING_PRODUCERS,QUALIFIED_STARTUP_SOURCES['qualified-startup.py'],'9a30fd20d3a8321d763abba55dfc9ba55818d27984b1aa0337f3a17c0607554b','0a45ca346ec848ec8b17a0f1dcab43314ae344b12b5f8a0144f518d05144f3f5','3c433ce80cf48a2988f2fac3818429174b1bcedbdc78bbcc01bee75e3a9479af']);
 const sameSchemaSourceFamilies=[...retainedTargetReleases.map(row=>row.sources),...parkedReleases.map(([family])=>family),SAME_SCHEMA60_STARTUP_SOURCES,RETIRED_RECAPTURE_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,DEFERRED_CAPTURE_STARTUP_SOURCES,COMPLETE_CAPTURE_STARTUP_SOURCES];
+// A new operator must be distinguishable even from historical and test-only
+// producers that never qualified a retained target release.
+const earlierRunners=new Set([...replicaObservationProducers, WARM_ANTECEDENT_SOURCES['qualified-startup.py'],
+  ...sameSchemaSourceFamilies.filter(Boolean).map(family=>family['qualified-startup.py'])]);
+export function checkNewStartupSources(sources){
+  const keys=Object.keys(RETAINED_2_36_5_STARTUP_SOURCES).sort();
+  if(!same(Object.keys(sources??{}).sort(),keys)||new Set(Object.values(sources)).size!==keys.length
+    || Object.values(sources).some(d=>!hash.safeParse(d).success||d==='0'.repeat(64))
+    || earlierRunners.has(sources['qualified-startup.py']))
+    throw Error('retained-service-producer-invalid');
+}
+const reviewedUpgrade=retainedServiceUpgrade.sources;
+if(reviewedUpgrade!==undefined){
+  checkNewStartupSources(reviewedUpgrade);
+  Object.freeze(reviewedUpgrade);
+  retainedTargetReleases.push(retainedServiceUpgrade);
+  sameSchemaSourceFamilies.push(reviewedUpgrade);
+}
+const retainedTargetRelease=sources=>retainedTargetReleases.find(row=>same(sources,row.sources));
 const sameSchemaSources=sources=>sameSchemaSourceFamilies.some(v=>v!==null&&same(sources,v));
 export const SAME_SCHEMA60_STARTUP_HELPERS=Object.freeze({"install.py":"b4cf0ee98ebb80723dba69425f55409adecf7f3d7427d42b53c037251f4b6200","recovery.py":"b4c59da8ee92a1ddf2bbaef4139635494123eab2b299e7e6ea5e627629652ee4","operator_rehearsal.py":"081d4f928b6800ff05dd5a0dbfc3416031425a0c892c5186d994533ca42b1b21","app_dependencies.py":"e7f2617ed8d05b7d83da62e857822b737ff3a1c47b6704af5d3e1783e043b290","codex_log_retention.py":"bc6b09a2b99a9667c9c8fac63f2665362aa3e14b8db10d6be12652250ae2a1f4","workspace_key.py":"e97ae151ff8208c6831e93ef3281e1b1dbff99f4eea4679aa7f6a8ed06c412d2","verify-session-bindings.mjs":"1d51c2af378f27f21c9580a367779ab9192c159c600f02938d780a5de467c5c0","hosted_retained_configuration.py":"a65dff849aa242a0c8eeb51f86ad2cd1cf36a62229169e0197947492d372f55e","local-retained-configuration.mjs":"ec8c0caefbd7bd14cd032755c1351d332dcc00fdd4c1454264678945e1353b56","hosted_retained_catalog.py":"59b33ec350f640d2b8fe2d493e22756f557910ebf2a8cccd107998c9314b9328","hosted-retained-catalog.mjs":"431d5f2741e46a8b2258b6eab22786d369d570c6ec5824434ef0dd2dd4b5f1db"});
 export const HISTORICAL_SCHEMA60_HELPERS=Object.freeze({...SAME_SCHEMA60_STARTUP_HELPERS,
@@ -311,13 +357,6 @@ export function reviewedStartupSources(producer){
 }
 // Exact source capability only; it grants no candidate or runtime acceptance.
 const retiredRecaptureProducers=new Set([RETIRED_RECAPTURE_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,DEFERRED_CAPTURE_STARTUP_SOURCES,COMPLETE_CAPTURE_STARTUP_SOURCES].map(family=>family['qualified-startup.py']));
-const CAPTURE_RETIREMENT_PRODUCER='bf65b3f46cdabb5272c7bc2a6824fd242b46d761255f2633887a6f9b61b3fd58';
-const CAPTURE_REAPING_PRODUCER='7ca0aa07ead0d6d6672352a59a520cd93e42295993cd36064994bfb701cfe6eb';
-const CAPTURE_REAPING_PRODUCERS=new Set([CAPTURE_REAPING_PRODUCER,'352ce2f79419c0722e902a15df639a04b7854d87d3bab6ed7d79484148da6db9','4e1f6d0aaa729b5df938bb0566e7442be6abf9bfc832c0b5ab1cfcd1746b7dd3',
-  '479a10e7303411aaf5e76a08d857747798cf6a65362fdd75a2808d7f2a585294',
-  '4404a1c0a7658c206b49d6daa64e4f7c1c0bf8ffa905ce19a4015312c823d599',
-  'f1004fc0fafec1669c5bd4822cf27925d64e861b0bb74301a033a431becccc10',
-  'f8de414f4822707675dbe0fca150ad0dd917202579bacd8432a6115c4a218a28',QUALIFIED_STARTUP_SOURCES['qualified-startup.py']]);
 export const STARTUP_SCENARIOS=Object.freeze(['target-first-start','target-restart','pristine-prior-restoration']);
 export const STARTUP_BARRIER_FILES=Object.freeze(['gateway.js','http.js','runtime.js','software-updates.js','store.js','update-maintenance.js','update-native-idle.js','update-native-startup.js'].map(n=>'dist/service/apps/service/'+n));
 const HELPERS=['install.py','recovery.py','operator_rehearsal.py','app_dependencies.py','codex_log_retention.py','workspace_key.py','verify-session-bindings.mjs'];
@@ -650,6 +689,10 @@ function verifyRetainedProjection(v,request,sources,antecedentOnly){
     &&v.workerIdentity.controlGroup==='/system.slice/nova-qa-qualified-'+v.qualificationOperationId+'.service','startup-proof-original-worker-identity-required');
   const binding=startupQualificationBindingSchema.parse(v.qualificationBinding);
   const release=retainedTargetRelease(sources);
+  // A historical family (including a generic same-schema runner) cannot
+  // qualify a service successor, even if the supplied labels look right.
+  if(requiresServiceUpgrade(binding.targets))
+    need(release===retainedServiceUpgrade,'reviewed-retained-service-producer-required');
   if(release){
     need(request.producer.sha256===release.sources['qualified-startup.py']
       &&binding.prior.version===release.prior
@@ -672,7 +715,7 @@ function verifyRetainedProjection(v,request,sources,antecedentOnly){
     &&v.scenarios.every(x=>x.candidateId===(x.scenario==='pristine-prior-restoration'?binding.prior.candidateId:binding.targets.private.candidateId)
       &&Number.isSafeInteger(x.startedAtSeconds)&&Number.isSafeInteger(x.closedAtSeconds)&&x.closedAtSeconds>=x.startedAtSeconds
       &&x.closedAtSeconds-x.startedAtSeconds<=3600),'startup-retained-scenarios-incomplete');
-  if([CAPTURE_RETIREMENT_PRODUCER,...CAPTURE_REAPING_PRODUCERS,QUALIFIED_STARTUP_SOURCES['qualified-startup.py'],'9a30fd20d3a8321d763abba55dfc9ba55818d27984b1aa0337f3a17c0607554b','0a45ca346ec848ec8b17a0f1dcab43314ae344b12b5f8a0144f518d05144f3f5','3c433ce80cf48a2988f2fac3818429174b1bcedbdc78bbcc01bee75e3a9479af'].includes(sources['qualified-startup.py'])||binding.sameSchemaQualification){
+  if(replicaObservationProducers.has(sources['qualified-startup.py'])||binding.sameSchemaQualification){
     const ack=z.object({ordinaryAcknowledgements:z.number().int().min(0).max(1_000_000),
       authenticatedStartSeconds:z.number().int().positive(),retentionDays:z.literal(30)}).strict();
     const original=z.object({mode:z.enum(['unchanged-original-record','same-filesystem-original-equality']),changedFields:z.tuple([])}).strict();
@@ -823,6 +866,8 @@ function verifyRetainedProjection(v,request,sources,antecedentOnly){
 export function assertStartupQualifiedCandidate(proof,{operation,prior,candidates,artifacts,helpers,dependencyGraphSha256,applicationDependencies=null},sources=undefined){
   verifyStartupRetainedProjection(proof,proof.request,sources);
   const b=proof.qualificationBinding;
+  if(operation.version===retainedServiceUpgrade.version||requiresServiceUpgrade(b.targets))
+    checkRetainedServicePair(prior.manifest,b.targets);
   need(operation.agentVersion==='2026.9.8'&&operation.priorAgentVersion==='2026.9.8'
     &&operation.priorCandidateId===prior.id&&b.prior.candidateId===prior.id&&b.prior.version===prior.manifest.version
     &&operation.workspaceEpoch===b.workspaceEpoch&&same(operation.sourceCommits,b.sourceCommits)

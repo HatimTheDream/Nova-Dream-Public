@@ -1,3 +1,4 @@
+import { motionPreference } from '../../interaction-feedback';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { advanceHubActor, actorSeed, createHubActor, hubConversation, hubWalkSpeed, meetingDestinations, officeAnchor, sendHubActor, type HubActor } from '../../../../../packages/domain/hub-actors';
 import { buildHubNavigation } from '../../../../../packages/domain/hub-navigation';
@@ -22,7 +23,7 @@ export function HubPopulation({layout,roster,scale,selected,stale,pick,meeting,i
   },[roster.map(a=>a.id).join(','),grid]);
   useEffect(()=>{
     let frame=0,previous=performance.now(),lastPaint=0,time=0;holds.current.clear();breaks.current.clear();
-    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+    const reduced=motionPreference();
     const route=(id:string,target:{x:number;y:number},intent:HubActor['intent'],facing:HubActor['facing'],seated=false)=>{holds.current.delete(id);const a=actors.current.get(id);if(a)actors.current.set(id,sendHubActor(a,grid,target,intent,facing,seated));};
     const home=(id:string)=>{const point=officeAnchor(layout,id);if(point){route(id,point,'office','N',true);breaks.current.set(id,time+25+actorSeed(id)*45);}};
     const tick=(now:number)=>{

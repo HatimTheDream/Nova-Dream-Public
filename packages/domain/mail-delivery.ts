@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { checkedTimeSchema } from './mail-time.js';
 import { accountIdSchema } from './account-id.js';
 import type { Provider } from './accounts.js';
 
@@ -29,7 +30,7 @@ export const mailFileReadSchema = z.object({epoch:z.uuid(),id:z.uuid(),sha256:z.
 export type MailFile = {id:string;epoch:string;file:Omit<MailAttachment,'base64'> & {base64?:string};previewMimeType?:'image/png'|'image/jpeg'|'image/webp'};
 export const mailDeliveryPrepareSchema = identity.extend({ accountId: accountIdSchema, generation: z.uuid(), writerId: z.uuid(), mode: z.enum(['draft','send']), message: mailDeliveryMessageSchema, files:z.array(mailFileReferenceSchema).max(20).optional(), previous:mailDeliveryPreviousSchema.optional(), preserveDraft:z.object({body:z.boolean(),attachments:z.literal(true)}).strict().optional() }).strict().refine(input=>!input.preserveDraft||!!input.previous,'Open the existing provider draft before preserving its content.');
 export const mailDeliveryOpenSchema = identity.extend({accountId:accountIdSchema,generation:z.uuid(),writerId:z.uuid(),source:z.object({messageId:z.string().min(1).max(2000),threadId:z.string().min(1).max(2000)}).strict()}).strict();
-export const mailDeliveryConfirmSchema = identity.extend({ operationId: z.uuid(), expectedRevision: z.number().int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/), decision: z.enum(['confirm','cancel']) }).strict();
+export const mailDeliveryConfirmSchema = identity.extend({ operationId: z.uuid(), expectedRevision: z.number().int().positive(), digest: z.string().regex(/^[a-f0-9]{64}$/), decision: z.enum(['confirm','cancel']), calendar: checkedTimeSchema.optional() }).strict();
 export const mailDeliveryReadSchema = z.object({ epoch: z.uuid(), operationId: z.uuid() }).strict();
 export const mailDeliveryFileSchema = mailDeliveryReadSchema.extend({ digest:z.string().regex(/^[a-f0-9]{64}$/), index:z.number().int().min(0).max(19), sha256:z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 export type MailDeliveryFile = z.infer<typeof mailDeliveryFileSchema> & {file:MailDeliveryMessage['attachments'][number];previewMimeType?:'image/png'|'image/jpeg'|'image/webp'};

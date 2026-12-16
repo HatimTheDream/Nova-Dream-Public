@@ -5,6 +5,8 @@ import { canonicalBrowser } from './release-delivery-browser-primitives.mjs';
 
 import { verifyDocumentIdentity } from './release-delivery-browser-checks.mjs';
 import { RECOVERY_CHECKS, RECOVERY_GAPS } from './release-delivery-postinstall-browser-worker.mjs';
+import { DEADLINE_BRANCH as ORDINARY_BRANCH, deadlineTerminal as ordinaryTerminal }
+  from './release-delivery-browser-deadline.mjs';
 import { verifyPostinstallAdmission } from './release-postinstall-admission.mjs';
 
 export const DEADLINE_SCOPE = 'current-installed-browser-deadline-recovery';
@@ -78,6 +80,14 @@ export function verifyDeadlineHistory(profile, operation, input, output, authori
   const original = json(input.original);
   const request = json(authority.request);
   const { admission, ...planned } = request;
+  const ordinary = request.operatorSources?.private?.branch === ORDINARY_BRANCH;
+  const branch = ordinary ? ORDINARY_BRANCH : DEADLINE_BRANCH;
+  if (ordinary) {
+    need(authority.snapshot.previousGrantSha256 === null
+      && original.binding.fullTarget?.version === '2.36.5'
+      && original.binding.fullTarget?.buildVersion === '1.0.446'
+      && original.binding.options.timeoutMs === 2700000, 'deadline-ordinary-history-changed');
+  }
   need(previous.acceptanceScope === DEADLINE_SCOPE && authority.acceptanceScope === DEADLINE_SCOPE
     && previous.originalTransitionCoverage === 'unverified' && same(previous.transitionCoverageGaps, RECOVERY_GAPS)
     && previous.mailActivityPolicy === 'blocked' && previous.mailFunctionalityCoverage === 'unverified'
@@ -91,7 +101,7 @@ export function verifyDeadlineHistory(profile, operation, input, output, authori
   need(request.kind === 'nova-postinstall-browser-recovery-request' && request.format === 1
     && !Object.hasOwn(request, 'correction') && same(Object.keys(request.failure).sort(), ['observation','response','review'])
     && same(authority.plan, admission.plan) && same(authority.operator.sources, request.operatorSources)
-    && ['private', 'public'].every(side => request.operatorSources[side].branch === DEADLINE_BRANCH)
+    && ['private', 'public'].every(side => request.operatorSources[side].branch === branch)
     && request.sessionId === authority.sessionId && request.sessionId === output.sessionId
     && request.durationMs === authority.deadlineAtMs - authority.startedAtMs && request.durationMs === 1200000
     && readiness.kind === 'nova-postinstall-browser-readiness' && readiness.hostWrites === false
@@ -122,7 +132,9 @@ export function verifyDeadlineHistory(profile, operation, input, output, authori
     && same(input.fullTarget, original.binding.fullTarget)
     && input.fullTarget.candidateId === operation.candidateId && input.fullTarget.version === operation.version
     && input.fullTarget.buildVersion === operation.buildVersion, 'deadline-history-installed-target-changed');
-  const terminal = deadlineTerminal(request, input, original, json(input.prepared));
+  const terminal = ordinary
+    ? ordinaryTerminal(request, input, original, json(input.prepared))
+    : deadlineTerminal(request, input, original, json(input.prepared));
   // Both observations and the first check use the host clock. Apply the
   // producer's original readiness limits only across the two machine clocks.
   need(Number.isSafeInteger(readiness.observedAtMs) && terminal.observedAtMs <= readiness.observedAtMs

@@ -1,3 +1,5 @@
+import {checkRetainedServicePair,RETAINED_2_36_5_STARTUP_SOURCES as serviceDonor} from '../scripts/release-delivery-startup-retained.mjs';
+import {retainedReleases} from './retained-transitions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join,dirname} from 'node:path';
@@ -6,7 +8,7 @@ import {sha256,qualifyApplicationPackage,planRelease} from '../scripts/release-p
 import {buildFullCoordinatorDescriptor} from '../scripts/release-delivery-full-coordinator.mjs';
 import {coordinatorFixture,now as coordinatorNow} from '../support/full-coordinator-fixture.mjs';
 import {startupCommandFixture,HOME_CAPTURE_ROLES} from '../support/startup-command-fixture.mjs';
-import {startupRetainedRequest,verifyStartupRetainedProjection,assertStartupQualifiedCandidate,createStartupRetainedCollector,buildStartupRetainedProgram,QUALIFIED_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_HELPERS,HISTORICAL_SCHEMA60_HELPERS,RETIRED_RECAPTURE_STARTUP_SOURCES,RETAINED_TARGET_STARTUP_SOURCES,RETAINED_233_STARTUP_SOURCES,RETAINED_235_STARTUP_SOURCES,RETAINED_2_35_1_STARTUP_SOURCES,RETAINED_2_35_4_STARTUP_SOURCES,RETAINED_2_36_1_STARTUP_SOURCES,RETAINED_2_36_2_STARTUP_SOURCES,RETAINED_2_36_3_STARTUP_SOURCES,RETAINED_2_36_4_STARTUP_SOURCES,RETAINED_2_36_5_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS} from '../scripts/release-delivery-startup-retained.mjs';
+import {startupRetainedRequest,verifyStartupRetainedProjection,assertStartupQualifiedCandidate,createStartupRetainedCollector,buildStartupRetainedProgram,QUALIFIED_STARTUP_SOURCES,REHEARSAL_SCHEMA60_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_HELPERS,HISTORICAL_SCHEMA60_HELPERS,RETIRED_RECAPTURE_STARTUP_SOURCES,RETAINED_TARGET_STARTUP_SOURCES,RETAINED_BINDINGS_STARTUP_HELPERS} from '../scripts/release-delivery-startup-retained.mjs';
 import {createMaintainedDependencyTransport,dependencyTransportSchema,DEPENDENCY_PARSER_SHA} from '../scripts/release-delivery-dependency-transport.mjs';
 import {createDependencyPairProducer} from '../scripts/release-delivery-dependencies.mjs';
 import {createFullBundleAdapter} from '../scripts/release-delivery-full.mjs';
@@ -469,19 +471,7 @@ test('fresh capture qualification selects one normal generation and binds its co
 });
 
 
-const retainedReleases = [
-  [RETAINED_TARGET_STARTUP_SOURCES, '2.28.50', '2.29.0', '1.0.424'],
-  [RETAINED_233_STARTUP_SOURCES, '2.29.0', '2.33.0', '1.0.431'],
-  [RETAINED_235_STARTUP_SOURCES, '2.29.0', '2.35.0', '1.0.433'],
-  [RETAINED_2_35_1_STARTUP_SOURCES, '2.29.0', '2.35.1', '1.0.434'],
-  [RETAINED_2_35_4_STARTUP_SOURCES, '2.29.0', '2.35.4', '1.0.437'],
-  [RETAINED_2_36_1_STARTUP_SOURCES, '2.29.0', '2.36.1', '1.0.442'],
-  [RETAINED_2_36_2_STARTUP_SOURCES, '2.29.0', '2.36.2', '1.0.443'],
-  [RETAINED_2_36_3_STARTUP_SOURCES, '2.29.0', '2.36.3', '1.0.444'],
-  [RETAINED_2_36_4_STARTUP_SOURCES, '2.29.0', '2.36.4', '1.0.445'],
-  [RETAINED_2_36_5_STARTUP_SOURCES, '2.36.4', '2.36.5', '1.0.446'],
-];
-for (const [sources, prior, version, buildVersion] of retainedReleases) {
+for (const {sources, prior:{version:prior}, version, buildVersion} of retainedReleases) {
   test('a retained target selects its exact source family for ' + version, () => {
     const producer = {path: '/qualification/qualified-startup.py', sha256: sources['qualified-startup.py']};
     const options = {format: 1, parent: {path: '/qualification/evidence/parent-verified.json', sha256: '1'.repeat(64)}, producer};
@@ -515,8 +505,8 @@ for (const [sources, prior, version, buildVersion] of retainedReleases) {
       b => b.targets.public.version = prior,
       b => b.targets.private.buildVersion = '1.0.0',
       b => b.targets.public.buildVersion = '1.0.0',
-      ...retainedReleases.filter(([, , other]) => other !== version)
-        .map(([, , other, build]) => b => {
+      ...retainedReleases.filter(row => row.version !== version)
+        .map(({version:other, buildVersion:build}) => b => {
           for (const target of Object.values(b.targets)) Object.assign(target, {version: other, buildVersion: build});
         }),
       b => {
@@ -529,7 +519,29 @@ for (const [sources, prior, version, buildVersion] of retainedReleases) {
     ]) {
       const crossed = structuredClone(proof);
       change(crossed.qualificationBinding);
-      assert.throws(() => verifyStartupRetainedProjection(crossed, crossed.request), /retained-target-release-binding-changed/);
+      const wrongFamily=version!=='2.42.0' && Object.values(crossed.qualificationBinding.targets).some(t=>t.version==='2.42.0');
+      assert.throws(() => verifyStartupRetainedProjection(crossed, crossed.request), wrongFamily
+        ? /reviewed-retained-service-producer-required/ : /retained-target-release-binding-changed/);
     }
   });
 }
+
+
+test('4.1 rejects a relabelled donor even if its original sources were reviewed', t=>{
+  const {proof}=startupCommandFixture(t,{sources:serviceDonor,sameSchema60:true});
+  proof.qualificationBinding.prior.version='2.36.5';
+  for(const target of Object.values(proof.qualificationBinding.targets))
+    Object.assign(target,{version:'2.42.0',buildVersion:'1.0.480'});
+  const prior={version:'2.36.5',buildVersion:'1.0.446'}, targets=proof.qualificationBinding.targets;
+  checkRetainedServicePair(prior,targets);
+  assert.throws(()=>verifyStartupRetainedProjection(proof,proof.request),/reviewed-retained-service-producer-required/);
+  for(const wrong of [{version:'2.36.3',buildVersion:'1.0.444'},{version:'2.36.4',buildVersion:'1.0.445'},{...prior,version:'2.29.0'},{...prior,buildVersion:'1.0.443'},{version:prior.version}]){
+    assert.throws(()=>checkRetainedServicePair(wrong,targets),/retained-service-version-or-build-changed/);
+  }
+  for(const side of ['private','public'])for(const change of [{version:'2.41.10'},{buildVersion:'1.0.479'}]){
+    const mixed=structuredClone(targets);
+    Object.assign(mixed[side],change);
+    assert.throws(()=>checkRetainedServicePair(prior,mixed),/retained-service-version-or-build-changed/);
+  }
+  assert.throws(()=>checkRetainedServicePair(prior,{private:targets.private}),/retained-service-version-or-build-changed/);
+});

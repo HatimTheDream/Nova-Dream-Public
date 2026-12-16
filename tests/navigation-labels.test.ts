@@ -28,7 +28,7 @@ const { NavigationLabels } = await import('../apps/client/src/NavigationLabels')
 hooks.deregister();
 
 function host() {
-  let cursor = 0, dirty = true, suspended = false, tree: any;
+  let cursor = 0, dirty = true, suspended = false, tree: any, order = 'first';
   const cells: any[] = [], effects: (() => void)[] = [];
   const listeners = new Map<string, Set<(event?: any) => void>>();
   class Button {
@@ -58,7 +58,7 @@ function host() {
   const label = () => tree.props.children[1];
   const flush = () => {
     while (dirty) {
-      dirty = false; cursor = 0; tree = NavigationLabels({ children: createElement('nav'), suspended });
+      dirty = false; cursor = 0; tree = NavigationLabels({ children: createElement('nav'), suspended, order });
       if (label()) label().props.ref.current = {
         getBoundingClientRect: () => ({ left: label().props.style.left - 50, right: label().props.style.left + 50, top: label().props.style.top - 30, bottom: label().props.style.top }),
       };
@@ -68,6 +68,7 @@ function host() {
   flush();
   return {
     button, doc, label,
+    reorder() { order = 'second'; dirty = true; flush(); },
     suspend(value: boolean) { suspended = value; dirty = true; flush(); },
     focus() { doc.activeElement = button; tree.props.children[0].props.onFocusCapture({ target: button }); flush(); },
     hover() { tree.props.children[0].props.onPointerOver({ target: button, pointerType: 'mouse' }); flush(); },
@@ -88,6 +89,16 @@ test('a focused destination keeps its label attached while the dock reveals it b
     assert.equal(h.label().props.style.left, 322);
     h.button.left = 200; h.emit('resize');
     assert.equal(h.label().props.style.left, 222);
+  } finally { h.close(); }
+});
+
+test('keyboard reordering reanchors the focused label without requiring a scroll event', () => {
+  const h = host();
+  try {
+    h.focus();
+    h.button.top = 240;
+    h.reorder();
+    assert.equal(h.label().props.style.top, 230);
   } finally { h.close(); }
 });
 

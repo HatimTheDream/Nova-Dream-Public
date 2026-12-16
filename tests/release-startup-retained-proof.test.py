@@ -117,6 +117,61 @@ class RetainedTargetBinding(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
                 subject.retained_target_release(sources, binding, prior, donor)
 
+
+    def test_service_pair_requires_the_actual_previous_release_and_its_closed_parent(self):
+        prior = {'version': '2.36.5', 'buildVersion': '1.0.446'}
+        target = {'version': '2.42.0', 'buildVersion': '1.0.480'}
+        targets = {side: dict(target) for side in ('private', 'public')}
+        donor = {'adapterSha256': subject.RETAINED_2_36_5_SOURCES['qualified-startup.py'],
+                 'purpose': 'qualified-retained-target-release-2.36.5'}
+        subject.check_retained_service_pair(prior, targets, donor)
+        for edit in (
+            lambda p,t,d: p.update(version='2.29.0', buildVersion='1.0.424'),
+            lambda p,t,d: p.update(version='2.36.3', buildVersion='1.0.444'),
+            lambda p,t,d: p.update(version='2.36.4', buildVersion='1.0.445'),
+            lambda p,t,d: d.update(adapterSha256=subject.RETAINED_2_36_4_SOURCES['qualified-startup.py']),
+            lambda p,t,d: p.update(buildVersion='1.0.443'),
+            lambda p,t,d: p.pop('version'),
+            lambda p,t,d: t.pop('public'),
+            lambda p,t,d: t['private'].update(version='2.41.10'),
+            lambda p,t,d: t['public'].update(buildVersion='1.0.479'),
+            lambda p,t,d: d.update(adapterSha256=subject.RETAINED_TARGET_PRODUCER),
+            lambda p,t,d: d.update(purpose='qualified-retained-target-release-2.29.0'),
+            lambda p,t,d: d.pop('purpose'),
+        ):
+            args = copy.deepcopy((prior, targets, donor))
+            edit(*args)
+            with self.assertRaisesRegex(RuntimeError, 'retained-service-version-build-or-donor'):
+                subject.check_retained_service_pair(*args)
+
+        binding = {'prior': {'version': prior['version']}, 'targets': targets}
+        with self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+            subject.retained_target_release(subject.RETAINED_2_36_5_SOURCES, binding, prior, donor)
+        # Only this in-memory unit test supplies synthetic source hashes. No
+        # producer is run and no proof or receipt is generated.
+        family = {name: subject.sha(('sample-' + name).encode()) for name in subject.SOURCES}
+        rule = dict(subject.RETAINED_SERVICE_UPGRADE, sources=family)
+        with patch.dict(subject.RETAINED_TARGET_RELEASES), patch.object(subject,'RETAINED_SERVICE_UPGRADE',rule):
+            subject.register_service_upgrade(rule, subject.RETAINED_TARGET_RELEASES)
+            self.assertEqual(subject.retained_target_release(family,binding,prior,donor),target['version'])
+            for key in family:
+                with self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+                    subject.retained_target_release({**family,key:'e'*64},binding,prior,donor)
+            with self.assertRaisesRegex(RuntimeError, 'retained-service-version-build-or-donor'):
+                subject.retained_target_release(family,binding,prior,{**donor,'adapterSha256':subject.RETAINED_TARGET_PRODUCER})
+        self.assertNotIn(family['qualified-startup.py'],subject.RETAINED_TARGET_RELEASES)
+
+    def test_incomplete_or_reused_operator_sources_never_register(self):
+        old = subject.RETAINED_2_36_5_SOURCES
+        before = dict(subject.RETAINED_TARGET_RELEASES)
+        subject.register_service_upgrade({},before)
+        reused = ({**old,'qualified-startup.py':runner} for runner in subject.EARLIER_STARTUP_RUNNERS)
+        for bad in (None, *reused, old, {**old,'qualified-startup.py':'0'*64}, {**old,'extra':'1'*64},
+                    {k:v for k,v in old.items() if k!='contracts.py'}):
+            with self.assertRaisesRegex(RuntimeError,'retained-service-producer-invalid'):
+                subject.register_service_upgrade({'sources':bad},before)
+        self.assertEqual(before,subject.RETAINED_TARGET_RELEASES)
+
     def test_retained_producers_cannot_swap_targets(self):
         families = [self.args(), *(self.successor(patch) for patch in self.successors)]
         for current in families:

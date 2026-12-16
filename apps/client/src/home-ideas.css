@@ -124,8 +124,13 @@
 .home-idea-dialog .home-idea-description { margin-bottom:16px; line-height:1.5; text-wrap:pretty; }
 .home-idea-dialog .home-idea-included { padding-block:12px; }
 .home-idea-dialog .home-idea-scope { padding-block:16px; }
-.home-idea-dialog .home-source-picker { gap:2px; max-height:clamp(160px,42dvh,320px); }
+.home-idea-dialog .home-source-picker { grid-template-columns:minmax(0,1fr); gap:2px; max-height:clamp(160px,42dvh,320px); }
 .home-idea-dialog .home-source-choice { padding-block:2px; }
+.home-idea-dialog .home-source-choice label.check-label { align-items:center; }
+.home-idea-dialog .home-source-choice label.check-label small { font-size:13px; }
+.home-idea-dialog .home-source-choice:has(input:checked) { background:var(--selection); border-radius:10px; }
+:root .home-idea-dialog .home-source-choice > button.compact-action { align-self:center; }
+.home-idea-dialog .home-source-choice .home-library-resource-kind { width:30px; height:30px; }
 .home-idea-dialog :is(.home-idea-included,.home-source-picker) label.check-label {
   min-width:0; min-height:44px; margin:0; padding:8px 4px; gap:10px; border-radius:8px;
 }
@@ -151,7 +156,7 @@
 .home-source-choice{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:6px 0}
 .home-source-choice>label{display:flex;align-items:flex-start;gap:12px;flex:1;min-width:0;padding:8px 0;margin:0}.home-source-choice>label>span{min-width:0}
 .home-source-choice>button{flex:0 0 auto;align-self:center}
-@media(max-width:800px){.home-idea-draft{flex-wrap:wrap;gap:10px}.home-source-tools select,.home-source-search input{min-height:44px;font-size:16px}.home-source-tools>label{max-width:210px}.home-source-choice{flex-wrap:wrap}.home-source-choice>label{flex-basis:100%}.home-source-choice>button{margin-left:30px}.home-idea-dialog input,.home-idea-dialog select,.home-idea-dialog textarea{font-size:16px}}
+@media(max-width:800px){.home-idea-draft{flex-wrap:wrap;gap:10px}.home-source-tools select,.home-source-search input{min-height:44px;font-size:16px}.home-source-tools>label{max-width:210px}.home-idea-dialog input,.home-idea-dialog select,.home-idea-dialog textarea{font-size:16px}}
 @media(pointer:coarse){.home-source-tools select,.home-source-choice>label{min-height:44px}.home-source-search input{min-height:44px;font-size:16px}}
 @container nova-home (max-width:320px) {
  .home-ideas-viewhead { gap:6px; }

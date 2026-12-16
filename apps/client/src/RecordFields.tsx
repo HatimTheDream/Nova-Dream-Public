@@ -1,7 +1,9 @@
+import { SkillLabel } from './WorkspaceSkills';
 import { ProjectOptions } from './ProjectOptions';
 import { ContactOrganizations } from './ContactOrganizations';
 import { ContentTiming } from './ContentTiming';
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { roles } from './team-chart';
 import { X } from './icons';
 import type { Snapshot } from '../../../packages/domain/contracts';
 import { contactSchema, contentStages, type AgentDesign, type Assignment, type Contact, type Content, type PersonalProfile, type RecordKind, type RecordValue } from '../../../packages/domain/workspace-records';
@@ -12,6 +14,14 @@ import { agentModules, type AgentAccess } from '../../../packages/domain/agent-c
 
 function Field({ label, value, change, max = 240, rows, type = 'text', required = false }: { label: string; value: string; change: (value: string) => void; max?: number; rows?: number; type?: string; required?: boolean }) {
   return <label>{label}{rows ? <textarea rows={rows} maxLength={max} value={value} onChange={e => change(e.target.value)} required={required}/> : <input type={type} maxLength={max} value={value} onChange={e => change(e.target.value)} required={required}/>}</label>;
+}
+
+function AgentPosition({ value, change }: { value: string; change: (value: string) => void }) {
+  const list = useId();
+  return <label>Position
+    <input list={list} maxLength={240} required value={value} onChange={event => change(event.target.value)}/>
+    <datalist id={list}>{roles.map(role => <option key={role.id} value={role.title}/>)}</datalist>
+  </label>;
 }
 
 const appModules = agentModules.filter(module => module !== 'computer' && module !== 'browser');
@@ -36,7 +46,7 @@ export function AgentAccessFields({ value, change }: { value: AgentAccess; chang
     change(next);
   }
   return <fieldset className="agent-access-fields">
-    <legend>Workspace capabilities</legend>
+    <legend>Workspace Skills</legend>
     <p className="metadata">After saving, added access applies to new assignments. Removing access also restricts work in progress. Direct chats stay read-only.</p>
     <details className="record-optional">
       <summary>{additions.length ? 'Review all app access' : 'All app modules set to Read & edit'}</summary>
@@ -47,10 +57,10 @@ export function AgentAccessFields({ value, change }: { value: AgentAccess; chang
         <button type="button" onClick={event => stageAppAccess(event.currentTarget)}>Set all app modules</button>
       </>}
     </details>
-    <div className="record-field-grid">
-      {agentModules.map(module => <label key={module}>{moduleName(module)}
+    <div className="assigned-skills">
+      {agentModules.map(module => <label key={module}><SkillLabel id={module}/>
         <select aria-label={`${module} capability`} value={value[module] ?? 'none'} onChange={event => setModule(module, event.target.value)}>
-          <option value="none">No access</option><option value="read">Read</option><option value="edit">Read &amp; edit</option>
+          <option value="none">Off</option><option value="read">Read Only</option><option value="edit">Read &amp; Edit</option>
         </select>
         {module === 'home' && <small className="metadata">Widget changes need Read &amp; edit for both Home and Settings.</small>}
         {module === 'settings' && <small className="metadata">Appearance, time zone and navigation also need at least Read access to Home.</small>}
@@ -81,7 +91,7 @@ export function RecordFields({ kind, value, change, snapshot, agentStep, profile
   }
   if (kind === 'agent') {
     const v = value as AgentDesign; const set = (patch: Partial<AgentDesign>) => change({ ...v, ...patch });
-    return <>{(!agentStep || agentStep === 'identity') && <><div className="record-field-grid"><Field label="Name" value={v.name} change={name => set({ name })} required/><Field label="Position" value={v.position} change={position => set({ position })} required/></div><Field label="Purpose" rows={3} max={10000} value={v.purpose} change={purpose => set({ purpose })}/></>}{(!agentStep || agentStep === 'appearance') && <PortraitPicker {...appearanceControls} name={v.name} value={v.appearance} change={appearance => set({ appearance })}/>} {(!agentStep || agentStep === 'work') && <><Field label="Instructions" rows={5} max={20000} value={v.instructions} change={instructions => set({ instructions })}/><details className="record-optional"><summary>Knowledge, Limits &amp; Review</summary><Field label="Supplied knowledge" rows={4} max={20000} value={v.knowledge} change={knowledge => set({ knowledge })}/><Field label="Limits" rows={3} max={10000} value={v.nonGoals} change={nonGoals => set({ nonGoals })}/><Field label="Review criteria" rows={3} max={10000} value={v.reviewCriteria} change={reviewCriteria => set({ reviewCriteria })}/><p className="metadata">Assignments use this saved design and its selected capabilities.</p></details></>}</>;
+    return <>{(!agentStep || agentStep === 'identity') && <><div className="record-field-grid"><Field label="Name" value={v.name} change={name => set({ name })} required/><AgentPosition value={v.position} change={position => set({ position })}/></div><Field label="Purpose" rows={3} max={10000} value={v.purpose} change={purpose => set({ purpose })}/></>}{(!agentStep || agentStep === 'appearance') && <PortraitPicker {...appearanceControls} name={v.name} value={v.appearance} change={appearance => set({ appearance })}/>} {(!agentStep || agentStep === 'work') && <><Field label="Instructions" rows={5} max={20000} value={v.instructions} change={instructions => set({ instructions })}/><details className="record-optional"><summary>Knowledge, Limits &amp; Review</summary><Field label="Supplied knowledge" rows={4} max={20000} value={v.knowledge} change={knowledge => set({ knowledge })}/><Field label="Limits" rows={3} max={10000} value={v.nonGoals} change={nonGoals => set({ nonGoals })}/><Field label="Review criteria" rows={3} max={10000} value={v.reviewCriteria} change={reviewCriteria => set({ reviewCriteria })}/><p className="metadata">Assignments use this saved design and its selected capabilities.</p></details></>}</>;
   }
   const v = value as PersonalProfile; const set = (patch: Partial<PersonalProfile>) => change({ ...v, ...patch });
   if (profileSection) return <>

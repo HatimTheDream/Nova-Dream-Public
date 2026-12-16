@@ -1,0 +1,57 @@
+.dreamclaw-module section.dc-mail-delivery {
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-secondary);
+  line-height: 1.48;
+}
+.dreamclaw-module section.dc-mail-delivery > strong { font-size: var(--text-body); }
+.dreamclaw-module section.dc-mail-delivery details pre { font-family: inherit; font-size: var(--text-body); }
+.dreamclaw-module .dc-mail-delivery-actions .mail-review-target {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  line-height: 1.5;
+}
+.dreamclaw-module .mail-review-target div { color: var(--muted); }
+:root .dreamclaw-module section.dc-mail-delivery .dc-mail-delivery-actions button.dc-mail-delivery-confirm:enabled {
+  background: #ffc64d; color: #382400; border-color: #ffc64d; box-shadow: 0 2px #be8017;
+}
+.dreamclaw-module section.dc-mail-delivery .dc-mail-delivery-confirm:disabled { cursor: not-allowed; }
+.dc-mail-delivery-actions .mail-time {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container: mail-time / inline-size;
+}
+.dc-mail-delivery-actions .mail-time + button:disabled { cursor: not-allowed; }
+.mail-time-editor {
+  padding: 12px;
+  margin: 4px 0 8px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-secondary);
+}
+.mail-time-editor p { margin: 5px 0; line-height: 1.45; }
+.mail-time-editor fieldset {
+  border: 0; padding: 0; margin: 10px 0; display: grid; gap: 8px; min-width: 0;
+  grid-template-columns: minmax(0,1.3fr) repeat(2, minmax(0,1fr));
+}
+.mail-time-editor fieldset legend { margin-bottom: 6px; color: var(--muted); }
+.mail-time-editor label { min-width: 0; font-weight: 560; display: grid; gap: 3px; }
+:root .mail-time .mail-time-editor input {
+  min-width: 0; width: 100%; border-radius: 10px; padding: 4px 8px; color: var(--text);
+  border: 1px solid var(--control); background: var(--surface); font-size: 16px; min-height: 44px;
+}
+:root .dc-mail-delivery .mail-time button { min-height: 44px; white-space: normal; min-width: 0; }
+.mail-time-result { background: var(--soft-gold); padding: 10px; border-radius: 12px; margin-top: 12px; }
+.mail-time-result[data-clear=true] { background: color-mix(in srgb,#37b495 13%,var(--surface)); }
+@container mail-time (max-width: 470px) {
+  .mail-time-editor fieldset { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .mail-time-editor fieldset label:first-of-type { grid-column: 1/-1; }
+}
+@container mail-time (max-width: 288px) {
+  .mail-time-editor fieldset { grid-template-columns: minmax(0,1fr); }
+}

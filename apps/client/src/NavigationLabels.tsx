@@ -4,10 +4,11 @@ import { createPortal } from 'react-dom';
 type Label = { text: string; left: number; top: number };
 
 /** One label for a navigation surface, outside its scrolling/clipping container. */
-export function NavigationLabels({ children, placement = 'top', suspended = false }: {
+export function NavigationLabels({ children, placement = 'top', suspended = false, order }: {
   children: ReactElement<HTMLAttributes<HTMLElement>>;
   placement?: 'right' | 'top';
   suspended?: boolean;
+  order?: string;
 }) {
   const [label, setLabel] = useState<Label | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
@@ -39,6 +40,13 @@ export function NavigationLabels({ children, placement = 'top', suspended = fals
     const dy = bounds.top < 8 ? 8 - bounds.top : bounds.bottom > window.innerHeight - 8 ? window.innerHeight - 8 - bounds.bottom : 0;
     if (dx || dy) setLabel({ ...label, left: label.left + dx, top: label.top + dy });
   }, [label]);
+  // Keyboard reorders do not necessarily produce a scroll or a new focus event.
+  // Measure the final layout before the parent starts its movement animation.
+  useLayoutEffect(() => {
+    if (!anchor.current) return;
+    if (anchor.current.contains(document.activeElement)) show(anchor.current, true);
+    else hide();
+  }, [order]);
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => { if (suspended) hide(); }, [suspended]);
   useEffect(() => {

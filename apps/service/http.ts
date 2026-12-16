@@ -1,3 +1,4 @@
+import { replyCursor } from './assistant-reply.js';
 import { ServiceDrain, ServiceDrainPendingError } from './service-drain.js';
 import {createFeedSemanticService} from './feed-semantic-service.js';
 import {isFeedSemanticPassivePost,feedSemanticPhoneRouteAllowed} from './feed-semantic-http.js';
@@ -54,6 +55,7 @@ import { CalendarWriteService } from './calendar-write.js';
 import { CalendarGroups } from './calendar-groups.js';
 import {MailFiles} from './mail-files.js';
 import { MailDeliveryService } from './mail-delivery.js';
+import { ReplyLinks } from './reply-links.js';
 import { MailTriageService } from './mail-triage.js';
 import { MailService } from './mail.js';
 import { MailImages, type EmailImageLoader } from './mail-images.js';
@@ -76,9 +78,11 @@ import { HubMeetings } from './hub-meetings.js';
 import { ContentWorkspace } from './content-workspace.js';
 import { exportContentPackage } from './content-package.js';
 import { AgentHub } from './agent-hub.js';
+import { readTeamRoles, saveTeamRoles } from './team-roles.js';
 import { AgentSkills } from './agent-skills.js';
 import { SkillWorkshop } from './skill-workshop.js';
 import { SkillManagement, type SkillManagementTransport } from './skill-management.js';
+import { HostSchedules, type ScheduleManager } from './host-schedules.js';
 import { connectionSchema, assistantRequestSchema } from '../../packages/domain/assistant.js';
 import { z } from 'zod';
 import { ManagedRuntime } from './runtime.js';
@@ -133,9 +137,9 @@ const staleClientCleanup = new Set([
   '/api/accounts/disconnect', '/api/phone/revoke', '/api/assistant/dictation/end',
   '/api/assistant/voice/end', '/api/assistant/sign-in/cancel', '/api/assistant/cancel',
 ]);
-const updateSettlingRoutes = new Set([...staleClientCleanup, '/api/software-update/cancel', '/api/software-update/install', '/api/session', '/api/assistant/dictation/caption', '/api/assistant/dictation/audio', '/workspace/observation', '/workspace/research-progress']);
+const updateSettlingRoutes = new Set([...staleClientCleanup, '/api/software-update/receipt', '/api/software-update/cancel', '/api/software-update/install', '/api/session', '/api/assistant/dictation/caption', '/api/assistant/dictation/audio', '/workspace/observation', '/workspace/research-progress']);
 
-export async function startServer(options: { directory: string; port: number; privateWeb?: PrivateWebOptions; recoveryPreview?: boolean; recoveryHost?: RecoveryHost; nativeBackup?: NativeBackup; emailImageLoader?: EmailImageLoader; keyProtector?: KeyProtector; phonePort?: number; phoneTransport?: PhoneTransport; clientDirectory?: string; frontendDelivery?: FrontendDeliveryOptions; development?: boolean; developmentOrigin?: string; version?: string; buildVersion?: string; schemaVersion?: number; candidateId?: string; updateSocket?: string; updateHostClient?: Pick<UpdateHostClient,'call'>; gateway?: AssistantTransport; providers?: Providers; weatherFetch?: typeof fetch; skillManagementFactory?: () => SkillManagementTransport; accessControlFactory?: () => AccessTransport; responseControlFactory?: () => AccessTransport; approvalReviewFactory?: () => AccessTransport; questionReviewFactory?: () => AccessTransport }) {
+export async function startServer(options: { directory: string; port: number; privateWeb?: PrivateWebOptions; recoveryPreview?: boolean; recoveryHost?: RecoveryHost; nativeBackup?: NativeBackup; emailImageLoader?: EmailImageLoader; keyProtector?: KeyProtector; phonePort?: number; phoneTransport?: PhoneTransport; clientDirectory?: string; frontendDelivery?: FrontendDeliveryOptions; development?: boolean; developmentOrigin?: string; version?: string; buildVersion?: string; schemaVersion?: number; candidateId?: string; updateSocket?: string; updateHostClient?: Pick<UpdateHostClient,'call'>; gateway?: AssistantTransport; providers?: Providers; weatherFetch?: typeof fetch; scheduleManagerFactory?: () => ScheduleManager; skillManagementFactory?: () => SkillManagementTransport; accessControlFactory?: () => AccessTransport; responseControlFactory?: () => AccessTransport; approvalReviewFactory?: () => AccessTransport; questionReviewFactory?: () => AccessTransport }) {
   if (options.privateWeb) validatePrivateWeb(options.privateWeb);
   if (options.candidateId !== undefined && !/^[a-f0-9]{64}$/.test(options.candidateId)) throw new Error('Use a verified candidate identity.');
   const frontend = options.frontendDelivery && !options.recoveryPreview ? new FrontendDelivery(options.frontendDelivery) : undefined;
@@ -170,7 +174,8 @@ export async function startServer(options: { directory: string; port: number; pr
   const mail = new MailService(store, accounts);
   const mailImages = new MailImages(store, accounts, options.emailImageLoader);
   const mailContacts = new MailContacts(store, accounts);
-  const mailDelivery = new MailDeliveryService(store, accounts);
+  const mailDelivery = new MailDeliveryService(store, accounts, Date.now, (device, range) => calendar.state(device, range));
+  const replyLinks = new ReplyLinks(store, mailDelivery);
   const mailIndex = new MailIndexService(store, accounts);
   const contactDirectory = new ContactDirectory(store, accounts, mailIndex, calendar);
   const contactCrm = new ContactCrm(store);
@@ -202,6 +207,7 @@ export async function startServer(options: { directory: string; port: number; pr
   const hubMeetings = new HubMeetings(store, assignments, Date.now, agentActivity);
   agentActivity.attachMeetings(hubMeetings);
   const agentRoutines = new AgentRoutines(store, assignments, Date.now, id => agentActivity.canStartAutomatic(id));
+  const hostSchedules = new HostSchedules(store, gateway, options.scheduleManagerFactory ?? (gateway instanceof Gateway ? () => new Gateway(store, options.version, undefined, 'schedule-control') : undefined));
   const agentHub = new AgentHub(store, assignments, Date.now, () => approvals.state().items, agentActivity);
   const contentWorkspace = new ContentWorkspace(store, assignments);
   const agentSkills = new AgentSkills(gateway);
@@ -251,6 +257,7 @@ export async function startServer(options: { directory: string; port: number; pr
     return updateHeartbeatBlockers(blockers);
   };
   const softwareUpdates=new SoftwareUpdates({
+    connection:()=>gateway.status(),
     epoch:()=>store.epoch,
     installed:()=>({novaVersion:options.version??'development',candidateId:options.candidateId??'',agent:agentServiceInfo(gateway.serviceInfo?.())}),
     heldFor:()=>updateHold,
@@ -263,6 +270,7 @@ export async function startServer(options: { directory: string; port: number; pr
   homeLibrary.initializePreservation();
   if (gateway instanceof Gateway && !store.recoveryEffectsPaused) gateway.start();
   let ownOrigin = '', closing = false;
+  const discoveryReads = new Set<() => void>();
   const requests = new Set<Promise<unknown>>();
   const commandBody = async (request: IncomingMessage, maximumBytes = LIMIT) => {
     const input = await body(request, maximumBytes, bodySources.get(request));
@@ -391,13 +399,14 @@ export async function startServer(options: { directory: string; port: number; pr
           if(surface!=='desktop'||store.recoveryEffectsPaused)throw new Fault(403,'local_only','Update acceptance is available only to the local host.');
           return json(200,{candidateId:options.candidateId,epoch:store.epoch,heldFor:updateHold,maintenanceHeld:store.updateMaintenanceHeld,blockers:localUpdateBlockers(),agent:agentServiceInfo(gateway.serviceInfo?.()),nativeSuspended:nativeUpdateLease?.snapshot(updateHold).nativeSuspended??false,resumeReadinessRequired:!!nativeUpdateLease});
         }
-        if(url.pathname==='/api/software-update'&&request.method==='GET')return json(200,softwareUpdates.status(remote||store.recoveryEffectsPaused));
+        if(url.pathname==='/api/software-update'&&request.method==='GET')return json(200,softwareUpdates.status(remote||store.recoveryEffectsPaused,true));
         if(url.pathname.startsWith('/api/software-update/')&&request.method==='POST'){
           if(remote||store.recoveryEffectsPaused)throw new Fault(403,'update_read_only','Manage software updates from the owner’s workspace.');
           // Existing candidate and epoch guards also apply to update commands.
           if(options.candidateId&&(request.headers['x-edition3-candidate']!==options.candidateId||request.headers['x-edition3-desktop']!==undefined&&request.headers['x-edition3-desktop']!==options.candidateId))throw new Fault(409,'client_update','Reload Nova Dream before managing updates.');
           const input=await commandBody(request,4096);
           if(url.pathname==='/api/software-update/check')return json(200,await softwareUpdates.check(input));
+          if(url.pathname==='/api/software-update/receipt')return json(200,await softwareUpdates.receipt(input));
           if(url.pathname==='/api/software-update/install')return json(200,await softwareUpdates.install(input));
           if(url.pathname==='/api/software-update/cancel')return json(200,await softwareUpdates.cancel(input));
           throw new Fault(404,'not_found','This update action is unavailable.');
@@ -615,6 +624,22 @@ export async function startServer(options: { directory: string; port: number; pr
         if (url.pathname === '/api/records/follow-up' && request.method === 'POST') return json(200, store.createRecordTask(device, await commandBody(request)));
         if (url.pathname === '/api/mail/contacts/prepare' && request.method === 'POST') return json(200, await mailContacts.prepare(device, await commandBody(request)));
         if (url.pathname === '/api/mail/contacts/link' && request.method === 'POST') return json(200, mailContacts.link(device, await commandBody(request)));
+        if (url.pathname === '/api/agent-routines/schedules' && request.method === 'GET') {
+          const query = z.object({ agentId: z.string().min(1).max(200).optional() }).strict().parse(Object.fromEntries(url.searchParams));
+          const verify=reauthorize.get(request)!;
+          const list=await hostSchedules.list(verify, !remote, query.agentId);
+          verify();return json(200,list);
+        }
+        if (url.pathname === '/api/agent-routines/schedules/history' && request.method === 'GET') {
+          const verify=reauthorize.get(request)!;
+          const runs=await hostSchedules.history(Object.fromEntries(url.searchParams), verify, !remote);
+          verify();return json(200,runs);
+        }
+        if (!remote && url.pathname === '/api/agent-routines/schedules' && request.method === 'POST') {
+          const verify=reauthorize.get(request)!;
+          const result=await hostSchedules.change(device, await commandBody(request,4096), verify);
+          verify();return json(200,result);
+        }
         if (url.pathname === '/api/agent-routines/state' && request.method === 'GET') {
           const query = z.object({ routineId: z.string().uuid().optional(), before: z.string().uuid().optional() }).strict().parse(Object.fromEntries(url.searchParams));
           return json(200, agentRoutines.state(query.routineId, query.before));
@@ -677,6 +702,18 @@ export async function startServer(options: { directory: string; port: number; pr
         if (url.pathname === '/api/home/news/receipt' && request.method === 'POST') return json(200, newsFeed.receipt(device, await commandBody(request, 65536)));
         if (url.pathname === '/api/home/news/refresh' && request.method === 'POST') return json(200, await newsFeed.refresh(device, await commandBody(request, 4096)));
         if (url.pathname === '/api/home/news/refresh/receipt' && request.method === 'POST') return json(200, newsFeed.refreshReceipt(device, await commandBody(request, 4096)));
+        if (url.pathname === '/api/agents/task-help/recent' && request.method === 'GET') return json(200,agentActivity.recentTaskHelp());
+        if (url.pathname === '/api/agents/task-help' && request.method === 'GET') return json(200,agentActivity.taskHelp(Object.fromEntries(url.searchParams)));
+        if (url.pathname === '/api/agents/task-help/decision' && request.method === 'POST') {
+          const input=await commandBody(request,4096);
+          reauthorize.get(request)!();
+          return json(200,agentActivity.chooseAdvice(device,input));
+        }
+        if (url.pathname === '/api/agents/task-help' && request.method === 'POST') {
+          const input=await commandBody(request,4096);
+          reauthorize.get(request)!();
+          return json(200,agentActivity.requestHelp(device,input));
+        }
         if (url.pathname === '/api/agents/activity' && request.method === 'GET') return json(200, agentActivity.state());
         if (url.pathname === '/api/agents/activity' && request.method === 'POST') return json(200, agentActivity.command(device, await commandBody(request, 12000)));
         if (url.pathname === '/api/agents/meetings' && request.method === 'GET') {
@@ -685,10 +722,15 @@ export async function startServer(options: { directory: string; port: number; pr
           return json(200, meetingId ? hubMeetings.detail(z.string().uuid().parse(meetingId)) : hubMeetings.state());
         }
         if (url.pathname === '/api/agents/meetings' && request.method === 'POST') return json(200, hubMeetings.command(device, await commandBody(request)));
+        if (url.pathname === '/api/agents/hub/roles' && request.method === 'POST') {
+          const input = await commandBody(request, 8192);
+          reauthorize.get(request)?.();
+          return json(200, saveTeamRoles(store, device, input));
+        }
         if (url.pathname === '/api/agents/hub/layout' && request.method === 'POST') return json(200, agentHub.changeLayout(device, await commandBody(request)));
         if (url.pathname === '/api/agents/hub' && request.method === 'GET') {
           const query = z.object({ before: z.string().min(1).max(100).optional(), agentId: z.string().min(1).max(100).optional(), archived: z.enum(['true', 'false']).optional() }).strict().refine(q => !(q.before && q.agentId)).parse(Object.fromEntries(url.searchParams));
-          return json(200, agentHub.state(query.before, query.archived === 'true', query.agentId));
+          return json(200, { ...agentHub.state(query.before, query.archived === 'true', query.agentId), teamRoles: readTeamRoles(store) });
         }
         if (url.pathname === '/api/agent-routines/save' && request.method === 'POST') return json(200, agentRoutines.save(device, await commandBody(request)));
         if (url.pathname === '/api/agent-routines/preview' && request.method === 'POST') return json(200, agentRoutines.preview(await commandBody(request)));
@@ -787,6 +829,12 @@ export async function startServer(options: { directory: string; port: number; pr
         if (url.pathname === '/api/mail/triage/read' && request.method === 'POST') return json(200, mailTriage.read(device, await commandBody(request)));
         if (url.pathname === '/api/mail/triage/confirm' && request.method === 'POST') return json(200, await mailTriage.confirm(device, await commandBody(request)));
         if (url.pathname === '/api/mail/triage/reconcile' && request.method === 'POST') return json(200, await mailTriage.reconcile(device, await commandBody(request)));
+        if (url.pathname === '/api/mail/reply-links' && request.method === 'GET') return json(200, replyLinks.read(device));
+        if (url.pathname === '/api/mail/reply-links' && request.method === 'POST') {
+          const input = await commandBody(request, 8192);
+          reauthorize.get(request)?.();
+          return json(200, replyLinks.change(device, input));
+        }
         if (url.pathname === '/api/mail/delivery/prepare' && request.method === 'POST') return json(200, await mailDelivery.prepare(device, await commandBody(request, 40 * 1024 * 1024)));
         if (url.pathname === '/api/mail/delivery/open' && request.method === 'POST') return json(200, await mailDelivery.openDraft(device, await commandBody(request)));
         if (url.pathname === '/api/mail/delivery/reconcile' && request.method === 'POST') return json(200, await mailDelivery.reconcile(device, await commandBody(request)));
@@ -865,6 +913,21 @@ export async function startServer(options: { directory: string; port: number; pr
           });
           return json(result.running ? 202 : 200, result);
         }
+        if (url.pathname === '/api/assistant/reply' && request.method === 'GET') {
+          const cursor = replyCursor(url.searchParams);
+          const abort = new AbortController(), disconnected = () => abort.abort();
+          const check = () => {
+            reauthorize.get(request)!();
+            if (closing || store.epoch !== cursor.epoch || response.destroyed)
+              throw new Fault(409, 'reply_scope', 'Check the current conversation.');
+          };
+          response.once('close', disconnected);
+          try {
+            const update = await assistant.readReply(cursor, abort.signal, check);
+            check();
+            return json(200, update);
+          } finally { response.removeListener('close', disconnected); }
+        }
         if (url.pathname === '/api/assistant/state' && request.method === 'GET') {
           const current = observations.withHints(assistant.state(device)), ids = new Set(current.conversations.map(conversation => conversation.id)), state = approvals.state();
           // Assignments have their own review surface. Their IDs cannot be
@@ -881,7 +944,43 @@ export async function startServer(options: { directory: string; port: number; pr
         if (url.pathname.startsWith('/api/assistant/access/') && request.method === 'GET') return json(200, await assistant.readAccess(url.pathname.split('/').at(-1)!));
         if (url.pathname === '/api/assistant/queue/state' && request.method === 'POST') return json(200, assistant.setQueueState(device, await commandBody(request)));
         if (url.pathname === '/api/assistant/queue/run' && request.method === 'POST') return json(200, assistant.runQueued(device, await commandBody(request)));
-        if (url.pathname === '/api/assistant/models' && request.method === 'GET') return json(200, await gateway.models());
+        if (url.pathname === '/api/assistant/models' && request.method === 'GET') {
+          const mode = url.searchParams.get('discovery');
+          if (url.search && (url.searchParams.size !== 1 || (mode !== 'auto' && mode !== 'refresh')))
+            throw new Fault(400, 'model_query', 'Use the connected Assistant catalog.');
+          const epoch = store.epoch;
+          const check = () => {
+            // Check shutdown before touching the Store. Provider work may
+            // settle after its original browser connection has closed.
+            if (closing || response.destroyed) throw new Fault(503, 'model_closed', 'Return to the current workspace.');
+            reauthorize.get(request)!();
+            if (epoch !== store.epoch) throw new Fault(409, 'model_scope', 'Reconnect to the current workspace.');
+          };
+          if (!gateway.discoverModels) {
+            if (mode !== null)
+              throw new Fault(501, 'model_discovery', 'The connected Assistant only provides its prepared model list.');
+            // A legacy transport has no authority callback. Its read may
+            // still need the Store, so normal service drain must own it.
+            const models = await gateway.models();
+            check();
+            return json(200, models);
+          }
+          if (discoveryReads.size >= 24)
+            throw new Fault(429, 'model_busy', 'A catalog check is in progress.');
+          let stop!: () => void;
+          const stopped = new Promise<never>((_, reject) => {
+            stop = () => reject(new Fault(503, 'model_closed', 'The catalog check ended.'));
+          });
+          discoveryReads.add(stop); response.once('close', stop);
+          try {
+            check();
+            const models = await Promise.race([gateway.discoverModels(mode === 'auto' || mode === 'refresh' ? mode : 'prepared', check), stopped]);
+            check();
+            return json(200, models);
+          } finally {
+            discoveryReads.delete(stop); response.removeListener('close', stop);
+          }
+        }
         if (url.pathname === '/api/assistant/memory' && request.method === 'POST') return json(200, assistant.memory.change(device, await commandBody(request)));
         if (url.pathname === '/api/assistant/conversation/remove' && request.method === 'POST') return json(200, await assistant.removals.remove(device, await commandBody(request)));
         if (url.pathname === '/api/assistant/message-pin' && request.method === 'POST') return json(200, assistant.pins.change(device, await commandBody(request)));
@@ -1007,6 +1106,8 @@ export async function startServer(options: { directory: string; port: number; pr
   const drain = new ServiceDrain({
     stopAdmission() {
       closing = true;
+      assistant.closeReplyReaders();
+      for (const stop of discoveryReads) stop();
       softwareUpdates.close(); homeWeather.close(); newsFeed.close(); companions.close();
       if (taskTimer) clearInterval(taskTimer); if (crmTimer) clearInterval(crmTimer);
       agentRoutines.close(); agentActivity.close();
@@ -1033,7 +1134,7 @@ export async function startServer(options: { directory: string; port: number; pr
       // Failure or a pending child leaves this original owner reachable. Store
       // closure is a successful final step, never an unconditional finally.
       await backups.close();
-      await teamWork.close(); await hostBrowser.close(); await workRepositories.close(); await github.close(); await hubMeetings.close(); await conversationCleanup.close(); await moduleActions.close(); await addressBooks.close(); await phoneHost.close(); await questions.close(); await approvals.close(); await accessControl.close(); await responseControl?.close(); await speechGateway?.close(); await skillManagement.close(); await calendarGroups.close(); await Promise.all([calendarWrites.close(), mailTriage.close(), mailDelivery.close(), mailIndex.close(), calendar.close(), accounts.close()]); await dictation.close(); await calls.close(); await assistantGroupExecutions.close(); assistant.close(); await assignments.close(); await subtaskSuggestions.close();
+      await teamWork.close(); await hostBrowser.close(); await workRepositories.close(); await github.close(); await hubMeetings.close(); await conversationCleanup.close(); await moduleActions.close(); await addressBooks.close(); await phoneHost.close(); await questions.close(); await approvals.close(); await accessControl.close(); await responseControl?.close(); await speechGateway?.close(); await skillManagement.close(); await hostSchedules.close(); await calendarGroups.close(); await Promise.all([calendarWrites.close(), mailTriage.close(), mailDelivery.close(), mailIndex.close(), calendar.close(), accounts.close()]); await dictation.close(); await calls.close(); await assistantGroupExecutions.close(); assistant.close(); await assignments.close(); await subtaskSuggestions.close();
       await nativeUpdateLease?.close(); await signIn?.close(); await setupRequests.close(); await chatGptAccount?.close(); await accountControl.close(); await runtime?.stop(); if (gateway instanceof Gateway) await gateway.stop();
       await transfers.close(); store.close();
     },

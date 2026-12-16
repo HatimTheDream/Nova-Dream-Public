@@ -35,6 +35,16 @@ const loader = registerHooks({
   load(url, context, next) {
     if (url === 'nova-search:react') return { format: 'module', shortCircuit: true, source: `export * from ${JSON.stringify(react)};
       const h=()=>globalThis[Symbol.for('nova.test.global-search')];
+      // These fixtures mount components in isolation, outside the chart provider.
+      import { createContext as reactContext } from ${JSON.stringify(react)};
+      const defaults = new WeakMap();
+      export const createContext = value => {
+        const context = reactContext(value); defaults.set(context,value); return context;
+      };
+      export const useContext = context => {
+        if (!defaults.has(context)) throw Error('Provide the missing test context');
+        return defaults.get(context);
+      };
       export const useState=v=>h().state(v),useRef=v=>h().ref(v),useId=()=>h().id();
       export const useEffect=(f,d)=>h().effect(f,d),useLayoutEffect=useEffect;
       export const useMemo=(f,d)=>h().memo(f,d),useCallback=(f,d)=>h().memo(()=>f,d);
@@ -532,6 +542,10 @@ test('Agents local views retain owners first, remember Headquarters and keep exa
     const viewKey = `e3:agent-view:${scope.deviceId}:${scope.windowId}`; f.storage.set(viewKey, JSON.stringify({ view: 'hub' }));
     const page = f.mount(RecordsPage, { page: 'agents', snapshot: data, refresh: async () => {}, editTask() {}, outputs: [], openContent() {}, openSource() {} }); await page.flush();
     const choose = (value: string) => page.find(node => node.type === AgentsWorkspaceNavigation).props.choose(value);
+    const chart = page.find(node => node.props.presentation);
+    assert.equal(chart.props.presentation, 'chart');
+    assert.equal(chart.props.setPresentation('hub'), true);
+    await page.flush();
     release = registerAgentDraftNavigation(`${scope.epoch}:${scope.deviceId}:${scope.windowId}`, () => false);
     assert.equal(choose('work'), false); await page.flush(); assert.equal(page.find(node => node.props.presentation).props.presentation, 'hub');
     release(); release = undefined; assert.equal(choose('work'), true); await page.flush(); assert.equal(choose('team'), true); await page.flush();
@@ -553,13 +567,15 @@ test('partial Assign navigation retries the same durable draft and refuses a cha
   try {
     const page = f.mount(RecordsPage, { page: 'agents', snapshot: data, refresh: async () => {}, editTask() {}, outputs: [], openContent() {}, openSource() {} }); await page.flush();
     const viewKey = `e3:agent-view:${scope.deviceId}:${scope.windowId}`, indexKey = recordIndexKey(scope.deviceId, 'assignment', scope.windowId);
+    const originalPresentation = page.find(node => node.props.presentation).props.presentation;
+    assert.equal(originalPresentation, 'chart');
     f.refuse(key => key === viewKey); page.find(node => node.props.presentation).props.assignWork('agent:one'); await page.flush();
     const originalIndex = f.storage.get(indexKey)!; const selected = JSON.parse(originalIndex).selected;
     const journalKey = `e3:journal:${scope.deviceId}:${selected}:${scope.windowId}`, originalJournal = f.storage.get(journalKey)!;
     assert.equal(JSON.parse(originalJournal).value.agentRevision, 3); assert.equal(mayLeaveAgentDrafts(`${scope.epoch}:${scope.deviceId}:${scope.windowId}`), false);
     page.find(node => node.props.presentation).props.assignWork('agent:one'); await page.flush(); assert.equal([...f.storage.keys()].filter(key => key.startsWith('e3:journal:')).length, 1);
     f.refuse(() => false); f.storage.set(indexKey, JSON.stringify({ selected: 'assignment:other', drafts: [selected, 'assignment:other'] }));
-    page.button('Retry Opening Kept Writing').props.onClick(); await page.flush(); assert.equal(page.find(node => node.props.presentation).props.presentation, 'team'); assert.equal(f.storage.get(journalKey), originalJournal);
+    page.button('Retry Opening Kept Writing').props.onClick(); await page.flush(); assert.equal(page.find(node => node.props.presentation).props.presentation, originalPresentation); assert.equal(f.storage.get(journalKey), originalJournal);
     f.storage.set(indexKey, originalIndex); page.button('Retry Opening Kept Writing').props.onClick(); await page.flush();
     assert.equal(page.find(node => node.type === AgentsWorkspaceNavigation).props.view, 'assignment'); assert.equal(JSON.parse(f.storage.get(indexKey)!).selected, selected);
     assert.equal(f.storage.get(journalKey), originalJournal); assert.equal(mayLeaveAgentDrafts(`${scope.epoch}:${scope.deviceId}:${scope.windowId}`), true); assert.deepEqual(f.calls, []);
@@ -581,7 +597,7 @@ test('Work query retention refuses local departure on storage failure and preser
       assert.equal(page.find(node => node.type === AgentsWorkspaceNavigation).props.view, 'assignment'); assert.equal(work.find(node => node.type === AgentWorkControls).props.query, 'Kept exact brief query 雪');
       f.refuse(() => false); const changed = page.find(node => node.type === AgentsWorkspaceNavigation).props.choose('team'); await page.flush();
       if (original) { assert.equal(changed, false); assert.equal(f.storage.get(key), original); }
-      else { assert.equal(changed, true); assert.equal(JSON.parse(f.storage.get(key)!).query, 'Kept exact brief query 雪'); assert.equal(page.find(node => node.props.presentation).props.presentation, 'hub'); }
+      else { assert.equal(changed, true); assert.equal(JSON.parse(f.storage.get(key)!).query, 'Kept exact brief query 雪'); assert.equal(page.find(node => node.props.presentation).props.presentation, 'chart'); assert.equal(JSON.parse(f.storage.get(viewKey)!).view, 'hub'); }
       assert.deepEqual(f.calls, []);
     } finally { f.close(); }
   }

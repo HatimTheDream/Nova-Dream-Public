@@ -1,0 +1,103 @@
+/* Movement is brief and tied to a choice, real expression or Hub interaction.
+   Galleries, inactive teammates and transcript portraits stay still. */
+@media (prefers-reduced-motion:no-preference) {
+  :is(.mc-main-preview, .chart-seat:hover, .chart-seat:focus-visible, .square-lynx[data-reacting]) .lynx-portrait {
+    --lynx-ear:lynx-flick;
+    --lynx-head:lynx-greet;
+    --lynx-blink:lynx-close;
+    --lynx-lid:lynx-lid;
+    --lynx-gaze:lynx-glance;
+    --lynx-leaf:lynx-sway;
+  }
+  :is(.mc-main-preview, .square-lynx[data-reacting]) .lynx-portrait[data-pose=listening] {
+    --lynx-head:lynx-listen; --lynx-ear:lynx-perk; --lynx-gaze:lynx-notice;
+  }
+  :is(.mc-main-preview, .square-lynx[data-reacting]) .lynx-portrait[data-pose=speaking] {
+    --lynx-head:lynx-nod; --lynx-mouth:lynx-talk;
+  }
+  .mc-main-preview .lynx-portrait[data-pose=wink] {
+    --lynx-head:lynx-wink; --lynx-flash:lynx-spark;
+  }
+  .mc-main-preview .lynx-portrait[data-pose=celebrate] {
+    --lynx-head:lynx-joy; --lynx-ear:lynx-perk; --lynx-flash:lynx-spark;
+  }
+  .lynx-head {
+    transform-origin:200px 278px;
+    animation:var(--lynx-head,none) 2s cubic-bezier(.32,0,.22,1);
+  }
+  .lynx-ear-left,.lynx-ear-right {
+    transform-origin:93px 117px;
+    animation:var(--lynx-ear,none) 1.42s ease-in-out;
+  }
+  .lynx-ear-right { animation-delay:120ms; }
+  .lynx-blink,.lynx-jaw,.lynx-flash { transform-box:fill-box; transform-origin:center; }
+  .lynx-blink { animation:var(--lynx-blink,none) 1.9s linear; }
+  .lynx-lid { animation:var(--lynx-lid,none) 1.9s linear; }
+  .lynx-pupil { animation:var(--lynx-gaze,none) 1.8s ease; }
+  .lynx-jaw {
+    transform-origin:50% 4%;
+    animation:var(--lynx-mouth,none) 1.92s ease-in-out;
+  }
+  .lynx-sprout {
+    transform-origin:213px 72px;
+    animation:var(--lynx-leaf,none) 1.34s 80ms ease-in-out;
+  }
+  .lynx-flash { animation:var(--lynx-flash,none) 1.1s ease-out; }
+  .lynx-flash + .lynx-flash { animation-delay:130ms; }
+}
+@keyframes lynx-close {
+  0%,36%,44%,100% { transform:scaleY(1); opacity:1; }
+  39%,40% { transform:scaleY(.08); opacity:0; }
+}
+@keyframes lynx-lid {
+  0%,37%,43%,100% { opacity:0; }
+  39%,41% { opacity:1; }
+}
+@keyframes lynx-glance { 16%,34% { transform:translateY(-3px); } }
+@keyframes lynx-notice { 12%,76% { transform:translateY(-4px); } }
+@keyframes lynx-flick {
+  0%,10%,46%,100% { transform:none; }
+  19% { transform:rotate(-8deg); }
+  30% { transform:rotate(3deg); }
+}
+@keyframes lynx-perk {
+  18%,63% { transform:translateY(-4px) rotate(6deg); }
+  84% { transform:rotate(-3deg); }
+}
+@keyframes lynx-greet {
+  12% { transform:translateY(4px); }
+  32%,60% { transform:translateY(-2px) rotate(-2deg); }
+}
+@keyframes lynx-listen {
+  18% { transform:translateY(-2px) rotate(5deg); }
+  30%,68% { transform:translateY(-2px) rotate(4deg); }
+}
+@keyframes lynx-nod {
+  11%,50%,74% { transform:translateY(5px) rotate(-2deg); }
+  29%,62%,86% { transform:translateY(-2px); }
+}
+@keyframes lynx-talk {
+  0%,20%,53%,81%,100% { transform:none; }
+  7%,36%,62%,90% { transform:scale(.84,.28); }
+  14%,44%,69% { transform:scale(1.12,.8); }
+  28%,47%,75% { transform:scale(1.05,.54); }
+}
+@keyframes lynx-sway {
+  16% { transform:rotate(9deg); }
+  38% { transform:rotate(-10deg); }
+  61% { transform:rotate(4deg); }
+}
+@keyframes lynx-wink {
+  16% { transform:translateY(2px) rotate(-5deg); }
+  34%,64% { transform:rotate(-3deg); }
+}
+@keyframes lynx-joy {
+  10% { transform:translateY(7px); }
+  24% { transform:translateY(-6px) rotate(3deg); }
+  37% { transform:translateY(4px) rotate(-1deg); }
+  53% { transform:translateY(-2px); }
+}
+@keyframes lynx-spark {
+  0%,100% { transform:scale(.6); opacity:.28; }
+  40% { transform:scale(1.3) rotate(16deg); opacity:1; }
+}

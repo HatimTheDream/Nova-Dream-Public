@@ -15,6 +15,8 @@ const hooks = registerHooks({ load(url, context, next) {
   if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
   return next(url, context);
 } });
+const { AssistantRunHistory } = await import('../apps/client/src/AssistantRunHistory');
+const { checkedReview, reviewIdentity } = await import('../apps/client/src/approval-presentation');
 const { ApprovalCard, ApprovalTray } = await import('../apps/client/src/ApprovalTray');
 const { QuestionCard } = await import('../apps/client/src/QuestionCard');
 hooks.deregister();
@@ -92,7 +94,7 @@ test('approval respects restricted and external decisions without inventing perm
   const item = approval();
   item.snapshot.presentation = { kind: 'plugin', title: 'Connect an account?', description: 'Review the provider connection.', detail: 'Provider: GitHub\nAccount: selected account', toolName: 'provider.connect', severity: 'info', allowedDecisions: ['allow-once', 'deny'], externalResolution: { label: 'Open provider', decisions: ['allow-once'] } };
   const view = render(createElement(ApprovalCard, { item, epoch: 'epoch', ready: true, refresh }));
-  assert.deepEqual(view.buttons.map(button => button.label), ['Open provider', 'Deny']);
+  assert.deepEqual(view.buttons.map(button => button.label), ['Allow once · Open provider', 'Deny']);
   assert.match(view.markup, /Provider: GitHub\nAccount: selected account/);
   assert.match(view.markup, /aria-label="Action details"/);
 });
@@ -164,7 +166,7 @@ test('secure requests never read ordinary draft values into the secret field or 
 test('confirmed answers leave the composer while new approvals stay actionable', () => {
   const answered = question();
   answered.snapshot = { ...answered.snapshot, status: 'answered', answers: { answers: { format: ['Brief'] } } };
-  const controller = { approvals: { state: 'ready', items: [] }, questions: { state: 'ready', items: [answered] }, conversations: [], refresh, select() {} } as unknown as ComponentProps<typeof ApprovalTray>['controller'];
+  const controller = { statusRead: 'ready', approvals: { state: 'ready', items: [] }, questions: { state: 'ready', items: [answered] }, conversations: [], refresh, select() {} } as unknown as ComponentProps<typeof ApprovalTray>['controller'];
   const past = render(createElement(ApprovalTray, { controller, conversationId: 'conversation', epoch: 'epoch', working: false }));
   assert.equal(past.markup, '');
   controller.approvals!.items = [approval()];
@@ -178,7 +180,7 @@ test('confirmed answers leave the composer while new approvals stay actionable',
 test('pending questions and approvals stay actionable only in their owning chat without changing their saved state', () => {
   const localQuestion = question(), remoteApproval = approval();
   remoteApproval.conversationId = 'other-chat';
-  const controller = { approvals: { state: 'ready', items: [remoteApproval] }, questions: { state: 'ready', items: [localQuestion] }, conversations: [], refresh, select() {} } as unknown as ComponentProps<typeof ApprovalTray>['controller'];
+  const controller = { statusRead: 'ready', approvals: { state: 'ready', items: [remoteApproval] }, questions: { state: 'ready', items: [localQuestion] }, conversations: [], refresh, select() {} } as unknown as ComponentProps<typeof ApprovalTray>['controller'];
   const saved = structuredClone({ approvals: controller.approvals, questions: controller.questions });
   const view = (conversationId?: string) => render(createElement(ApprovalTray, { controller, conversationId, epoch: 'epoch', working: true }), { writing: { choices: { format: ['Brief'] }, text: {} } });
 
@@ -350,4 +352,85 @@ test('a compact question tray keeps unknown receipt recovery and saved answers v
   assert.equal(navigation(view, 'Next').disabled, false);
   assert.match(view.markup, /Also check the tablet/);
   assert.equal(view.buttons.some(button => /Send answer|Cancel question/.test(button.label)), false);
+});
+
+test('compact review names the audience, indicates partial recipient lists and withholds decisions until opened', () => {
+  const item = approval();
+  item.snapshot.presentation = {
+    kind: 'plugin', title: 'Share a checklist?', description: 'Email the list.', severity: 'warning',
+    allowedDecisions: ['allow-once', 'deny'],
+    scope: { kind: 'message-send', target: 'Crew', recipientCount: 7, recipients: ['A', 'B'], audience: 'external' },
+  };
+  const compact = render(createElement(ApprovalCard, { item, epoch: 'epoch', ready: true, refresh, compact: true }));
+  assert.equal(compact.buttons.length, 1);
+  assert.match(compact.buttons[0].label, /External · 7 recipientsReview/);
+  assert.doesNotMatch(compact.markup, /A, B|Allow once/);
+  const full = render(createElement(ApprovalCard, { item, epoch: 'epoch', ready: true, refresh }));
+  assert.match(full.markup, /Showing 2 of 7/);
+  assert.match(full.markup, /A, B/);
+  assert.deepEqual(full.buttons.map(button => button.label), ['Allow once', 'Deny']);
+});
+
+test('continuing grants open a review and are never recommended as the primary choice', () => {
+  const item = approval();
+  item.snapshot.presentation = {
+    kind: 'plugin', title: 'File the notes?', description: 'Keep this folder sorted.', severity: 'info',
+    allowedDecisions: ['allow-always', 'deny'], externalResolution: { label: 'File', decisions: ['allow-always'] },
+  };
+  const view = render(createElement(ApprovalCard, { item, epoch: 'epoch', ready: true, refresh }));
+  assert.deepEqual(view.buttons.map(button => button.label), ['Always allow · File', 'Deny']);
+  assert.match(view.markup, /aria-haspopup="dialog"/);
+  assert.ok(view.buttons.every(button => !button.className.includes('request-primary')));
+  const stale = render(createElement(ApprovalCard, { item, epoch: 'other-epoch', ready: true, refresh }));
+  assert.ok(stale.buttons.every(button => button.disabled));
+  const saved = render(createElement(ApprovalCard, { item, epoch: 'epoch', readOnly: true, ready: true, refresh }));
+  assert.equal(saved.buttons.length, 0);
+});
+
+test('the same external label cannot disguise one-time and continuing access', () => {
+  const item = approval();
+  item.snapshot.presentation = {
+    kind: 'plugin', title: 'File notes?', description: 'File the daily notes.', severity: 'info',
+    allowedDecisions: ['allow-once', 'allow-always', 'deny'],
+    externalResolution: { label: 'Sort', decisions: ['allow-once', 'allow-always'] },
+  };
+  const view = render(createElement(ApprovalCard, { item, epoch: 'epoch', ready: true, refresh }));
+  assert.deepEqual(view.buttons.map(button => button.label), ['Allow once · Sort', 'Always allow · Sort', 'Deny']);
+});
+
+test('an unsupported deadline and a failed chat state read cannot authorize a decision', () => {
+  const item = approval();
+  item.snapshot.expiresAtMs = Number.MAX_SAFE_INTEGER;
+  const view = render(createElement(ApprovalCard, { item, epoch: 'epoch', ready: true, refresh }));
+  assert.match(view.markup, /deadline is unavailable/);
+  assert.equal(view.buttons.length, 0);
+  const controller = { statusRead: 'error', approvals: { state: 'ready', items: [approval()] }, refresh } as unknown as ComponentProps<typeof ApprovalTray>['controller'];
+  const lost = render(createElement(ApprovalTray, { controller, epoch: 'epoch', conversationId: 'conversation', working: true }));
+  assert.equal(lost.button('Allow once').disabled, true);
+  assert.equal(lost.button('Always allow').disabled, true);
+});
+
+test('a fresh explicit status read must identify the same request and match the displayed revision', () => {
+  const item = approval();
+  const observed = { ...item, revision: 5 };
+  const key = checkedReview(item, observed, 'epoch');
+  assert.equal(key, reviewIdentity(observed, 'epoch', observed.snapshot.expiresAtMs));
+  assert.notEqual(key, reviewIdentity(item, 'epoch', item.snapshot.expiresAtMs));
+  const action = { requestId: 'uncertain', state: 'unknown' as const, decision: 'deny' as const };
+  for (const change of [{ id: 'other' }, { revision: 2 }, { action }, { epoch: 'new' },
+    { conversationId: 'other' }, { connectionGeneration: 'new' }, { nativeId: 'other' },
+    { snapshot: { ...item.snapshot, id: 'other' } }]) {
+    assert.equal(checkedReview(item, { ...observed, ...change }, 'epoch'), undefined);
+  }
+});
+
+test('History routes pending actions to the original review, archived approvals stay read-only', () => {
+  const item = approval();
+  const controller = { statusRead: 'ready', approvals: { state: 'ready', items: [item] }, refresh } as unknown as ComponentProps<typeof ApprovalTray>['controller'];
+  const history = (archived: boolean) => render(createElement(AssistantRunHistory, {
+    controller, conversation: { id: item.conversationId, archived } as ComponentProps<typeof AssistantRunHistory>['conversation'],
+    epoch: 'epoch', operations: [], openSources() {}, returnToApproval() {}, returnToQuestion() {},
+  }));
+  assert.deepEqual(history(false).buttons.map(button => button.label), ['Return To Approval']);
+  assert.deepEqual(history(true).buttons, []);
 });

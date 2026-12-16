@@ -21,6 +21,7 @@ export function inboxActiveCompose(fields: Fields): string {
 export type InboxWriting = {
   fields: Fields; storageError: boolean;
   change(key: string, value: string | boolean): void;
+  changeReply(source: string, body: string, target: string): void;
   newMessage(accountKey: string): string;
   selectMessage(source: string): void;
   importDraft(source:string,operationId:string,fields:Fields):void;
@@ -43,6 +44,11 @@ export function createInboxWriting(deviceId: string, windowId: string, previousW
     return { fields: initial, storageError: !!copied && !disk.write(key, initial),
       change(name, value) {
         const fields = { ...get().fields, [name]: value };
+        set({ fields, storageError: !disk.write(key, fields) });
+      },
+      changeReply(source, body, target) {
+        const fields = { ...get().fields, [inboxWritingKey(source, 'replyBody')]: body,
+          [inboxWritingKey(source, 'replyResume')]: body.trim() ? target : '' };
         set({ fields, storageError: !disk.write(key, fields) });
       },
       newMessage(accountKey) {

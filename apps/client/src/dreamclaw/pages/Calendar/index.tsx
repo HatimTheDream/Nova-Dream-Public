@@ -73,6 +73,12 @@ export default function CalendarPage({ backToReminders }: { backToReminders?: ()
     [displayEvents, selectedDate],
   );
 
+  const emptyDay = loading ? 'Checking this day…' :
+    eventsForDate([...events, ...operationalEvents], toDateStr(selectedDate)).some(event => event.status !== 'cancelled')
+      ? 'No matches. Check Sources And Filters.'
+      : error || queryState === 'partial' || queryState === 'offline-cache'
+        ? 'No items visible in the available calendars.' : 'Nothing planned for this day.';
+
   const handleDateClick = useCallback((date: Date) => {
     setSelectedDate(date);
   }, [setSelectedDate]);
@@ -80,36 +86,38 @@ export default function CalendarPage({ backToReminders }: { backToReminders?: ()
   const handleAddEvent = useCallback((date?: Date) => editor.begin(undefined, date || selectedDate), [editor.begin, selectedDate]);
   const handleCloseModal = editor.close;
 
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (showModal || editor.scopeEvent || editor.providerScope) return;
-      const target = event.target as HTMLElement;
-      if (target.closest('input, textarea, select, [data-calendar-day], .dc-calendar-week-scroll')) return;
-      if (event.key === 'ArrowLeft') navigate(isRtl ? 1 : -1);
-      else if (event.key === 'ArrowRight') navigate(isRtl ? -1 : 1);
-      else if (event.key.toLowerCase() === 't') goToToday();
-      else if (event.key.toLowerCase() === 'm') setView('month');
-      else if (event.key.toLowerCase() === 'w') setView('week');
-      else if (event.key.toLowerCase() === 'd') setView('day');
-      else if (event.key.toLowerCase() === 'n') handleAddEvent();
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [showModal, editor.scopeEvent, editor.providerScope, navigate, goToToday, setView, handleAddEvent]);
+  // Single-key commands belong to the focused calendar. The dock, search,
+  // section picker and other editors keep their own shortcuts.
+  const onCalendarKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey ||
+      event.altKey || event.shiftKey || showModal || editor.scopeEvent || editor.providerScope) return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target) ||
+      target.isContentEditable || target.closest('input,textarea,select,dialog,[role="dialog"],[inert],[hidden],[data-calendar-day],.dc-calendar-week-scroll')) return;
+    if (event.key === 'ArrowLeft') navigate(isRtl ? 1 : -1);
+    else if (event.key === 'ArrowRight') navigate(isRtl ? -1 : 1);
+    else if (event.key === 't') goToToday();
+    else if (event.key === 'm') setView('month');
+    else if (event.key === 'w') setView('week');
+    else if (event.key === 'd') setView('day');
+    else if (event.key === 'n' && !event.repeat) handleAddEvent();
+    else return;
+    event.preventDefault();
+  };
 
   const viewTitle = calendarPeriodTitle(selectedDate,view,settings.weekStartDay);
   const sourceFailures = sourceStates.filter((source) => source.status === 'error').length;
 
   return (
     <PageTransition className="dc-calendar-page relative h-full min-h-0 overflow-hidden" data-calendar-page>
-      <div className="flex h-full min-h-0 flex-col bg-aegis-bg" lang="en" data-calendar-gregorian="true">
+      <div className="flex h-full min-h-0 flex-col bg-aegis-bg" lang="en" data-calendar-gregorian="true" onKeyDown={onCalendarKey}>
         <header className="dc-calendar-toolbar shrink-0 border-b border-aegis-border bg-aegis-surface-solid px-3 py-3 sm:px-5">
           <div className="dc-calendar-heading">
-            <div className="dc-calendar-title"><h1 dir="ltr">{viewTitle}</h1>{(syncing||!!lastSyncedAt&&syncMode!=='local-only')&&<p role="status">{syncing?'Syncing Calendars…':`Updated ${new Intl.DateTimeFormat('en-US', {hour:'numeric',minute:'2-digit'}).format(new Date(lastSyncedAt!))}`}</p>}</div>
+            <div className="dc-calendar-title"><h1 dir="ltr" aria-live="polite">{viewTitle}</h1>{(syncing||!!lastSyncedAt&&syncMode!=='local-only')&&<p role="status">{syncing?'Syncing Calendars…':`Updated ${new Intl.DateTimeFormat('en-US', {hour:'numeric',minute:'2-digit'}).format(new Date(lastSyncedAt!))}`}</p>}</div>
             <div className="dc-calendar-actions flex items-center gap-2">
               <button type="button" onClick={() => handleAddEvent()} aria-label={editor.draft ? 'Continue Event Draft' : 'New Event'}
                 className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-aegis-primary px-3 text-[12px] font-semibold text-aegis-btn-primary-text shadow-sm transition-colors hover:bg-aegis-primary-hover">
-                <Plus size={15} /><span>{editor.draft ? 'Continue Draft' : 'New Event'}</span>
+                <Plus size={17} /><span className={editor.draft ? undefined : 'calendar-new-label'}>{editor.draft ? 'Continue Draft' : 'New Event'}</span>
               </button>
               <button type="button" onClick={() => void loadMonth(selectedDate, { force: true })} disabled={loading || syncing}
                 className="grid h-9 w-9 place-items-center rounded-xl border border-aegis-border bg-aegis-elevated text-aegis-text-muted hover:text-aegis-primary disabled:opacity-50" aria-label="Refresh This Month">
@@ -118,7 +126,7 @@ export default function CalendarPage({ backToReminders }: { backToReminders?: ()
             </div>
           </div>
           <div className="dc-calendar-controls">
-            <div className="dc-calendar-period-nav flex items-center gap-1.5" aria-label={`Calendar ${view} navigation`}>
+            <div role="group" className="dc-calendar-period-nav flex items-center gap-1.5" aria-label={`Calendar ${view} navigation`}>
               <button type="button" onClick={() => navigate(-1)} aria-label={`Previous ${view}`}
                 className="grid h-9 w-9 place-items-center rounded-xl border border-aegis-border bg-aegis-elevated text-aegis-text-muted transition-colors hover:border-aegis-primary/35 hover:text-aegis-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-aegis-primary">
                 {isRtl ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
@@ -132,7 +140,7 @@ export default function CalendarPage({ backToReminders }: { backToReminders?: ()
                 {isRtl ? <ChevronLeft size={17} /> : <ChevronRight size={17} />}
               </button>
             </div>
-              <div className="dc-calendar-view flex rounded-xl border border-aegis-border bg-aegis-elevated p-1" aria-label="Calendar View">
+              <div role="group" className="dc-calendar-view flex rounded-xl border border-aegis-border bg-aegis-elevated p-1" aria-label="Calendar View">
                 {(['day', 'week', 'month'] as const).map((item) => (
                   <button key={item} type="button" onClick={() => setView(item)} aria-pressed={view === item}
                     className={clsx('rounded-lg px-3 py-1.5 text-[11px] font-semibold capitalize transition-colors', view === item ? 'bg-aegis-primary text-aegis-btn-primary-text' : 'text-aegis-text-dim hover:text-aegis-text')}>
@@ -156,7 +164,7 @@ export default function CalendarPage({ backToReminders }: { backToReminders?: ()
           </div>
         )}
 
-        <div className="dc-calendar-layout grid min-h-0 flex-1 grid-cols-1 overflow-y-auto overflow-x-hidden lg:grid-cols-[minmax(0,1fr)_240px] lg:overflow-hidden">
+        <div data-calendar-view={view} className="dc-calendar-layout grid min-h-0 flex-1 grid-cols-1 overflow-y-auto overflow-x-hidden lg:grid-cols-[minmax(0,1fr)_240px] lg:overflow-hidden">
           <main className="dc-calendar-main relative flex min-h-[500px] min-w-0 flex-col overflow-hidden lg:min-h-0">
             {loading && events.length === 0 ? (
               <div className="grid flex-1 place-items-center"><LoadingRing label="Loading Calendar"/></div>
@@ -171,22 +179,29 @@ export default function CalendarPage({ backToReminders }: { backToReminders?: ()
           </main>
 
           <aside className="dc-calendar-context grid min-h-0 gap-3 border-t border-aegis-border bg-aegis-surface-solid p-3 sm:grid-cols-2 lg:block lg:overflow-y-auto lg:border-t-0 lg:p-4" style={{ borderInlineStart: '1px solid var(--aegis-border)' }}>
-            <section aria-labelledby="selected-day-heading">
+            <section id="calendar-day-agenda" aria-labelledby="selected-day-heading">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 id="selected-day-heading" className="text-[12px] font-bold text-aegis-text">{ENGLISH_DAY.format(selectedDate)}</h2>
-                  <p className="text-[12px] text-aegis-text-dim">{selectedDayEvents.length} {selectedDayEvents.length === 1 ? 'item' : 'items'}</p>
+                  <h2 aria-live="polite" id="selected-day-heading" className="text-[12px] font-bold text-aegis-text">{ENGLISH_DAY.format(selectedDate)}</h2>
+                  <p className="dc-calendar-day-count" role="status">
+                    {selectedDayEvents.length ? `${selectedDayEvents.length} ${selectedDayEvents.length === 1 ? 'item' : 'items'}` : emptyDay}
+                  </p>
                 </div>
                 <button type="button" onClick={() => handleAddEvent(selectedDate)} aria-label={editor.draft ? 'Continue event draft' : 'Add event'} className="dc-calendar-agenda-add text-[11px] font-semibold text-aegis-primary hover:underline">{editor.draft ? 'Continue' : 'Add'}</button>
               </div>
-              {selectedDayEvents.length === 0 ? (
-                <p className="mt-2 rounded-xl border border-aegis-border bg-aegis-elevated px-3 py-3 text-[11px] text-aegis-text-dim">Nothing scheduled for this day.</p>
-              ) : (
+              {selectedDayEvents.length > 0 && (
                 <div className="dc-calendar-agenda mt-2 space-y-1.5">
                   {selectedDayEvents.map((event) => (
                     <button key={event.id} type="button" onClick={() => handleEventClick(event)} data-calendar-event-id={event.id} className="dc-calendar-event-block dc-calendar-agenda-event preserve-case block w-full border border-aegis-border bg-aegis-elevated px-3 py-2 text-start">
-                      <span className="block text-[13px] font-semibold text-aegis-text">{event.title}</span>
-                      <span className="block text-[12px] text-aegis-text-dim">{event.allDay || !event.startTime ? 'All day' : `${event.startTime}${event.endTime ? `–${event.endTime}` : ''}`} · {event.source === 'local' ? 'Event' : SOURCE_META[event.source].label}</span>
+                      <span className="agenda-time">{event.allDay || !event.startTime ? 'All day' : <>
+                        <span>{event.startTime}</span>{event.endTime && <span><span className="sr-only">to </span>{event.endTime}</span>}
+                      </>}</span>
+                      <span className="agenda-text">
+                        <strong dir="auto">{event.title || 'Untitled event'}</strong>
+                        <span>{event.source === 'local' ? 'Event' : SOURCE_META[event.source].label}
+                          {event.location && <> · <bdi>{event.location}</bdi></>}
+                        </span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -214,7 +229,7 @@ export default function CalendarPage({ backToReminders }: { backToReminders?: ()
                 <label className="flex items-center gap-2 rounded-lg border border-aegis-border bg-aegis-elevated px-2.5 py-2">
                   <Search size={13} className="text-aegis-text-dim" />
                   <span className="sr-only">Filter this month</span>
-                  <input value={filter.search} onChange={(event) => setFilter({ search: event.target.value })} placeholder="Filter this month" className="min-w-0 flex-1 bg-transparent text-[11px] text-aegis-text outline-none" />
+                  <input value={filter.search} onChange={(event) => setFilter({ search: event.target.value })} aria-label="Filter this month" placeholder="Filter this month" className="min-w-0 flex-1 bg-transparent text-[11px] text-aegis-text outline-none" />
                 </label>
                 <div className="mt-2 grid grid-cols-2 gap-1.5">
                   {visibleSourceOptions.map((source) => {

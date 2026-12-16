@@ -1,3 +1,4 @@
+import { matchesVoiceReturn, voiceReturn, waitingCaptions, type VoiceReturn } from './voice-continuity';
 import { apiFailure, clientHeaders } from './api';
 import type { Conversation } from '../../../packages/domain/assistant';
 import type { VoiceAttempt, VoiceFinal } from '../../../packages/domain/voice';
@@ -10,6 +11,7 @@ export type VoiceView = {
   muted: boolean; speaking: boolean; listening: boolean; processing: boolean; soundBlocked: boolean;
   message: string; attempt?: VoiceAttempt; turns: TranscriptTurn[]; unsaved: number;
   retainedCaptions?: RetainedVoiceCaptions[];
+  textReturn?: VoiceReturn; stopped?: boolean; playing?: boolean;
 };
 export type RetainedVoiceCaptions = {
   attemptId: string; conversationId: string; nativeId: string; closedAt: number;
@@ -41,9 +43,13 @@ export class VoiceController {
   private admitting = false;
   private contextInstructions?: string;
   private interrupted = false;
+  private cancelledConsults = new Set<string>();
+  private assistantResponses = new Map<string, string>();
+  private recovering = false;
   private responseId?: string;
   private awaitingInputId?: string;
   private cancelledResponses = new Set<string>();
+  private cancelledCaptions = new Set<string>();
   constructor(deviceId: string) {
     this.journalKey = `e3:voice-call:${deviceId}`;
     const stored = readLocal<StoredJournal>(this.journalKey);
@@ -51,7 +57,7 @@ export class VoiceController {
     // only review captions without preventing another call from starting.
     this.journal = stored?.start ? stored as Journal : undefined;
     this.view = { ...this.view, retainedCaptions: stored?.retainedCaptions ?? [] };
-    if (this.journal) this.view = { ...this.view, phase: 'ended', attempt: this.journal.attempt, turns: this.journal.turns, unsaved: this.journal.entries.filter(e => !e.saved).length, message: 'The previous call is kept. Audio is off. Check its final saves before starting another.' };
+    if (this.journal) this.view = { ...this.view, phase: 'ended', attempt: this.journal.attempt, turns: this.journal.turns, unsaved: waitingCaptions(this.journal.entries, this.journal.attempt?.entries), message: 'The previous call is kept. Audio is off. Check its final saves before starting another.' };
   }
   getSnapshot = () => this.view;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -66,7 +72,7 @@ export class VoiceController {
     if (!this.journal) return;
     this.journal.turns = this.view.turns;
     if (!saveLocal(this.journalKey, { ...this.journal, retainedCaptions: this.view.retainedCaptions })) throw new Error('Browser storage is full. Audio is stopped; keep this page open to retain your captions.');
-    this.update({ unsaved: this.journal.entries.filter(e => !e.saved).length });
+    this.update({ unsaved: waitingCaptions(this.journal.entries, this.journal.attempt?.entries) });
   }
   private send(value: object) {
     if (this.resources.channel?.readyState !== 'open') return;
@@ -75,12 +81,12 @@ export class VoiceController {
   }
   private action() { if (!this.journal?.attempt) throw new Error('Voice has no confirmed conversation.'); return { requestId: crypto.randomUUID(), epoch: this.journal.start.epoch, attemptId: this.journal.attempt.id }; }
   async start(conversation: Conversation, epoch: string, projectRevision: number) {
-    if (active(this.view) || this.journal) return;
+    if (active(this.view) || this.journal || this.recovering) return;
     const generation = ++this.generation;
     const resources: Resources = {}; this.resources = resources;
     this.order = []; this.pendingFinals.clear(); this.seenTools.clear(); this.deliveredTools.clear(); this.sequence = 0; this.contextInstructions = undefined; this.interrupted = false;
-    this.responseId = undefined; this.awaitingInputId = undefined; this.cancelledResponses.clear(); this.admitting = false;
-    this.update({ phase: 'permission', message: 'Allow the microphone to start your call.', turns: [], speaking: false, listening: false, processing: false, soundBlocked: false, attempt: undefined });
+    this.responseId = undefined; this.awaitingInputId = undefined; this.cancelledResponses.clear(); this.cancelledCaptions.clear(); this.cancelledConsults.clear(); this.assistantResponses.clear(); this.admitting = false;
+    this.update({ phase: 'permission', textReturn: undefined, stopped: false, message: 'Allow the microphone to start your call.', turns: [], speaking: false, listening: false, processing: false, soundBlocked: false, attempt: undefined });
     try {
       if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') throw new Error('This browser needs a secure microphone connection before voice can start.');
       resources.context = new AudioContext(); void resources.context.resume().catch(() => undefined);
@@ -154,6 +160,7 @@ export class VoiceController {
     });
   }
   private async providerEvent(raw: unknown, generation: number) {
+    if (generation !== this.generation) return;
     if (typeof raw !== 'string' || raw.length > 300000) throw new Error('The voice provider returned an unsupported event.');
     const event = JSON.parse(raw);
     if (!event || typeof event !== 'object' || typeof event.type !== 'string') return;
@@ -185,33 +192,46 @@ export class VoiceController {
     }
     if (this.view.phase !== 'connected') return;
     if (event.type === 'input_audio_buffer.speech_started') {
-      if (!this.view.muted) { this.interrupt(); this.awaitingInputId = typeof event.item_id === 'string' ? event.item_id : undefined; this.update({ listening: true, processing: false }); }
+      if (!this.view.muted) { this.interrupt(); this.awaitingInputId = typeof event.item_id === 'string' ? event.item_id : undefined; this.update({ listening: true, processing: false, stopped: false, message: 'Listening' }); }
     }
-    if (event.type === 'input_audio_buffer.speech_stopped') this.update({ listening: false, processing: true });
+    if (event.type === 'input_audio_buffer.speech_stopped' && !this.view.muted && this.awaitingInputId
+      && (!event.item_id || this.awaitingInputId === event.item_id)) this.update({ listening: false, processing: true, message: 'Preparing a reply…' });
     if (event.type === 'input_audio_buffer.committed' && typeof event.item_id === 'string') {
       // Speech onset alone must not release a cancelled response's late audio.
       if (!this.view.muted && event.item_id === this.awaitingInputId) { this.interrupted = false; this.awaitingInputId = undefined; }
       this.rememberItem(event.item_id);
     }
     if (event.type === 'response.created' && typeof event.response?.id === 'string') {
-      if (this.interrupted) this.cancelledResponses.add(event.response.id);
+      if (this.interrupted) { this.cancelledResponses.add(event.response.id); this.cancelledCaptions.add(event.response.id); }
       else if (!this.cancelledResponses.has(event.response.id)) { this.responseId = event.response.id; this.update({ processing: true }); }
     }
     // WebRTC audio may outlive response.done. Release the local playback fence
     // only for the current response's actual output stream, never text events.
     if (event.type === 'output_audio_buffer.started' && typeof event.response_id === 'string' && event.response_id === this.responseId && !this.interrupted && !this.cancelledResponses.has(event.response_id)) {
       if (this.resources.audio) this.resources.audio.muted = false;
+      this.update({ playing: true, stopped: false, message: 'Playing the reply' });
     }
-    if (event.type === 'response.done' && event.response?.id === this.responseId) this.update({ processing: false });
-    if ((event.type === 'output_audio_buffer.stopped' || event.type === 'output_audio_buffer.cleared') && event.response_id === this.responseId) this.update({ speaking: false });
+    if (event.type === 'response.done' && this.responseId && event.response?.id === this.responseId &&
+      !this.cancelledResponses.has(this.responseId)) this.update({ processing: false });
+    if ((event.type === 'output_audio_buffer.stopped' || event.type === 'output_audio_buffer.cleared') && event.response_id === this.responseId && !this.interrupted) this.update({ speaking: false, playing: false,
+      message: this.view.muted ? 'Microphone muted' : 'Speak when you’re ready.' });
     // New committed input and response items define call order. Replayed initial
     // history items must never reserve a caption ordinal in this new call.
-    if (event.type === 'response.output_item.added' && event.item?.role === 'assistant' && event.item?.type === 'message') this.rememberItem(event.item.id);
+    if (event.type === 'response.output_item.added' && event.item?.role === 'assistant' && event.item?.type === 'message') {
+      if (typeof event.item.id === 'string' && typeof event.response_id === 'string') this.assistantResponses.set(event.item.id, event.response_id);
+      this.rememberItem(event.item.id);
+    }
     const mapped = mapRealtimeTranscript(this.journal!.attempt!.id, ++this.sequence, event)
       ?? mapRealtimeAssistantItem(this.journal!.attempt!.id, this.sequence, event);
     if (mapped) {
       const current = this.view.turns.find(t => t.turnId === mapped.turnId);
-      const next = reconcileTranscript(current, mapped);
+      const response = this.assistantResponses.get(mapped.turnId);
+      const stopped = mapped.role === 'assistant' && (this.cancelledCaptions.has(event.response_id)
+        || (response && this.cancelledCaptions.has(response)));
+      if (stopped && mapped.mode !== 'final') return;
+      // Keep words already shown for local review. Never append a cancelled
+      // tail as a new statement. An empty final still closes its ordinal.
+      const next = reconcileTranscript(current, stopped ? { ...mapped, text: '' } : mapped);
       // Live input deltas precede the commit that assigns their history ordinal.
       // Keep provisional new speech after earlier turns without reserving an
       // ordinal that an interrupted, never-committed input could leave empty.
@@ -221,7 +241,8 @@ export class VoiceController {
     }
     if (event.type === 'conversation.item.input_audio_transcription.failed') throw new Error('A spoken turn could not be transcribed. Audio is stopped so the missing words are not silently lost.');
     if (event.type === 'response.function_call_arguments.done') {
-      if (this.interrupted || this.cancelledResponses.has(event.response_id)) return;
+      if (this.interrupted || !this.responseId || this.cancelledResponses.has(event.response_id) ||
+        this.responseId !== event.response_id) return;
       if (typeof event.call_id !== 'string' || typeof event.arguments !== 'string' || this.seenTools.has(event.call_id)) return;
       this.seenTools.add(event.call_id);
       if (event.name !== 'openclaw_agent_consult') {
@@ -250,6 +271,7 @@ export class VoiceController {
     this.keep(); this.update({ attempt });
     if (this.view.phase !== 'connected') return;
     for (const consult of attempt.consults) if (['completed', 'failed', 'unknown'].includes(consult.state) && !this.deliveredTools.has(consult.callId)) {
+      if (this.interrupted || this.cancelledConsults.has(consult.callId) || !this.seenTools.has(consult.callId)) continue;
       this.deliveredTools.add(consult.callId);
       this.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: consult.callId, output: JSON.stringify({ status: consult.state, text: consult.text }) } });
       this.send({ type: 'response.create' });
@@ -294,9 +316,15 @@ export class VoiceController {
   interrupt = () => {
     if (this.resources.audio) this.resources.audio.muted = true;
     this.resources.meter?.refresh(); this.updateLevels({ ...this.levels, output: 0 });
-    if (this.responseId) this.cancelledResponses.add(this.responseId);
+    if (this.responseId) {
+      this.cancelledResponses.add(this.responseId);
+      if (this.view.processing || this.view.speaking || this.view.playing) this.cancelledCaptions.add(this.responseId);
+    }
     this.awaitingInputId = undefined;
-    this.interrupted = true; this.update({ speaking: false });
+    for (const id of this.seenTools) if (!this.deliveredTools.has(id)) this.cancelledConsults.add(id);
+    this.interrupted = true;
+    this.update({ speaking: false, playing: false, listening: false, processing: false, stopped: true,
+      message: this.view.muted ? 'Reply stopped. Your microphone is muted.' : 'Reply stopped. Speak when you’re ready.' });
     this.send({ type: 'response.cancel' }); this.send({ type: 'output_audio_buffer.clear' });
   };
   enableSound = async () => {
@@ -315,7 +343,7 @@ export class VoiceController {
     resources.stream?.getTracks().forEach(track => { track.enabled = false; track.onended = null; track.stop(); });
     if (resources.audio) { resources.audio.pause(); resources.audio.srcObject = null; }
     clearInterval(resources.timer); resources.channel?.close(); resources.peer?.close(); void resources.context?.close().catch(() => undefined);
-    this.update({ listening: false, speaking: false, processing: false });
+    this.update({ listening: false, speaking: false, processing: false, playing: false });
   }
   private async fail(message: string) { this.release(); this.update({ phase: 'error', message }); await this.finishRemote(); }
   private hasUnconfirmedTurns() {
@@ -348,10 +376,31 @@ export class VoiceController {
     this.update({ phase: 'idle', retainedCaptions, message: unresolved.length ? 'Call closed. Unconfirmed captions are kept in this chat on this device.' : 'Call saved. You can start another when ready.', unsaved: 0 });
     return true;
   }
+  switchToText = (attemptId: string, epoch: string, conversation?: Conversation) => {
+    const target = voiceReturn(this.view.attempt);
+    if (!target || target.attemptId !== attemptId || this.journal?.attempt?.id !== attemptId ||
+      this.journal.start.epoch !== epoch || this.journal.start.conversationId !== target.conversationId ||
+      !matchesVoiceReturn(voiceReturn(this.journal.attempt), epoch, conversation) ||
+      !matchesVoiceReturn(target, epoch, conversation) || this.view.phase !== 'connected') return false;
+    // end() shuts off all local tracks synchronously. Saving the original call
+    // can finish independently while its retained text composer is open.
+    void this.end();
+    this.update({ textReturn: target });
+    return true;
+  };
+  cancelTextFocus = (attemptId: string) => {
+    if (this.view.textReturn?.attemptId === attemptId) this.update({ textReturn: undefined });
+  };
+  takeTextFocus = (epoch: string, conversation?: Conversation) => {
+    if (!matchesVoiceReturn(this.view.textReturn, epoch, conversation)) return false;
+    this.update({ textReturn: undefined });
+    return true;
+  };
   end = async () => {
+    if (!active(this.view) || this.view.phase === 'ending') return;
     this.release(); this.update({ phase: 'ending', message: 'Audio stopped. Keeping your captions…' });
     const confirmed = await this.finishRemote();
-    if (this.view.phase !== 'ending') return;
+    if (this.getSnapshot().phase !== 'ending') return;
     if (!this.journal) { this.update({ phase: 'idle', message: 'Audio is off.' }); return; }
     try { if (confirmed && this.dismissSavedCall(true)) return; }
     catch { this.update({ phase: 'ended', message: 'Audio is off. Your saved call could not be cleared from this browser yet.' }); return; }
@@ -373,7 +422,8 @@ export class VoiceController {
     } catch { if (this.journal === journal) this.update({ message: 'Audio is off. Close and save still need confirmation; the original call is kept.' }); return false; }
   }
   recover = async () => {
-    if (active(this.view)) return;
+    if (active(this.view) || this.recovering) return;
+    this.recovering = true;
     try {
       if (!this.journal) { this.update({ phase: 'idle', message: 'Audio is off. You can start a call when ready.' }); return; }
       if (this.journal && !this.journal.attempt) { const result = await request<{ attempt: VoiceAttempt | null }>(`assistant/voice/recover/${this.journal.start.requestId}`); if (result.attempt) this.journal.attempt = result.attempt; else {
@@ -384,6 +434,7 @@ export class VoiceController {
       await this.finishRemote();
       this.dismissSavedCall();
     } catch (error) { this.update({ message: error instanceof Error ? error.message : 'The original call could not be checked. Audio is off.' }); }
+    finally { this.recovering = false; }
   };
   dispose = () => { this.release(); void this.finishRemote(); };
 }

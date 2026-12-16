@@ -262,7 +262,7 @@ export class TeamWorkService {
       team.steps[index] = { ...team.steps[index], conversationId: conversation.id }; team = this.save(team); step = team.steps[index];
     }
     const prior = this.handoffInputs(team), handoffIds = prior.flatMap(p => p.value.handoff ? [p.value.handoff.id] : []);
-    this.store.internalWrite('team:conversation:' + conversation.id, { epoch: team.epoch, teamId: team.id, agentId: step.agentId, agentRevision: step.agentRevision, access: team.agents[index].value.access ?? {}, role: step.role, handoffIds, ...(step.role === 'review' ? { review: { teamId: team.id, stage: index, attempt: step.attempt ?? 1, agentId: step.agentId, agentRevision: step.agentRevision, submitRequestId: request.submit } } : {}) } satisfies TeamConversationAccess);
+    this.store.internalWrite('team:conversation:' + conversation.id, { epoch: team.epoch, teamId: team.id, agentId: step.agentId, agentRevision: step.agentRevision, access: team.agents[index].value.access ?? {}, ...(team.agents[index].value.editRules ? { editRules: team.agents[index].value.editRules } : {}), role: step.role, handoffIds, ...(step.role === 'review' ? { review: { teamId: team.id, stage: index, attempt: step.attempt ?? 1, agentId: step.agentId, agentRevision: step.agentRevision, submitRequestId: request.submit } } : {}) } satisfies TeamConversationAccess);
     if (conversation.state !== 'ready') throw new Fault(409, 'team_session', 'The original Work session is not ready. Review it before continuing.');
     if (this.read(id).state !== 'running' || this.closing || this.store.updateMaintenanceHeld) return;
     // Revalidate after the asynchronous native session creation as well.

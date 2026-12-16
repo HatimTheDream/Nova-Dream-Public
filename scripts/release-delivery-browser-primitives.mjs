@@ -46,9 +46,12 @@ const qualifiedBrowserBuilds = new Map([
   ['2.36.3', '1.0.444'],
   ['2.36.4', '1.0.445'],
   ['2.36.5', '1.0.446'],
+  ['2.42.0', '1.0.480'],
 ]);
 export const qualifiedBrowserBuild = version => qualifiedBrowserBuilds.get(version);
 export function qualifiedBrowserPrior(targetVersion, prior) {
+  // 4.1 follows the service release. Intermediate local builds are not predecessors.
+  if (targetVersion === '2.42.0') return prior?.version === '2.36.5' && prior.buildVersion === '1.0.446';
   if (targetVersion === '2.36.5') return prior?.version === '2.36.4' && prior.buildVersion === '1.0.445';
   if (['2.30.0', '2.30.1', '2.30.2', '2.33.0', '2.35.0', '2.35.1', '2.35.4', '2.36.1', '2.36.2', '2.36.3', '2.36.4'].includes(targetVersion)) return prior?.version === '2.29.0' && prior.buildVersion === '1.0.424';
   if (targetVersion === '2.29.0') return prior?.version === '2.28.50' && prior.buildVersion === '1.0.423';

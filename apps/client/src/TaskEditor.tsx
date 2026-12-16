@@ -1,5 +1,8 @@
+import { feedback, intendsCompletion } from './interaction-feedback';
 import { ProjectOptions } from './ProjectOptions';
 import { TaskFamily } from './TaskFamily';
+import { dependencyOptions, guidance } from './task-guide';
+import { TaskGuide } from './TaskGuide';
 import { SubtaskFields } from './SubtaskFields';
 import { syncTaskSubtasks } from '../../../packages/domain/task-subtasks';
 import { TaskHistory } from './TaskHistory';
@@ -38,6 +41,7 @@ export function TaskEditor({ task, snapshot, close, saved, openOrigin, openTask,
   useEffect(() => { if (body.current) body.current.scrollTop = positions.current[section] ?? 0; }, [section]);
   const [reviewAttemptId, setReviewAttemptId] = useState<string | null>(null);
   const [confirmedTask, setConfirmedTask] = useState(task);
+  const [choosingSteps, chooseSteps] = useState(false);
   const [launchPending, setLaunchPending] = useState(false); const launchPendingRef = useRef(false), saving = useRef(false);
   const dirty = JSON.stringify(state.value) !== JSON.stringify(confirmedTask.value);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(initial.epoch !== snapshot.epoch ? 'This draft belongs to an earlier workspace. Its original save is kept for review.' : ''); const [conflict, setConflict] = useState<Entity<Task> | null>(null); const [needsReview, setNeedsReview] = useState(initial.epoch !== snapshot.epoch);
@@ -72,6 +76,8 @@ export function TaskEditor({ task, snapshot, close, saved, openOrigin, openTask,
     }
     const command = ref.current.pending ?? { requestId: crypto.randomUUID(), epoch: ref.current.epoch, kind: 'task' as const, entityId: task.id, expectedRevision: ref.current.revision, payload: ref.current.value };
     if (!saveLocal(key, { ...ref.current, pending: command })) { setError('Cannot preserve the save request in this browser. Free browser storage before trying again.'); return false; }
+    const cue = !ref.current.pending && intendsCompletion([{task: confirmedTask, value: ref.current.value}]) ? feedback.prepare() : undefined;
+    let played = false;
     persist({ ...ref.current, pending: command }); saving.current = true; setBusy(true); setError('');
     try {
       const confirmed = await commit<Task>(command), retained = readLocal<TaskEditorDraft>(key);
@@ -84,6 +90,10 @@ export function TaskEditor({ task, snapshot, close, saved, openOrigin, openTask,
         saved(confirmed, false); return false;
       }
       if (mounted.current) { ref.current = next.draft; setState(next.draft); setConfirmedTask(confirmed); }
+      if (cue && mounted.current && next.clean && confirmed.value.status === 'done' && !confirmed.value.trashed) {
+        played = true;
+        void cue.play();
+      }
       saved(confirmed, next.clean); return true;
     }
     catch (reason) {
@@ -102,10 +112,21 @@ export function TaskEditor({ task, snapshot, close, saved, openOrigin, openTask,
         else if (['validation', 'invalid_time', 'invalid_reminder_time', 'missing_project', 'invalid_dependency', 'dependency_open', 'checklist_open', 'invalid_occurrence', 'task_trashed', 'task_required', 'invalid_parent', 'task_has_children'].includes(reason.code)) persist({ ...ref.current, pending: undefined });
       }
       return false;
-    } finally { saving.current = false; if (mounted.current) setBusy(false); }
+    } finally { if (!played) cue?.stop(); saving.current = false; if (mounted.current) setBusy(false); }
   };
   const tabs: { id: TaskSection; label: string }[] = [{ id: 'details', label: 'Details' }, { id: 'dates', label: 'Dates & Reminders' }, { id: 'history', label: 'History' }];
   const locked = busy || launchPending || !!state.pending || !!task.value.trashed;
+  const previewSteps = choosingSteps && !locked && !!state.value.title.trim() &&
+    !state.value.trashed && !['done','skipped'].includes(state.value.status);
+  function reviewSteps() {
+    if (section !== 'details' && !selectSection('details')) return;
+    requestAnimationFrame(() => {
+      const panel = body.current?.querySelector<HTMLElement>('.guide-preview');
+      const control = panel?.querySelector<HTMLButtonElement>('button.primary:not(:disabled)') ?? panel?.querySelector('select');
+      control?.focus();
+      control?.scrollIntoView({block:'nearest'});
+    });
+  }
   const zones = (value?: string) => [...new Set([value ?? snapshot.layout.value.timezone, 'UTC', 'America/Los_Angeles', 'America/New_York', 'Europe/London', 'Asia/Tokyo'])];
   const occurrence = snapshot.taskState?.occurrences.find(item => item.taskId === task.id);
   const recurrence = occurrence && taskPresentationContext(snapshot.taskState, snapshot.routines).presentation[task.id]?.recurrence;
@@ -124,13 +145,16 @@ export function TaskEditor({ task, snapshot, close, saved, openOrigin, openTask,
       const disclosure = field.closest('details'); if (disclosure) disclosure.open = true;
       if (target) flushSync(() => { setSection(target); if (target === 'history') setHistoryOpen(true); });
       requestAnimationFrame(() => field.focus());
-    }} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); if (!event.currentTarget.querySelector('dialog[open]')) event.currentTarget.requestSubmit(); } }} onSubmit={event => { event.preventDefault(); void submit(); }}>
+    }} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); if (!event.currentTarget.querySelector('dialog[open]')) event.currentTarget.requestSubmit(); } }} onSubmit={event => { event.preventDefault(); if (previewSteps) reviewSteps(); else void submit(); }}>
       <div className="task-details-body" ref={body}>
         {occurrence && <section className="task-details-occurrence" aria-label="Original Occurrence"><TaskOccurrenceDetails occurrence={occurrence} status={task.value.status}/><p className="metadata">{recurrence ? `Original schedule: every ${recurrence.interval} ${{ daily: 'day', weekly: 'week', monthly: 'month', yearly: 'year' }[recurrence.cadence]}${recurrence.interval === 1 ? '' : 's'}. ` : 'Original cadence unavailable. '}Changes here affect only this occurrence.</p>{openFutureSchedule && futureSchedule ? <button type="button" onClick={() => navigate(openFutureSchedule)}>Edit Future Schedule</button> : <p className="metadata">The original series is unavailable. This occurrence stays editable.</p>}</section>}
         <section role="tabpanel" id={`${panelId}-details`} aria-labelledby={`${panelId}-tab-details`} data-task-section="details" hidden={section !== 'details'}>
           {task.value.origin && openOrigin && <div className="notice"><span>Linked {task.value.origin.kind} · Source Version {task.value.origin.revision}</span><button type="button" onClick={() => navigate(() => openOrigin(task.value.origin!))}>Open Source</button></div>}
           <fieldset disabled={locked}>
             <label>Title<input autoFocus={initialSection === 'details'} value={state.value.title} required maxLength={300} onChange={event => change({ title: event.target.value })} placeholder="A clear next step"/></label>
+            <TaskGuide taskId={task.id} planning={previewSteps} plan={chooseSteps} snapshot={snapshot} value={state.value} change={change}
+              editSteps={() => body.current?.querySelector<HTMLInputElement>('.task-checklist .checklist-edit > input')?.focus()}
+              open={openTask ? item => navigate(() => openTask(item)) : undefined}/>
             <label>Notes<textarea rows={4} value={state.value.notes} maxLength={10000} onChange={event => change({ notes: event.target.value })} placeholder="Context, a useful link, or where to begin"/></label>
           </fieldset>
           <TaskAssistantWork taskId={task.id} key={`${snapshot.deviceId}:${snapshot.epoch}:${task.id}`} taskRevision={state.revision} value={state.value} acceptedResult={confirmedTask.value.workResult} snapshot={snapshot} dirty={dirty} saved={task.revision > 0 && !task.value.trashed} openOrigin={openOrigin ? origin => navigate(() => openOrigin(origin)) : undefined} blocked={busy || !!state.pending || needsReview || state.epoch !== snapshot.epoch || !!reviewAttemptId}
@@ -138,14 +162,14 @@ export function TaskEditor({ task, snapshot, close, saved, openOrigin, openTask,
             onTaskConfirmed={(entity, captured) => { const current = ref.current; const next = adoptTaskConfirmation(current, captured, entity, snapshot.epoch); if (next !== current && !persist(next)) return false; if (next.epoch !== snapshot.epoch || next.pending || next.revision < entity.revision) { setError('Review the kept task draft before continuing this Assistant request.'); return false; } setConfirmedTask(previous => entity.revision > previous.revision ? entity : previous); return true; }}
             onLinkWork={plan => { if (dirty || busy || launchPendingRef.current || ref.current.pending || needsReview) return; change({ workLink: { assignmentId: plan.id, assignmentRevision: plan.revision, taskRevision: ref.current.revision } }); void submit(); }} onReview={id => setReviewAttemptId(id)}/>
           <fieldset disabled={locked}>
-            <div className="form-grid"><label>Status<select value={state.value.status} onChange={event => change({ status: event.target.value as Task['status'] })}>{Object.entries(statusNames).filter(([status]) => status !== 'skipped' || snapshot.taskState?.occurrences.some(occurrence => occurrence.taskId === task.id)).map(([status, name]) => <option key={status} value={status}>{name}</option>)}</select></label><label>Priority<select value={state.value.priority ?? 'normal'} onChange={event => change({ priority: event.target.value as Task['priority'] })}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label></div>
+            <div className="form-grid"><label>Status<select value={state.value.status} onChange={event => change({ status: event.target.value as Task['status'] })}>{Object.entries(statusNames).filter(([status]) => status !== 'skipped' || snapshot.taskState?.occurrences.some(occurrence => occurrence.taskId === task.id)).map(([status, name]) => <option key={status} value={status}>{status === 'open' && guidance(state.value, snapshot.tasks).blocked.length ? 'Open · Prerequisite Needed' : name}</option>)}</select></label><label>Priority<select value={state.value.priority ?? 'normal'} onChange={event => change({ priority: event.target.value as Task['priority'] })}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label></div>
             {(state.value.status === 'waiting' || state.value.status === 'blocked') && <label>Waiting On<input maxLength={1000} value={state.value.waitReason ?? ''} onChange={event => change({ waitReason: event.target.value })} placeholder="The next checkpoint or missing prerequisite"/></label>}
             <div className="form-grid"><label>Project<select value={state.value.projectId ?? ''} onChange={event => change({ projectId: event.target.value || null })}><option value="">Personal</option><ProjectOptions snapshot={snapshot} selected={state.value.projectId}/></select></label><label>Estimate (Minutes)<input type="number" min={0} max={1440} value={state.value.estimateMinutes || ''} onChange={event => change({ estimateMinutes: Number(event.target.value) })}/></label></div>
             {!state.value.planned && <label>Keep In<select value={state.value.bucket ?? 'capture'} onChange={event => change({ bucket: event.target.value as Task['bucket'] })}><option value="capture">Unsorted · Plan Later</option><option value="anytime">Anytime · No Planned Date</option></select></label>}
             <SubtaskFields owner={task.id} value={state.value} change={change} snapshot={snapshot}/>
             <TaskFamily task={task} value={state.value} snapshot={snapshot} change={change} openTask={openTask ? next => navigate(() => openTask(next)) : undefined} newTask={newTask ? defaults => navigate(() => newTask(defaults)) : undefined}/>
             <details className="task-more"><summary>Prerequisites & Source Links</summary><div className="task-detail-fields">
-              <label>Add A Prerequisite<select value="" onChange={event => { if (event.target.value) change({ dependencies: [...(state.value.dependencies ?? []), event.target.value] }); }}><option value="">Choose A Task</option>{snapshot.tasks.filter(item => item.id !== task.id && !state.value.dependencies?.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.value.title}</option>)}</select></label>
+              <label>Add A Prerequisite<select value="" disabled={(state.value.dependencies?.length ?? 0) >= 20} onChange={event => { if (event.target.value) change({ dependencies: [...(state.value.dependencies ?? []), event.target.value] }); }}><option value="">Choose A Task</option>{dependencyOptions(task.id, state.value, snapshot.tasks).map(item => <option key={item.id} value={item.id}>{item.value.title}</option>)}</select></label>
               {state.value.dependencies?.map(id => <div className="task-dependency" key={id}><span>{snapshot.tasks.find(item => item.id === id)?.value.title ?? 'Unavailable Prerequisite'}</span><button type="button" aria-label={`Remove prerequisite ${snapshot.tasks.find(item => item.id === id)?.value.title ?? id}`} onClick={() => change({ dependencies: state.value.dependencies!.filter(item => item !== id) })}>Remove</button></div>)}
               {(state.value.sources ?? []).map((source, index) => <div className="source-edit" key={index}><label>Source Name<input required maxLength={100} value={source.label} onChange={event => change({ sources: state.value.sources!.map((item, n) => n === index ? { ...item, label: event.target.value } : item) })}/></label><label>Source URL<input type="url" required maxLength={2000} value={source.url} onChange={event => change({ sources: state.value.sources!.map((item, n) => n === index ? { ...item, url: event.target.value } : item) })}/></label>{/^https?:\/\//.test(source.url) && <a href={source.url} target="_blank" rel="noreferrer">Open Source</a>}<button type="button" onClick={() => change({ sources: state.value.sources!.filter((_, n) => n !== index) })}>Remove Source</button></div>)}
               <button type="button" disabled={(state.value.sources?.length ?? 0) >= 10} onClick={() => change({ sources: [...(state.value.sources ?? []), { label: '', url: '' }] })}>Add Source Link</button>
@@ -175,7 +199,7 @@ export function TaskEditor({ task, snapshot, close, saved, openOrigin, openTask,
         </section>
         {error && <div className="notice warning" role="alert"><AlertCircle size={18}/><div><p>{error}</p>{conflict && <p>Host version: <strong>{conflict.value.title}</strong> · {conflict.value.status}</p>}{needsReview && state.epoch === snapshot.epoch && <button type="button" onClick={() => { persist({ ...ref.current, revision: conflict?.revision ?? 0, epoch: snapshot.epoch, pending: undefined }); setNeedsReview(false); setError('Your proposal is ready for an explicit save.'); }}>Keep My Proposal For Review</button>}</div></div>}
       </div>
-      <footer className="dialog-footer task-details-footer"><span className="metadata" role="status">{task.value.trashed ? 'Restore this task from Trash to edit it' : storageError ? 'Keep this window open · browser storage is full' : launchPending ? 'Checking the original Assistant request · edits paused' : state.pending ? 'Original save unconfirmed · edits paused' : dirty || !task.revision ? 'Draft kept on this device · not saved yet' : 'Saved on the host'}</span><button type="button" className="quiet" onClick={keepAndClose}>{task.value.trashed ? 'Close' : 'Keep For Later'}</button><button type="submit" className="primary" disabled={busy || launchPending || !!task.value.trashed || needsReview || !state.value.title.trim()}><Save size={17}/>{busy ? 'Saving…' : state.pending ? 'Check Save' : 'Save Task'}</button></footer>
+      <footer className="dialog-footer task-details-footer"><span className="metadata" role="status">{task.value.trashed ? 'Restore this task from Trash to edit it' : storageError ? 'Keep this window open · browser storage is full' : launchPending ? 'Checking the original Assistant request · edits paused' : state.pending ? 'Original save unconfirmed · edits paused' : previewSteps ? 'Preview only · Add steps or cancel before saving' : dirty || !task.revision ? 'Draft kept on this device · not saved yet' : 'Saved on the host'}</span><button type="button" className="quiet" onClick={keepAndClose}>{task.value.trashed ? 'Close' : 'Keep For Later'}</button>{previewSteps ? <button type="button" className="primary" onClick={reviewSteps}>Review Steps</button> : <button type="submit" className="primary" disabled={busy || launchPending || !!task.value.trashed || needsReview || !state.value.title.trim()}><Save size={17}/>{busy ? 'Saving…' : state.pending ? 'Check Save' : 'Save Task'}</button>}</footer>
     </form>
     {reviewAttemptId && <TaskWorkReview draftValue={ref.current.value} attemptId={reviewAttemptId} close={() => setReviewAttemptId(null)} pending={!!state.pending} saveError={error} acceptedAttemptId={confirmedTask.value.workResult?.attemptId} onAccept={async attempt => { if (saving.current || launchPendingRef.current || busy || needsReview) return false; if (!ref.current.pending) change({ workResult: workResultPayload(attempt, Date.now()) }); return submit(); }}/>}
   </TaskDetailsShell>;

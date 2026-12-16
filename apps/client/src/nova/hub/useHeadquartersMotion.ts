@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { motionPreference } from '../../interaction-feedback';
 import type { HubMember } from '../../../../../packages/domain/agent-hub';
 import type { HubMeetingState } from '../../../../../packages/domain/hub-meetings';
 import type { AgentActivityState, AgentActivityEvent } from '../../../../../packages/domain/agent-activity';
@@ -21,7 +22,7 @@ export function useHeadquartersMotion(floor: RefObject<HTMLDivElement|null>, ros
   const api=useRef<{enqueue:(id:string,to:HeadquartersPlace,origin?:AgentActivityEvent['origin'])=>void;settle:(id:string,to:HeadquartersPlace)=>void;stop:(id:string)=>void;reset:()=>void;showSpeech:()=>void}|undefined>(undefined);
   useEffect(()=>{
     let disposed=false;
-    const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+    const reduce=motionPreference();
     const pref=(id:string)=>live.current.activity?.preferences.find(p=>p.agentId===id)?.value;
     const lane=()=>{
       const host=floor.current,hall=host?.querySelector<HTMLElement>('.hq-hallway');if(!host||!hall)return null;
@@ -50,7 +51,7 @@ export function useHeadquartersMotion(floor: RefObject<HTMLDivElement|null>, ros
     };
     const parkVisitor=()=>{const hall=lane();if(!hall)return;visitorPoint.current={x:clip(point('you','visit')?.x??(hall.left+hall.right)/2,hall.left+16,hall.right-16),y:hall.y};setVisitor(visitorPoint.current);};
     const finish=(request:Travel)=>{if(active.current!==request)return;active.current=null;frame.current=0;setMoving(null);locations.current[request.id]=request.to;if(request.id==='you'&&request.to==='visit')parkVisitor();if(request.to!=='commons')release(request.id);savePlaces();pump();showSpeech();};
-    const tick=(now:number)=>{const request=active.current;if(disposed||!request||document.hidden)return;if(request.started===null)request.started=now;const elapsed=request.elapsed+now-request.started;if(!paint(request,elapsed)||elapsed>=request.duration){finish(request);return;}frame.current=requestAnimationFrame(tick);};
+    const tick=(now:number)=>{const request=active.current;if(disposed||!request||document.hidden)return;if(request.started===null)request.started=now;const elapsed=request.elapsed+now-request.started;if(reduce.matches||!paint(request,elapsed)||elapsed>=request.duration){finish(request);return;}frame.current=requestAnimationFrame(tick);};
     const pump=()=>{
       if(disposed||document.hidden||active.current||!queue.current.length||live.current.stale)return;
       const request=queue.current.shift()!,p=pref(request.id);

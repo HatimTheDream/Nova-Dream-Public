@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { HomeCollection, HomeReference, HomeResource } from '../../../packages/domain/home-library';
 import { exactHomeReference, homeReferenceKey } from '../../../packages/domain/home-library-view';
+import { SourceCaption, SourceMark } from './HomeSource';
 import { ComposerMenu } from './ComposerMenu';
 import { Filter, Search, X } from './icons';
 import { emptySourcePickerView, type SourcePickerView } from './home-source-picker-view';
@@ -24,6 +25,7 @@ export function HomeSourcePicker({ resources, selected, select, busy = false, di
  const [localView, setLocalView] = useState<SourcePickerView>(emptySourcePickerView);
  const currentView = view ?? localView, { query, limit } = currentView;
  const updateView = (patch: Partial<SourcePickerView>) => { const next = { ...currentView, ...patch };if (changeView) changeView(next);else setLocalView(next); };
+ const previewable = compact && inspect;
  const current = resources.filter(resource => resource.availability === 'current');
  const needle = query.trim().toLocaleLowerCase();
  const collection = collections.find(item => item.id === currentView.collection && !item.archived);
@@ -42,8 +44,11 @@ export function HomeSourcePicker({ resources, selected, select, busy = false, di
   <div className="home-source-picker">{matches.slice(0, limit).map(resource => {
    const reference = resource.reference, key = homeReferenceKey(reference), kept = selected.some(item => homeReferenceKey(item) === key);
    const blocked = busy || disabled?.(reference) || (!kept && selectionLimit !== undefined && selectionCount >= selectionLimit);
-   const row = <label className="check-label" key={key}><input type="checkbox" checked={selected.some(item => exactHomeReference(item, reference))} disabled={blocked} onChange={event => select(event.target.checked ? [...selected.filter(item => homeReferenceKey(item) !== key), reference] : selected.filter(item => homeReferenceKey(item) !== key))}/><span><strong>{resource.title}</strong><small>{resource.subtitle}</small></span></label>;
-   return compact && inspect ? <div className="home-source-choice" key={key}>{row}<button className="compact-action compact-utility" disabled={busy} aria-label={`Preview ${resource.title}`} onClick={() => inspect(resource)}>Preview</button></div> : row;
+   const row = <label className="check-label" key={key}><input type="checkbox" checked={selected.some(item => exactHomeReference(item, reference))} disabled={blocked} onChange={event => select(event.target.checked ? [...selected.filter(item => homeReferenceKey(item) !== key), reference] : selected.filter(item => homeReferenceKey(item) !== key))}/>
+    {previewable && <SourceMark kind={reference.kind}/>}
+    <span><strong>{resource.title}</strong>{previewable ? <SourceCaption item={resource}/> : <small>{resource.subtitle}</small>}</span>
+   </label>;
+   return previewable ? <div className="home-source-choice" key={key}>{row}<button className="compact-action compact-utility" disabled={busy} aria-label={`Preview ${resource.title}`} onClick={() => previewable(resource)}>Preview</button></div> : row;
   })}</div>
   {matches.length > limit && <button onClick={() => updateView({ limit: Math.min(100000, limit + 40) })}>Show More Sources ({matches.length - limit} Remaining)</button>}
   {!matches.length && <p className="metadata">{needle ? 'No sources match this search. Your selections are kept.' : 'No current sources are available.'}</p>}

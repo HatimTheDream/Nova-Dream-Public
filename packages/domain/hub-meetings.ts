@@ -5,6 +5,9 @@ export const meetingCommandSchema=z.discriminatedUnion('type',[
   z.object({...envelope,type:z.enum(['start','pause','end']),meetingId:z.uuid(),expectedRevision:z.number().int().positive()}).strict(),
 ]);
 export type HubMeeting = {
+  taskHelpComplete?:true;
+  adviceChoice?:{choice:import('./review-decision.js').AdviceChoice;at:number;revision:number};
+  review?: Pick<import('./review-skills.js').SecondOpinion,'focus'|'check'>;
   id:string;revision:number;roomId:string;title:string;agenda:string;createdAt:number;updatedAt:number;
   state:'gathered'|'running'|'paused'|'complete'|'ended';message:string;next:number;
   attendees:{id:string;name:string;revision:number}[];

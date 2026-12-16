@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { canonical } from '../packages/domain/contracts.js';
 import { request as httpRequest } from 'node:http';
+import { WorkerTransport } from './fixtures/assignment-worker.js';
+import { defaultAgentActivityPreferences } from '../packages/domain/agent-activity.js';
 import { startServer } from '../apps/service/http.js';
 import { HostBrowser } from '../apps/service/host-browser.js';
 import { PhoneHost } from '../apps/service/phone-host.js';
@@ -31,10 +33,15 @@ function call(target: string, path: string, value?: unknown, headers: Record<str
 }
 const remote = { Host: new URL(origin).host, Origin: origin, 'Tailscale-User-Login': 'owner@example.test' };
 
-async function pairedWorkflow(t: test.TestContext, providers?: Providers) {
+async function pairedWorkflow(t: test.TestContext, providers?: Providers, withWorker=false) {
   const directory = mkdtempSync(join(tmpdir(), 'edition3-phone-workflow-'));
-  const service = await startServer({ directory, port: 0, phonePort: 0, providers, phoneTransport: { reconcile: async () => ({ state: 'ready', origin, message: 'Fixture private route' }), disable: async () => {} } });
-  t.after(async () => { await service.close(); rmSync(directory, { recursive: true, force: true }); });
+  let worker:WorkerTransport|undefined;
+  if(withWorker){
+    const initial=new Store(directory),epoch=initial.epoch;
+    initial.close();worker=new WorkerTransport(directory,epoch);
+  }
+  const service = await startServer({ directory, port: 0, phonePort: 0, providers, gateway:worker, phoneTransport: { reconcile: async () => ({ state: 'ready', origin, message: 'Fixture private route' }), disable: async () => {} } });
+  t.after(async () => { await service.close(); worker?.stopJournal?.();rmSync(directory, { recursive: true, force: true }); });
   const owner = await call(service.origin, 'session', {}), ownerHeaders = { Cookie: owner.cookie!.split(';')[0] };
   const command = () => ({ requestId: randomUUID(), epoch: service.store.epoch });
   await call(service.origin, 'phone/enable', command(), ownerHeaders);
@@ -42,8 +49,50 @@ async function pairedWorkflow(t: test.TestContext, providers?: Providers) {
   const paired = await call(service.phoneHost.localOrigin, 'pair', { requestId: randomUUID(), code: challenge.data.code, name: 'Workflow phone' }, remote);
   assert.equal(paired.status, 200);
   const headers = { ...remote, Cookie: paired.cookie!.split(';')[0] };
-  return { service, command, ownerHeaders, ownerId: owner.data.deviceId, phoneId: paired.data.deviceId, headers, phone: (path: string, value?: unknown) => call(service.phoneHost.localOrigin, path, value, headers) };
+  return { service, worker, command, ownerHeaders, ownerId: owner.data.deviceId, phoneId: paired.data.deviceId, headers, phone: (path: string, value?: unknown) => call(service.phoneHost.localOrigin, path, value, headers) };
 }
+
+test('linked mail follows the authorized phone session without giving control of a different device’s send', async t => {
+  const f = await pairedWorkflow(t), scopes = ['https://www.googleapis.com/auth/gmail.readonly'];
+  const id = 'task:' + randomUUID(), receipt = randomUUID(), epoch = f.command().epoch;
+  const accountId = randomUUID(), generation = randomUUID(), path = 'mail/reply-links';
+  f.service.store.mutate(f.ownerId, { ...f.command(), kind: 'task', entityId: id, expectedRevision: 0,
+    payload: { title: 'Review the request', status: 'open', notes: '', planned: '', due: '' } });
+  f.service.store.internalWrite('accounts:item:' + accountId, {
+    id: accountId, generation, provider: 'google', subject: 'fixture', email: 'tester@example.test', label: 'Example',
+    revision: 1, state: 'connected', scopes, capabilities: accountCapabilities('google', scopes),
+  });
+  f.service.store.internalWrite('mail:delivery:head:' + receipt, { device: f.ownerId, completed: ['send'], review: {
+    id: receipt, accountId, epoch, generation, provider: 'google', revision: 3, updatedAt: new Date().toISOString(),
+    mode: 'send', state: 'accepted', source: { threadId: 'hello', messageId: 'one', subject: 'Review', from: 'staff@example.test' },
+  } });
+  const input = { ...f.command(), expectedRevision: 0, action: 'link', taskId: id, revision: 1, receipt };
+  assert.equal((await f.phone(path, input)).status, 409);
+  assert.equal((await call(f.service.origin, path, input, f.ownerHeaders)).status, 200);
+  const linked = await f.phone(path);
+  assert.equal(linked.status, 200);
+  assert.equal(linked.data.links[0].ownReceipt, undefined);
+  assert.equal(linked.data.links[0].taskId, id);
+  assert.equal((await f.phone('mail/delivery/read', { epoch, operationId: receipt })).status, 404);
+  await call(f.service.origin, 'phone/revoke', { ...f.command(), deviceId: f.phoneId }, f.ownerHeaders);
+  assert.equal((await f.phone(path)).status, 401);
+});
+
+test('a paired phone can review and change chart roles without changing an agent', async t => {
+  const f = await pairedWorkflow(t);
+  const id = 'agent:' + randomUUID();
+  const agent = f.service.store.mutate(f.ownerId, { ...f.command(), kind: 'agent', entityId: id, expectedRevision: 0,
+    payload: { ...blankRecord('agent', 'UTC'), name: 'Jo', position: 'Planner' } });
+  const matches = { planner: { id, revision: 1 } };
+  const input = { ...f.command(), expectedRevision: 0, matches };
+  assert.equal((await f.phone('agents/hub')).data.teamRoles.revision, 0);
+  assert.equal((await f.phone('agents/hub/roles')).status, 403);
+  assert.equal((await f.phone('agents/hub/roles', input)).status, 200);
+  const hub = await call(f.service.origin, 'agents/hub', undefined, f.ownerHeaders);
+  assert.deepEqual(hub.data.teamRoles.matches, matches);
+  assert.equal((await call(f.service.origin, 'agents/hub/roles', { ...input, ...f.command() }, f.ownerHeaders)).status, 409);
+  assert.deepEqual(f.service.store.readEntity('agent', id), agent);
+});
 
 test('paired phone can read agent approvals and gather/end the canonical boardroom without dispatching work', async t => {
   const f = await pairedWorkflow(t);
@@ -335,4 +384,51 @@ test('access context explains only the matching revoked phone session and does n
   assert.equal(known.data.epoch, undefined); assert.equal(known.data.workspaceEpoch, undefined);
   assert.equal(unknown.data.pairingReason, 'required');
   assert.equal((await call(f.service.origin, 'access/context', undefined, f.ownerHeaders)).data.pairingReason, undefined);
+});
+
+test('paired phone chooses advice from a four-turn review, with stale, replay and revocation checks',async t=>{
+  const f=await pairedWorkflow(t,undefined,true);
+  const {store,origin,assignments,hubMeetings}=f.service,worker=f.worker!;
+  const post=(path:string,value:unknown)=>call(origin,path,value,f.ownerHeaders);
+  const ids:string[]=[];
+  for(const [i,name] of ['Willow','June','Nina'].entries()){
+    const agentId='agent:'+randomUUID();ids.push(agentId);
+    store.mutate(f.ownerId,{...f.command(),kind:'agent',entityId:agentId,expectedRevision:0,
+      payload:{...blankRecord('agent','UTC'),name,position:'Planning',access:{tasks:'read'}}});
+    const {sleep,...prefs}=defaultAgentActivityPreferences();
+    assert.equal((await post('agents/activity',{...f.command(),agentId,type:'preferences',expectedRevision:0,
+      value:{...prefs,secondOpinion:{when:'ask',limit:1,skills:i===1?['start']:['risk']}}})).status,200);
+  }
+  const taskId='task:'+randomUUID(),taskRevision=1,path='agents/task-help',save=path+'/decision';
+  const task=store.mutate(f.ownerId,{...f.command(),kind:'task',entityId:taskId,expectedRevision:0,
+    payload:{title:'Prepare the stage',notes:'Private notes',planned:'',due:'',priority:'normal',status:'active'}});
+  const query=path+'?'+new URLSearchParams({taskId,taskRevision:'1'});
+  const view=await f.phone(query);
+  assert.equal(view.status,200);
+  const start={...f.command(),taskId,taskRevision,review:view.data.review,confirmed:true,lead:ids[0],
+    helper:ids[1],second:{reviewer:ids[2],focus:'start',check:'risk'}};
+  assert.equal((await f.phone(path,start)).status,200);
+  for(const [i,text] of ['Where to start?','Place one light.','CHANGE\nTest the outlet first.','ASK\nIs the outlet ready?'].entries()){
+    for(let n=0;n<40&&worker.nativeCalls.length<=i;n++){
+      await hubMeetings.reconcile();await new Promise(r=>setTimeout(r,15));
+    }
+    assert.equal(worker.nativeCalls.length,i+1);
+    const attempt=hubMeetings.state().current!.turns[i].attemptId!;
+    worker.finish(text);await assignments.reconcile(attempt);await hubMeetings.reconcile();
+  }
+  const decision=(await call(origin,query,undefined,f.ownerHeaders)).data.activity.decision;
+  assert.equal(decision.state,'open');assert.equal(decision.options[1].key,'reviewer');
+  const choose={...f.command(),taskId,taskRevision,review:decision.review,expectedRevision:0,confirmed:true,choice:'reviewer'};
+  assert.equal((await f.phone(save)).status,403);
+  assert.equal((await f.phone(save,{...choose,apply:true})).status,400);
+  const response=await f.phone(save,choose);
+  assert.equal(response.status,200);assert.deepEqual((await f.phone(save,choose)).data,response.data);
+  assert.equal((await post(save,{...choose,...f.command(),choice:'owner'})).status,409);
+  const current=(await call(origin,query,undefined,f.ownerHeaders)).data.activity.decision;
+  assert.equal(current.choice,'reviewer');assert.equal(current.revision,1);
+  assert.equal(hubMeetings.state().history[0].adviceChoice?.choice,'reviewer');
+  await post('phone/revoke',{...f.command(),deviceId:f.phoneId});
+  assert.equal((await f.phone(save,{...choose,...f.command(),expectedRevision:1,choice:'owner'})).status,401);
+  assert.deepEqual(store.readEntity('task',taskId),task);
+  assert.equal(worker.nativeCalls.length,4);
 });

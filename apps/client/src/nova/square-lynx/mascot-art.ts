@@ -1,6 +1,7 @@
 import { extraMarkings, extraClothing, extraFeatures, extraEyewear } from './mascot-art-extended';
 import { defaultMascotAppearance, normalizeMascotAppearance, type MascotAppearance } from '../../../../../packages/domain/mascot-appearance';
-export type MascotExpression = 'idle' | 'listening' | 'speaking';
+import { drawPortrait } from './portrait-art';
+export type MascotExpression = 'idle' | 'listening' | 'speaking' | 'wink' | 'celebrate';
 /** Approved Nova artwork. All interpolated appearance values pass the domain validator. */
 function mix(hex: string, target: string, amount: number) {
   const a = hex.match(/[a-f\d]{2}/gi)!.map(x => parseInt(x, 16));
@@ -168,9 +169,14 @@ function eyewear(a: MascotAppearance) {
 let sequence = 0;
 export function renderMascot(input: unknown = defaultMascotAppearance, options: { size?: number; expression?: MascotExpression; uid?: string } = {}) {
   const a = normalizeMascotAppearance(input);
-  const pose: MascotExpression = options.expression === 'listening' || options.expression === 'speaking' ? options.expression : 'idle';
+  const expression = options.expression;
+  const pose: MascotExpression = expression === 'listening' || expression === 'speaking' ? expression : 'idle';
   const id = 'nova-' + String(options.uid || ++sequence).replace(/[^a-z0-9_-]/gi, '');
   const size = typeof options.size === 'number' && Number.isFinite(options.size) ? Math.max(16, Math.min(1600, options.size)) : 400;
+  if (a.portrait) {
+    const action = expression === 'wink' || expression === 'celebrate' ? expression : pose;
+    return drawPortrait({ ...a, portrait: a.portrait }, id, action, size);
+  }
   const muzzle = mix(a.fur, '#ffffff', .52);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="${size}" height="${size}" role="img" aria-label="${a.face} Nova lynx, ${a.pattern} markings, ${a.outfit}, ${pose}">
     <rect width="400" height="400" fill="${a.fur}"/>

@@ -8,6 +8,11 @@ browser = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(browser)
 
 class BrowserMemoryAdmissionTest(unittest.TestCase):
+    def test_per_unit_soft_limit_leaves_the_hard_limit_unchanged(self):
+        self.assertEqual(browser.browser_memory_properties(), [
+            '--property=MemoryHigh=1476395008', '--property=MemoryMax=2147483648'])
+        self.assertLess(browser.MEMORY_HIGH_BYTES, browser.MEMORY_MAX_BYTES * 0.8)
+
     def test_fixed_browser_cap_preserves_two_gib_host_reserve(self):
         self.assertEqual(browser.MEMORY_MAX_BYTES, 2*1024**3)
         self.assertEqual(browser.HOST_RESERVE_BYTES, 2*1024**3)

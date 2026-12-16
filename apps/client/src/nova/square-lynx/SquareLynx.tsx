@@ -4,6 +4,7 @@ import { MascotSvg } from './MascotSvg';
 import type { MascotExpression } from './mascot-art';
 import { SquareLynxSvg } from './SquareLynxSvg';
 import './square-lynx.css';
+import './portrait-motion.css';
 
 export const SQUARE_LYNX_SIZES = { icon: 40, roster: 72, profile: 220, creator: 300, hub: 84 } as const;
 export type SquareLynxSize = keyof typeof SQUARE_LYNX_SIZES;
@@ -29,6 +30,7 @@ export function SquareLynx({ appearance, accessibility, size = 'roster', classNa
       role={accessibility.mode === 'informative' ? 'img' : undefined}
       aria-label={accessibility.mode === 'informative' ? accessibility.label.trim() || 'Square lynx avatar' : undefined}
       aria-hidden={accessibility.mode === 'decorative' ? true : undefined}
+      data-reacting={expression !== 'idle' || undefined}
       style={{ display: 'inline-block', width: dimension, height: dimension }}
       className={['square-lynx', `square-lynx-${size}`, className].filter(Boolean).join(' ')}
     >

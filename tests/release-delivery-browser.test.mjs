@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {verifyBrowserUnitLimits} from '../scripts/release-delivery-browser-remote-worker.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, resolve, dirname, sep } from 'node:path';
@@ -298,4 +299,12 @@ test('rejected collected browser proof preserves the remote profile and evidence
       :{state:'screenshot',sha256:sha256(pixels),bytes:pixels.length,offset:0,base64:pixels.toString('base64')};return {exitCode:0,stdout:JSON.stringify(output)};};
   await assert.rejects(remoteBrowserAcceptance(context,{options,transport,dir:root,input,observeOnly:true,run,verifyBeforeCleanup:()=>{throw Error('browser-proof-rejected');}}),/browser-proof-rejected/);
   assert.deepEqual(modes,['status','screenshot']);assert.equal(existsSync(join(root,'remote-cleanup.json')),false);
+});
+
+test('remote browser needs both effective kernel limits before Chromium starts', () => {
+  verifyBrowserUnitLimits('1476395008', '2147483648');
+  for (const pair of [['max','2147483648'], ['1476395008','max'], ['1476395007','2147483648'],
+      ['1476395008','2147483649'], ['','2147483648'], ['1476395008','']]) {
+    assert.throws(() => verifyBrowserUnitLimits(...pair), /browser-unit-memory-policy-mismatch/);
+  }
 });

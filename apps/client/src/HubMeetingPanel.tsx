@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { reviewSkills } from '../../../packages/domain/review-skills';
 import { lazy } from './preload-lazy';
 import type { HubMember } from '../../../packages/domain/agent-hub';
 import type { HubMeeting, HubMeetingState } from '../../../packages/domain/hub-meetings';
@@ -37,7 +38,10 @@ export function HubMeetingPanel({state,roster,layout,epoch,draftKey,refresh,clos
       {pending&&<div className="notice">A meeting change needs reconciliation.<button disabled={busy} onClick={()=>void command(pending)}>Check Original Change</button></div>}
       {selectingHistory&&!selectedHistory?<p role="status">{historyError?'The original discussion is unavailable. Its reference is kept.':'Opening the original discussion…'}</p>:current?<>
         <p className="metadata" role="status">{current.message}</p><p className="hub-meeting-agenda">{current.agenda}</p>
-        <div className="hub-attendees">{current.attendees.map(a=><span key={a.id}>{a.name}{current.state==='running'&&current.turns[current.next]?.agentId===a.id?' · current turn':''}</span>)}</div>
+        {current.adviceChoice && <p className="notice"><span><strong>{current.adviceChoice.choice==='owner'?'You Chose To Handle This':
+          'You Kept '+current.turns[{helper:1,reviewer:2,lead:3}[current.adviceChoice.choice]]?.agentName+'’s Advice'}</strong>
+          <br/>{new Date(current.adviceChoice.at).toLocaleString()} · No task changes</span></p>}
+        <div className="hub-attendees">{current.attendees.map((a,i)=><span key={a.id}>{a.name}{current.review && ' · '+(i===0?'Lead':reviewSkills[i===1?current.review.focus:current.review.check].name)}{current.state==='running'&&current.turns[current.next]?.agentId===a.id?' · current turn':''}</span>)}</div>
         {!history&&<div className="button-row">
           {['gathered','paused'].includes(current.state)&&current.next<current.turns.length&&<button className="primary" disabled={busy||!!pending||!!unavailable} onClick={()=>void command({type:'start',meetingId:current.id,expectedRevision:current.revision})}>{current.state==='paused'?'Continue Discussion':'Start Discussion'}</button>}
           {current.state==='running'&&<button disabled={busy||!!pending||!!unavailable} onClick={()=>void command({type:'pause',meetingId:current.id,expectedRevision:current.revision})}>Pause Discussion</button>}

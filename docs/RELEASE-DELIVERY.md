@@ -1,5 +1,7 @@
 # Resumable release delivery
 
+During planning, if a full update may use retained startup and browser evidence, [check the proposed upgrade path locally](RELEASE-TOOLS.md#check-an-upgrade-path-early) in both editions. Use the accepted service version and build. This diagnostic can identify missing registrations or changed helper bytes before CI. Only verified candidates determine which route applies.
+
 Run `release:deliver` from the application root with an exact committed private/public source pair and a provisioned private deployment target. The normal command automatically enters the configured storage runner; a separate storage delivery command is unnecessary. The target configuration binds the trusted signing key, authenticated artifact access, protected staging parents, selected service identity and required qualification evidence. Keep this configuration, the journal, signing keys and operational evidence outside both source repositories. Provision the protected staging parent once; it is reusable across operation-specific children. See [storage setup and admission](RELEASE-STORAGE.md).
 
 ```sh

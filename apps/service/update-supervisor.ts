@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { SoftwareUpdateJob } from '../../packages/domain/software-update.js';
-import type { UpdateFeed, VerifiedUpdateRelease } from './update-feed.js';
+import { updateInstallRequestSchema, type UpdateInstallRequest, type UpdateReceipt, type SoftwareUpdateJob } from '../../packages/domain/software-update.js';
+import type { UpdateFeed, UpdateFeedInstalled, VerifiedUpdateRelease } from './update-feed.js';
 import type { UpdateHeartbeat, UpdateHostView } from './update-host-client.js';
 import type {OperatorMaintenance} from './operator-maintenance.js';
 import type {FrontendLease} from './frontend-lease.js';
@@ -26,6 +27,26 @@ export interface Installer {
 }
 const install=z.object({epoch:z.string().uuid(),candidateId:z.string().regex(/^[0-9a-f]{64}$/),releaseId:z.string().regex(/^[0-9a-f]{64}$/).optional(),currentCandidateId:z.string().regex(/^[0-9a-f]{64}$/),idempotencyKey:z.string().uuid(),when:z.enum(['now','idle'])}).strict();
 
+// A signed catalog can renew an unchanged offer. Every release field remains
+// bound, including the old runtime, runner, recovery contract and plugin.
+function sameOffer(previous: VerifiedUpdateRelease, current: VerifiedUpdateRelease) {
+  if (current.manifestSequence < previous.manifestSequence) return false;
+  if (current.manifestSequence === previous.manifestSequence) return isDeepStrictEqual(previous, current);
+  return isDeepStrictEqual(previous, { ...current, manifestSequence: previous.manifestSequence, manifestExpiresAt: previous.manifestExpiresAt });
+}
+
+// A runtime-only switch can keep the same application candidate. The source
+// and target are the two complete identities reviewed in the signed offer.
+function matchesInstallation(release:VerifiedUpdateRelease, actual:UpdateFeedInstalled, target:boolean) {
+  const prior=release.compatibility;
+  return actual.candidateId===(target?release.candidateId:release.fromCandidateId)
+    && actual.novaVersion===(target?release.novaVersion:prior.fromNovaVersion)
+    && actual.agentVersion===(target?release.agentVersion:prior.fromAgentVersion)
+    && actual.schemaVersion===(target?prior.toSchemaVersion:prior.fromSchemaVersion)
+    && actual.protocolVersion===prior.gatewayProtocol && actual.platform===release.platform
+    && actual.arch===release.arch && actual.nodeMajor===release.nodeMajor;
+}
+
 /** Durable single-job state machine owned by a separate host service. A browser
  * disconnect, application replacement or repeated click cannot re-run a switch. */
 export class UpdateSupervisor {
@@ -33,7 +54,7 @@ export class UpdateSupervisor {
   private job?:Job;
   private working?:Promise<void>;
   private stopped=false;
-  constructor(private readonly feed:Pick<UpdateFeed,'status'|'check'|'verifiedRelease'>,private readonly journal:UpdateJournal,private readonly installer:Installer,private readonly current:()=>string,private readonly now=Date.now,private readonly operator?:OperatorMaintenance,private readonly frontend?:FrontendLease) {this.job=journal.current();if(operator?.active)this.assertOperatorAdmission();if(frontend?.active)this.assertFrontendAdmission();}
+  constructor(private readonly feed:Pick<UpdateFeed,'status'|'check'|'verifiedRelease'>,private readonly journal:UpdateJournal,private readonly installer:Installer,private readonly current:(verify?:boolean)=>UpdateFeedInstalled,private readonly now=Date.now,private readonly operator?:OperatorMaintenance,private readonly frontend?:FrontendLease) {this.job=journal.current();if(operator?.active)this.assertOperatorAdmission();if(frontend?.active)this.assertFrontendAdmission();}
   assertOperatorAdmission(){if(this.frontend?.active||this.working||this.job&&(!terminal.has(this.job.state)||this.job.hold))throw new UpdateAdmissionError('An existing installation must settle before operator maintenance.');}
   assertFrontendAdmission(){if(this.operator?.active||this.working||this.job&&(!terminal.has(this.job.state)||this.job.hold))throw new UpdateAdmissionError('An existing installation or maintenance operation must settle before a frontend switch.');}
   private freshHeartbeat(){const age=this.heartbeat?this.now()-this.heartbeat.at:-1;return age>=0&&age<10000;}
@@ -42,31 +63,47 @@ export class UpdateSupervisor {
     const blockers=this.heartbeat?.blockers ?? [{code:'workspace_unknown',message:'Waiting for the workspace to reconnect.'}];
     const fresh=this.freshHeartbeat();
     const blocker=!fresh?{code:'workspace_unknown',message:'Waiting for the workspace to reconnect.'}:blockers[0];
-    return {...status,installation:this.frontend?.active?{supported:false,reason:'An interface update is being verified.'}:this.operator?.active?{supported:false,reason:'The host is undergoing operator maintenance.'}:this.job?.hold&&this.job.state==='failed'?{supported:false,reason:'The previous update needs host review before another installation.'}:{supported:true},...(this.job?{job:this.publicJob(this.job)}:{}),...(blocker?{blocker}:{}),holdFor:this.operator?.active?this.operator.holdFor:this.job?.hold?this.job.id:null};
+    return {...status,receiptLookup:true,installation:this.frontend?.active?{supported:false,reason:'An interface update is being verified.'}:this.operator?.active?{supported:false,reason:'The host is undergoing operator maintenance.'}:this.job?.hold&&this.job.state==='failed'?{supported:false,reason:'The previous update needs host review before another installation.'}:{supported:true},...(this.job?{job:this.publicJob(this.job)}:{}),...(blocker?{blocker}:{}),holdFor:this.operator?.active?this.operator.holdFor:this.job?.hold?this.job.id:null};
   }
   private publicJob(job:Job):SoftwareUpdateJob {
     const {id,candidateId,releaseId,state,requestedAt,updatedAt,message,download}=job;
     return {id,candidateId,...(releaseId?{releaseId}:{}),state,requestedAt,updatedAt,...(message?{message}:{}),...(download?{download}:{})};
   }
-  beat(input:UpdateHeartbeat) { if(input.candidateId!==this.current())throw new Error('The workspace version changed. Reconnect before updating.'); this.heartbeat={...input,at:this.now()};this.operator?.observe(input);this.frontend?.observeHeartbeat(input);if(this.job?.hold&&!this.job.started&&input.heldFor===null&&input.blockers.length)this.change({hold:false,state:'waiting',message:input.blockers[0].message});this.kick();return this.view(); }
+  beat(input:UpdateHeartbeat) { if(input.candidateId!==this.current().candidateId)throw new Error('The workspace version changed. Reconnect before updating.'); this.heartbeat={...input,at:this.now()};this.operator?.observe(input);this.frontend?.observeHeartbeat(input);if(this.job?.hold&&!this.job.started&&input.heldFor===null&&input.blockers.length)this.change({hold:false,state:'waiting',message:input.blockers[0].message});this.kick();return this.view(); }
   async check() {await this.feed.check(true);return this.view();}
+  private matchingJob(input: UpdateInstallRequest) {
+    const job = this.journal.find(input.idempotencyKey);
+    if (job && (job.idempotencyKey !== input.idempotencyKey || job.epoch !== input.epoch || job.candidateId !== input.candidateId
+      || job.releaseId !== input.releaseId || job.when !== input.when)) {
+      throw new UpdateAdmissionError('This update request already identifies a different operation.');
+    }
+    return job;
+  }
+  /** Reading a receipt cannot acquire a hold, adopt a job or launch work. A
+   * write that landed without acknowledgment needs an explicit same-key retry. */
+  receipt(value: unknown): UpdateReceipt {
+    const prior = this.matchingJob(updateInstallRequestSchema.parse(value));
+    if (!prior) return { kind: 'missing' };
+    const detached = !terminal.has(prior.state) && this.job?.id !== prior.id;
+    const { id, candidateId, releaseId, state, when } = prior;
+    return { kind: detached ? 'detached' : 'found', id, candidateId, ...(releaseId ? {releaseId} : {}), state, when };
+  }
   async request(value:unknown) {
     if(this.frontend?.active)throw new UpdateAdmissionError('Finish the current interface update before installing a service update.');
     if(this.operator?.active)throw new UpdateAdmissionError('Finish operator maintenance before installing an update.');
-    const input=install.parse(value),prior=this.journal.find(input.idempotencyKey);
+    const input=install.parse(value),prior=this.matchingJob(input);
     if(prior) {
       // currentCandidateId is derived anew by the app bridge. It can legitimately
       // change after the original operation completed; the owner's intent cannot.
-      if(prior.epoch!==input.epoch||prior.candidateId!==input.candidateId||prior.releaseId!==input.releaseId||prior.when!==input.when)throw new UpdateAdmissionError('This update request already identifies a different operation.');
       const persisted=this.journal.current();
       if(persisted?.id===prior.id&&this.job?.id!==prior.id&&!this.working){this.job=persisted;this.kick();}
       return {...this.view(),job:this.publicJob(this.job?.id===prior.id?this.job:prior)};
     }
     if(this.working)throw new UpdateAdmissionError('The previous update request is still settling. Try again shortly.');
     if(this.job && (!terminal.has(this.job.state)||this.job.hold))throw new UpdateAdmissionError('Finish or review the current software update first.');
-    if(input.currentCandidateId!==this.current()||this.heartbeat?.candidateId!==input.currentCandidateId||this.heartbeat.epoch!==input.epoch||!this.freshHeartbeat())throw new UpdateAdmissionError('Refresh Software Update before installing.');
+    if(input.currentCandidateId!==this.current().candidateId||this.heartbeat?.candidateId!==input.currentCandidateId||this.heartbeat.epoch!==input.epoch||!this.freshHeartbeat())throw new UpdateAdmissionError('Refresh Software Update before installing.');
     const release=this.feed.verifiedRelease(input.candidateId);
-    if(!release||release.fromCandidateId!==input.currentCandidateId)throw new UpdateAdmissionError('This compatible update is no longer verified. Check for updates again.');
+    if(!release||release.fromCandidateId!==input.currentCandidateId||!matchesInstallation(release,this.current(),false))throw new UpdateAdmissionError('This compatible update is no longer verified. Check for updates again.');
     if(input.releaseId!==undefined&&input.releaseId!==release.bundle.sha256||(release.runtimeBundle||release.applicationDependenciesBundle)&&!input.releaseId)throw new UpdateAdmissionError('The available update changed. Refresh and review its versions before updating.');
     if(input.when==='now'&&this.heartbeat.blockers.length)throw new UpdateAdmissionError(this.heartbeat.blockers[0].message);
     const job:Job={id:randomUUID(),candidateId:input.candidateId,...(input.releaseId?{releaseId:input.releaseId}:{}),fromCandidateId:input.currentCandidateId,epoch:input.epoch,idempotencyKey:input.idempotencyKey,when:input.when,hold:false,started:false,prepared:false,state:'waiting',requestedAt:this.now(),updatedAt:this.now(),release};
@@ -82,7 +119,15 @@ export class UpdateSupervisor {
   private change(patch:Partial<Job>) {if(!this.job)throw new Error('No update is active.');if(Object.entries(patch).every(([key,value])=>JSON.stringify(this.job![key as keyof Job])===JSON.stringify(value)))return; const next={...this.job,...patch,updatedAt:this.now()};this.journal.save(next);this.job=next;}
   private admitted(job:Job) {
     const beat=this.heartbeat;
-    return !!beat&&this.freshHeartbeat()&&this.current()===job.fromCandidateId&&beat.candidateId===job.fromCandidateId&&beat.epoch===job.epoch&&beat.blockers.length===0;
+    return !!beat&&this.freshHeartbeat()&&matchesInstallation(job.release,this.current(),false)&&beat.candidateId===job.fromCandidateId&&beat.epoch===job.epoch&&beat.blockers.length===0;
+  }
+  private requireOutcome(job:Job,result:ReturnType<typeof resultState>) {
+    const target=result==='completed';
+    // A known mismatch remains held. Re-read the protected files immediately
+    // before accepting any apparently matching receipt, including after restart.
+    if (job.candidateId!==job.release.candidateId || job.fromCandidateId!==job.release.fromCandidateId ||
+        !matchesInstallation(job.release,this.current(),target) || !matchesInstallation(job.release,this.current(true),target))
+      throw Error('The selected application and agent service do not match the update result.');
   }
   private kick() {
     if(this.working||this.stopped||this.operator?.active||this.frontend?.active||!this.job||terminal.has(this.job.state)&&!(this.job.started&&this.job.hold))return;
@@ -95,13 +140,12 @@ export class UpdateSupervisor {
     const cancelled=()=>this.job?.state==='cancelled';
     const release=job.started?job.release:this.feed.verifiedRelease(job.candidateId);
     if(!release) {this.unverified();return;}
-    if(release.bundle.sha256!==job.release.bundle.sha256||JSON.stringify(release.runtimeBundle)!==JSON.stringify(job.release.runtimeBundle)||JSON.stringify(release.applicationDependenciesBundle)!==JSON.stringify(job.release.applicationDependenciesBundle)||release.agentVersion!==job.release.agentVersion)throw new Error('The reviewed update changed.');
+    if(!sameOffer(job.release, release))throw new Error('The reviewed update changed.');
     if(job.started) {
       // Restart recovery is read-only. The original runner is never launched a second time.
       const observed=await this.installer.reconcile(release,job.id),result=observed&&resultState(observed);
       if(!same())return;
-      if(result==='completed'&&this.current()!==job.candidateId)throw new Error('The installed candidate did not match.');
-      if((result==='restored'||result==='unchanged')&&this.current()!==job.fromCandidateId)throw new Error('The original candidate did not match.');
+      if(result)this.requireOutcome(job,result);
       this.change(result?{state:result==='unchanged'?'failed':result,hold:false,message:resultMessage(observed!)}:{state:'failed',hold:true,message:'The interrupted update needs review before work resumes.'});return;
     }
     if(!this.admitted(job)) {this.change({state:'waiting',message:this.heartbeat?.blockers[0]?.message??'Waiting for the workspace to reconnect.'});return;}
@@ -127,14 +171,13 @@ export class UpdateSupervisor {
     // acknowledges it and observes all old work/effects drained.
     const refreshed=this.feed.verifiedRelease(job.candidateId);
     if(!refreshed){this.unverified();return;}
-    if(refreshed.bundle.sha256!==release.bundle.sha256||JSON.stringify(refreshed.runtimeBundle)!==JSON.stringify(release.runtimeBundle)||JSON.stringify(refreshed.applicationDependenciesBundle)!==JSON.stringify(release.applicationDependenciesBundle)||refreshed.agentVersion!==release.agentVersion)throw Error('The reviewed update changed during preparation.');
+    if(!sameOffer(release, refreshed))throw Error('The reviewed update changed during preparation.');
     if(!this.job!.hold){this.change({state:'waiting',hold:true,message:'Preparing to update.'});return;}
     if(this.heartbeat?.heldFor!==job.id||this.heartbeat.nativeSuspended!==true)return;
     this.change({state:'preparing',started:true,message:'Preparing recovery.'});
     const observed=await this.installer.run(release,job.id,state=>{if(same())this.change({state,message:({preparing:'Preparing recovery.',installing:'Installing update.',restarting:'Restarting Nova Dream.',checking:'Checking the update.'})[state]});},{candidateId:job.fromCandidateId,workspaceEpoch:job.epoch}),result=resultState(observed);
     if(!same())return;
-    if(result==='completed'&&this.current()!==job.candidateId)throw new Error('The installed candidate did not match.');
-    if((result==='restored'||result==='unchanged')&&this.current()!==job.fromCandidateId)throw new Error('The original candidate did not match.');
+    this.requireOutcome(job,result);
     this.change({state:result==='unchanged'?'failed':result,hold:false,message:resultMessage(observed)});
   }
   private unverified() {

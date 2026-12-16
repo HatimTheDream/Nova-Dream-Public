@@ -1,3 +1,4 @@
+import { motionPreference } from './interaction-feedback';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { ModuleId } from '../../../packages/domain/contracts';
 import { Settings, type Icon } from './icons';
@@ -14,7 +15,7 @@ type Props = {
 };
 type Drag = { pointer: number; x: number; y: number; left: number; moved: boolean };
 const buttonsIn = (strip: HTMLElement) => Array.from(strip.querySelectorAll<HTMLButtonElement>('button[data-navigation-label]'));
-const motion = (): ScrollBehavior => window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+const motion = (): ScrollBehavior => motionPreference().matches ? 'auto' : 'smooth';
 
 /** Only the dock scrolls: revealing a module must not move the page or composer. */
 function reveal(strip: HTMLElement, button: HTMLElement | null, behavior: ScrollBehavior = 'auto') {

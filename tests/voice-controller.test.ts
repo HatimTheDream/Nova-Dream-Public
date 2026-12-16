@@ -446,3 +446,91 @@ test('a rejected callback from an ended call cannot stop a replacement call', as
   assert.equal(failed, 0); assert.equal(voice.getSnapshot().phase, 'connected');
   assert.equal(internal.journal.attempt.id, 'new');
 });
+
+test('switching to text stops local audio synchronously and only the original composer can claim focus', async t => {
+  const { voice, internal, paths } = hangupFixture(t, { caption: true });
+  Object.assign(internal.journal.start, { conversationId: 'original-chat' });
+  const chat = { id: 'original-chat', nativeId: 'original-native', nativeKey: 'agent:main:voice', projectId: 'studio' } as Conversation;
+  const attempt = internal.journal.attempt;
+  attempt.epoch = 'epoch'; attempt.target.conversation = chat;
+  internal.view.attempt = structuredClone(attempt);
+  let stopped = 0, paused = 0;
+  const track = { enabled: true, stop() { stopped++; } };
+  internal.resources = { stream: { getTracks: () => [track] }, audio: { pause() { paused++; } } };
+  for (const changes of [{id:'other'}, {nativeId:'other'}, {nativeKey:'other'}, {archived:true}, {deleted:true}, {projectId:'elsewhere'}]) {
+    assert.equal(voice.switchToText('attempt','epoch',{...chat,...changes}),false);
+  }
+  assert.equal(voice.switchToText('old','epoch',chat),false);
+  assert.equal(voice.switchToText('attempt','another',chat),false);
+  assert.equal(stopped,0);
+  assert.equal(voice.switchToText('attempt','epoch',chat),true);
+  assert.equal(track.enabled,false); assert.equal(stopped,1); assert.equal(paused,1);
+  assert.equal(voice.switchToText('attempt','epoch',chat),false);
+  assert.equal(voice.takeTextFocus('epoch',{...chat,nativeId:'moved'}),false);
+  assert.equal(voice.takeTextFocus('epoch',chat),true);
+  assert.equal(voice.takeTextFocus('epoch',chat),false);
+  await voice.end();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(voice.getSnapshot().phase,'idle');
+  assert.equal(paths.filter(s => s.endsWith('/end')).length,1);
+});
+
+test('interrupt stops thinking and late captions or consultations cannot restart the old answer', async t => {
+  memoryStorage(t);
+  const voice = new VoiceController('late-consult'), local = voice as any;
+  const sent: any[] = [], saved: any[] = [];
+  const attempt = { id:'call', state:'active', entries:saved, consults:[] };
+  local.journal={start:{epoch:'epoch'},attempt,entries:[],turns:[]};
+  local.view={...voice.getSnapshot(),phase:'connected',muted:false};
+  local.resources={audio:{muted:false},channel:{readyState:'open',send:(body:string)=>sent.push(JSON.parse(body))}};
+  const previous = globalThis.fetch;
+  t.after(()=>{globalThis.fetch=previous;});
+  globalThis.fetch=async (url, init)=>{
+    assert.ok(String(url).endsWith('/finals'));
+    saved.push(...JSON.parse(String(init?.body)).entries.map((entry:any)=>({...entry,saved:true})));
+    return Response.json(attempt);
+  };
+  const event=(data:any)=>local.providerEvent(JSON.stringify(data),0);
+  await event({type:'response.created',response:{id:'r1'}});
+  await event({type:'response.output_item.added',response_id:'r1',item:{id:'msg',type:'message',role:'assistant'}});
+  await event({type:'response.output_audio_transcript.delta',item_id:'msg',event_id:'p1',delta:'The first words'});
+  await event({type:'output_audio_buffer.started',response_id:'r1'});
+  assert.equal(voice.getSnapshot().playing,true);
+  local.seenTools.add('stale');
+  voice.interrupt();
+  assert.equal(voice.getSnapshot().playing,false);assert.equal(voice.getSnapshot().processing,false);
+  await event({type:'input_audio_buffer.speech_stopped',item_id:'old'});
+  assert.equal(voice.getSnapshot().processing,false);
+  await event({type:'input_audio_buffer.speech_started',item_id:'u2'});
+  await event({type:'input_audio_buffer.speech_stopped',item_id:'u2'});
+  await event({type:'response.done',response:{id:'r1'}});
+  assert.equal(voice.getSnapshot().processing,true, 'late cancellation does not stop a newer reply');
+  await event({type:'input_audio_buffer.committed',item_id:'u2'});
+  await event({type:'response.created',response:{id:'r2'}});
+  await event({type:'response.output_audio_transcript.delta',item_id:'msg',event_id:'p2',delta:' spoken after cancellation'});
+  await event({type:'response.output_audio_transcript.done',item_id:'msg',event_id:'p3',transcript:'The complete unheard answer'});
+  await local.flush();
+  assert.equal(voice.getSnapshot().turns[0].text,'The first words');
+  assert.equal(voice.getSnapshot().turns[0].unconfirmed,true);
+  assert.deepEqual(saved.map(e=>[e.ordinal,e.text]),[[0,'']]);
+  const consults = [{callId:'stale',state:'completed',text:'Late result'}];
+  local.acceptAttempt({...attempt,consults});
+  assert.equal(sent.some(e=>e.type==='response.create'),false);
+  local.seenTools.add('current');
+  const latest = {...attempt,consults:[...consults,{callId:'current',state:'completed',text:'Current answer'}]};
+  local.acceptAttempt(latest);local.acceptAttempt(latest);
+  assert.deepEqual(sent.filter(e=>e.item).map(e=>e.item.call_id),['current']);
+  assert.equal(sent.filter(e=>e.type==='response.create').length,1);
+});
+
+test('caption recovery counts an unsaved server entry once and coalesces simultaneous retries', async t => {
+  const f=hangupFixture(t,{unsavedRemote:true});
+  await f.voice.end();
+  assert.equal(f.voice.getSnapshot().unsaved,1);
+  const restored = new VoiceController('hangup-fixture');
+  assert.equal(restored.getSnapshot().unsaved,1);
+  const before=f.paths.length;
+  await Promise.all([restored.recover(),restored.recover()]);
+  assert.equal(f.paths.length,before+1);
+  assert.equal(restored.getSnapshot().unsaved,1);
+});

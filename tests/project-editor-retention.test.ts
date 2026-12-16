@@ -301,3 +301,21 @@ test('Project source preview receives the saved file and exact Project without e
   let opened:any;const app=host(ProjectManager,{snapshot:saved,conversations:[],draftId:'draft:origin',conversationId:null,space:'chat',request:{requestId:randomUUID(),target:{kind:'project',id,tab:'sources'}},openFile:(source:any,projectId:string)=>{opened={source,projectId};},refresh:async()=>{},close(){}});
   try{await app.flush();const before=JSON.stringify(saved);nodes(app.tree).find(n=>n.props['aria-label']==='Preview Original.txt').props.onClick();assert.equal(opened.source,file);assert.equal(opened.projectId,id);assert.equal(JSON.stringify(saved),before);assert.equal(app.calls.length,0);}finally{app.close();}
 });
+
+test('a save from a previous conversation cannot move its kept project view after a scope change', async () => {
+  const request = { requestId: randomUUID(), target: { kind:'create', space:'chat' } };
+  const app = host(ProjectManager, { snapshot:snapshot(), conversations:[], draftId:'draft:one',
+    conversationId:'conversation:one', space:'chat', request, refresh:async()=>{}, close(){} });
+  try {
+    await app.flush();
+    const child = nodes(app.tree).find(n => n.type === ProjectEditor);
+    assert.ok(child);
+    const kept = [...app.storage];
+    assert.ok(kept.length);
+    await app.update({ conversationId:'conversation:two', draftId:'draft:two', request:undefined });
+    child.props.saved('project:late');
+    await app.flush();
+    assert.deepEqual([...app.storage], kept);
+    assert.deepEqual(app.calls, []);
+  } finally { app.close(); }
+});

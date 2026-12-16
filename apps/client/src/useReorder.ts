@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { motionPreference } from './interaction-feedback';
 import { moveItem } from '../../../packages/domain/contracts';
 import { containsPoint, reorderCommit, reorderGesture, reorderScrollDelta, reorderTarget, sameOrder, type ReorderBox } from './reorder-motion';
 
 type Visual = { node: HTMLElement; ghost: HTMLElement; left: number; top: number; x: number; y: number; animation?: Animation };
 type Drag<T extends string> = { id: T; scope?: string; x: number; y: number; point: { x: number; y: number }; pointer: number; target: HTMLElement; capture: HTMLElement; touch: boolean; surface: boolean; active: boolean; initial: T[]; order: T[]; timer?: ReturnType<typeof setTimeout>; frame?: number; lastFrame?: number; visual?: Visual; entered?: ReorderBox };
 const interactiveSurface = 'button,a,input,textarea,select,option,label,summary,.widget-options,[contenteditable]:not([contenteditable="false"]),[tabindex],[data-reorder-no-drag],[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="combobox"],[role="slider"],[role="spinbutton"],[role="textbox"],[role="option"],[role="listbox"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="treeitem"]';
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reducedMotion = () => motionPreference().matches;
 const box = (element: HTMLElement): ReorderBox => {
   const rect = element.getBoundingClientRect();
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };

@@ -8,11 +8,13 @@ import { readLocal, request, saveLocal } from './api';
 import { Empty } from './ui';
 import './agent-skills.css';
 
+import { SharedSkills } from './WorkspaceSkills';
+
 const Workshop = lazy(() => import('./SkillWorkshop'));
-export default function AgentSkills({ snapshot }: { snapshot: Snapshot }) {
+export default function AgentSkills({ snapshot, edit }: { snapshot: Snapshot; edit?: (id: string) => void }) {
   const key = `e3:skills-view:${snapshot.deviceId}:${snapshot.epoch}`;
-  const [view, setView] = useState(() => readLocal<string>(key) === 'proposals' ? 'proposals' : 'installed');
-  return <><nav className="record-tabs" aria-label="Skill views"><button aria-pressed={view === 'installed'} onClick={() => { setView('installed'); saveLocal(key, 'installed'); }}>Installed</button><button aria-pressed={view === 'proposals'} onClick={() => { setView('proposals'); saveLocal(key, 'proposals'); }}>Proposals & reviews</button></nav>{view === 'installed' ? <Installed/> : <Suspense fallback={<LoadingRing label="Opening skill proposals…"/>}><Workshop snapshot={snapshot}/></Suspense>}</>;
+  const [view, setView] = useState(() => { const saved = readLocal<string>(key); return saved === 'proposals' || saved === 'workspace' ? saved : 'installed'; });
+  return <><nav className="record-tabs" aria-label="Skill views"><button aria-pressed={view === 'workspace'} onClick={() => { setView('workspace'); saveLocal(key, 'workspace'); }}>Workspace</button><button aria-pressed={view === 'installed'} onClick={() => { setView('installed'); saveLocal(key, 'installed'); }}>Installed</button><button aria-pressed={view === 'proposals'} onClick={() => { setView('proposals'); saveLocal(key, 'proposals'); }}>Proposals & reviews</button></nav>{view === 'workspace' ? <SharedSkills snapshot={snapshot} edit={edit}/> : view === 'installed' ? <Installed/> : <Suspense fallback={<LoadingRing label="Opening skill proposals…"/>}><Workshop snapshot={snapshot}/></Suspense>}</>;
 }
 function Installed() {
   const [state, setState] = useState<InstalledSkills>(), [error, setError] = useState(''), [busy, setBusy] = useState(false), [refresh, setRefresh] = useState(0);

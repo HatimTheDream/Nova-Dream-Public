@@ -18,7 +18,7 @@ export function workPhaseLabel(operation: AssistantOperation | undefined, active
   if (operation.state === 'failed') return duration ? `Work interrupted after ${duration}` : 'Work interrupted';
   if (operation.state === 'completed') return duration ? `Worked for ${duration}` : 'Work finished';
   if (operation.cancelRequested) return duration ? `Stopping · ${duration}` : 'Stopping';
-  return duration ? `Working for ${duration}` : 'Working';
+  return duration && seconds !== 0 ? `Working for ${duration}` : 'Working';
 }
 
 function activitySummary(operation?: AssistantOperation): string | undefined {
@@ -31,7 +31,7 @@ function activitySummary(operation?: AssistantOperation): string | undefined {
   return [actions && `${actions}${completed.length > 3 ? ' · More activity below' : ''}.`, attention].filter(Boolean).join(' ') || undefined;
 }
 
-export function WorkPhase({ operation, active = !!operation && !isSettled(operation), children, forceOpen = false, revealKey, summary, initiallyCollapsed = false }: {
+export function WorkPhase({ operation, active = !!operation && !isSettled(operation), children, forceOpen = false, revealKey, summary, initiallyCollapsed = false, waiting = false }: {
   operation?: AssistantOperation;
   active?: boolean;
   children: ReactNode | ((expanded: boolean) => ReactNode);
@@ -39,6 +39,7 @@ export function WorkPhase({ operation, active = !!operation && !isSettled(operat
   revealKey?: string;
   summary?: string;
   initiallyCollapsed?: boolean;
+  waiting?: boolean;
 }) {
   const [open, setOpen] = useState(active && !initiallyCollapsed || forceOpen), [now, setNow] = useState(Date.now), panelId = useId();
   const ticking = active && !!operation && !isSettled(operation) && operation.state !== 'unknown';
@@ -51,8 +52,13 @@ export function WorkPhase({ operation, active = !!operation && !isSettled(operat
     return () => clearInterval(timer);
   }, [ticking, operation?.id]);
   const label = workPhaseLabel(operation, active, now), description = summary ?? (!active ? activitySummary(operation) : undefined);
+  const pulse = ticking && !operation?.cancelRequested &&
+    <span className="reply-pulse" aria-hidden="true"><i/><i/><i/></span>;
+  if (ticking && waiting && !forceOpen)
+    return <div className="work-waiting">{pulse}<span className="work-phase-label">{label}</span></div>;
   return <section className={`work-phase${ticking ? ' work-phase--active' : ''}${open ? ' work-phase--open' : ''}`}>
     <button className="work-phase-trigger" type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(value => !value)}>
+      {pulse}
       <span className="work-phase-label">{label}</span><ChevronDown size={14} className="work-disclosure-chevron"/>
     </button>
     <div id={panelId} className="work-phase-content" hidden={!open && typeof children !== 'function'}>

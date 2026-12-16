@@ -1,3 +1,15 @@
+## [2.42.0] - 2026-12-15 · Nova Dream 4.1 — Chat At Your Pace
+
+- Start a chat with a suggestion, adjust it before sending or undo it to recover your original draft. Reach Agents and Groups from the conversation header.
+- See the first words of an active reply sooner. A slow model lookup no longer holds up Auto reasoning, and the saved answer remains the source of truth.
+- Search models offered by connected providers, refresh the list or follow the OpenClaw default. Keep saved choices when access changes. GPT-6.3 Astra requires a compatible provider and account.
+- Search Settings by what you want to change, preview appearance before saving and find Assistant setup, voice and model availability together.
+- See a next step that fits today's calendar, break a task into editable steps and return to saved work from Today.
+- Meet the eight roles in the Agent Hub. See recorded handoffs and referenced memories, review skills and schedules, and create a character with new portrait options.
+- Connect a follow-up with the right mail reply, move between voice and text in one chat and review a team recommendation before changing a task.
+- Find projects and saved items faster. Reorder Library and Ideas with touch, mouse or keyboard and adjust motion and task feedback in Settings.
+- Check that the previous service and the new version match before planning a full update. Keep browser continuity, retained startup and recovery checks separate.
+
 ## [2.36.5] - 2026-12-15 · Nova Dream 4.0 — Faster Updates And Safer Recovery
 
 - Future updates that change only the interface can take a shorter route once both editions and the installed service pass compatibility checks.

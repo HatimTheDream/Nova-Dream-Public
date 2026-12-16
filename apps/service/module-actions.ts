@@ -1,3 +1,4 @@
+import { needsEditReview } from '../../packages/domain/workspace-skills.js';
 import { agentMayUse } from '../../packages/domain/agent-capabilities.js';
 import { handoffReadSchema, type TeamConversationAccess } from '../../packages/domain/team-work.js';
 import { readTeamHandoff, teamHandoffMetadata } from './team-handoffs.js';
@@ -206,6 +207,19 @@ export class ModuleActions {
  private teamMayUse(conversationId: string, operation: string, input: Record<string, unknown>, write: boolean) {
   return this.teamPermissions(conversationId)(operation, input, write);
  }
+ private forceEditReview(id: string, input: ModuleInvocation) {
+  if (!input.write || input.operation === 'team.review.submit') return false;
+  // A general assistant can propose an agent design but cannot approve
+  // changes to its own or another agent's authority.
+  if (input.operation === 'records.save' && input.input.kind === 'agent') {
+    const changes = input.input.changes;
+    return !!changes && typeof changes === 'object' && (Object.hasOwn(changes, 'access') || Object.hasOwn(changes, 'editRules'));
+  }
+  const binding = this.s.store.internalRead<TeamConversationAccess>('team:conversation:' + id);
+  if (!binding) return false;
+  const agent = this.s.store.readEntity('agent', binding.agentId);
+  return !agent || needsEditReview(binding.editRules, agent.value.editRules, input.operation, input.input);
+ }
  private current(input:ModuleInvocation){
   if(this.closed||input.epoch!==this.s.store.epoch)throw new Fault(409,'workspace_changed','Reconnect to this workspace before using its tools.');
   if(this.operations[input.operation]?.ownerOnly && (/^agent:edition3(?:-native)?-assignment:e3-assignment-/.test(input.nativeKey)||this.s.store.internalRead('team:conversation:'+this.s.assistant.conversations().find(c=>c.nativeId===input.nativeId&&c.nativeKey===input.nativeKey)?.id)))throw new Fault(403,'owner_action','This app action belongs to the owner Assistant, not a scoped agent.');
@@ -228,7 +242,7 @@ export class ModuleActions {
   const teamReport=input.operation==='team.review.submit';
   if(teamReport)activeTeamReviewScope(this.s.store,{operation:op,conversation:c,generation:this.s.gateway.status().generation});
   if(input.write&&!goalReport&&!teamReport&&(input.permissionMode==='read-only'||['plan','research'].includes(op.context.workMode??'')||this.s.assistant.plans?.requiresProtection(op)))throw new Fault(403,'workspace_read_only','This turn is read only, planning or researching. Finish planning and approve its proposal before asking for edits.');
-  return {conversationId:c.id,operationId:op.id,deviceId:op.deviceId,guarded:false,assignmentId:undefined};
+  return {conversationId:c.id,operationId:op.id,deviceId:op.deviceId,guarded:this.forceEditReview(c.id,input),assignmentId:undefined};
  }
  async invoke(raw:unknown){
   const input=moduleInvocationSchema.parse(raw),owner=this.current(input);
@@ -282,7 +296,9 @@ export class ModuleActions {
   const a=this.save({id:actionId,epoch:input.epoch,conversationId:owner.conversationId,...(owner.assignmentId?{assignmentId:owner.assignmentId}:{}),operationId:owner.operationId,deviceId:owner.deviceId,operation:input.operation,input:value,inputHash,title,revision:0,createdAt:stamp(),updatedAt:stamp(),state:def.prepare?'preparing':'pending',phase:def.prepare?'prepare':undefined,external:!!def.external,before,preview:def.preview?def.preview(value):input.operation==='records.save'?value.changes:value} as ModuleAction);
   if(def.prepare)return this.tracked(a.id,()=>this.prepare(a));
   if(input.operation!=='goal.update'&&input.operation!=='team.review.submit'&&(owner.guarded||input.permissionMode==='guarded'||def.external||def.review))return a;
-  return this.apply(a,()=>{this.current(input);});
+  return this.apply(a,()=>{
+    if (this.current(input).guarded) throw new Fault(409,'agent_review_changed','The saved agent now requires review. Prepare a new proposal.');
+  });
  }
  private async prepare(a:ModuleAction){
   try{

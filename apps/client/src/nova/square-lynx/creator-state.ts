@@ -1,11 +1,20 @@
-import { defaultMascotAppearance, mascotOptions, type MascotAppearance } from '../../../../../packages/domain/mascot-appearance';
+import { defaultMascotAppearance, mascotOptions, portraitOptions, type CharacterAppearance, type PortraitChoice } from '../../../../../packages/domain/mascot-appearance';
 
 export const creatorChoices = ['face', 'pattern', 'outfit', 'glasses'] as const;
 export const creatorColors = ['fur', 'eyes', 'markings', 'clothing', 'accent', 'glassesColor'] as const;
 export type CreatorChoice = typeof creatorChoices[number];
 export type CreatorColor = typeof creatorColors[number];
-export type CreatorLocks = Record<CreatorChoice | CreatorColor, boolean>;
+export const creatorDetails = Object.keys(portraitOptions) as PortraitChoice[];
+export type CreatorLocks = Record<CreatorChoice | CreatorColor | PortraitChoice, boolean>;
+export const detailLabels: Record<PortraitChoice, Record<string,string>> = {
+  ears: { lynx: 'Lynx', round: 'Round', tall: 'Tall', folded: 'Folded', wide: 'Wide', notched: 'Notched', kit: 'Little', tilted: 'One down' },
+  hair: { natural: 'Natural', flick: 'Flick', sweep: 'Side part', curls: 'Curls', bob: 'Bob', crest: 'Crest', bun: 'Top knot', buns: 'Twin buns' },
+  cheeks: { tufted: 'Tufted', smooth: 'Smooth', round: 'Plush', ruff: 'Ruff', swept: 'Swept', cloud: 'Cloud', square: 'Square', tapered: 'Tapered' },
+  build: { balanced: 'Classic fit', slim: 'Slim', broad: 'Broad', round: 'Rounded' },
+  accessory: { none: 'None', headphones: 'Headphones', bow: 'Bow', flower: 'Flower', star: 'Star pin', beret: 'Beret', sprout: 'Sprout', hoops: 'Hoops' },
+};
 export const creatorLabels: Record<string, string> = {
+ ears:'Ears',hair:'Hair',cheeks:'Cheeks',build:'Build',accessory:'Extras',hairColor:'Hair',accessoryColor:'Accessory',
  face:'Face',pattern:'Pattern',outfit:'Outfit',glasses:'Glasses',fur:'Fur',eyes:'Eyes',markings:'Markings',clothing:'Clothing',accent:'Accent',glassesColor:'Frame',
  classic:'Classic',bright:'Bright',calm:'Calm',focused:'Focused',curious:'Curious',cheerful:'Cheerful',gentle:'Gentle',confident:'Confident',
  signature:'Signature',freckles:'Freckles',blaze:'Blaze',rosettes:'Rosettes',mask:'Mask',patches:'Patches',bands:'Bands',solid:'Solid',
@@ -34,17 +43,26 @@ const palettes = [
  ['#f8e8ce','#dba13a','#ba6343','#4a3535','#e29b48','#4a3535'],
 ] as const;
 export function normalizeCreatorLocks(value: unknown): CreatorLocks {
- const next = Object.fromEntries([...creatorChoices,...creatorColors].map(key=>[key,false])) as CreatorLocks;
+ const next = Object.fromEntries([...creatorChoices,...creatorColors,...creatorDetails].map(key=>[key,false])) as CreatorLocks;
  if (!value || typeof value!=='object' || Array.isArray(value)) return next;
- for(const key of [...creatorChoices,...creatorColors]) { const field=Object.getOwnPropertyDescriptor(value,key); if(field && field.value===true) next[key]=true; }
+ for(const key of [...creatorChoices,...creatorColors,...creatorDetails]) { const field=Object.getOwnPropertyDescriptor(value,key); if(field && field.value===true) next[key]=true; }
  // Legacy all-colors preference is presentation state, never an appearance edit.
  if(Object.getOwnPropertyDescriptor(value,'colors')?.value===true) for(const key of creatorColors) next[key]=true;
  return next;
 }
-export function shuffleCreatorAppearance(value: MascotAppearance, locks: CreatorLocks, random= Math.random): MascotAppearance {
+export function shuffleCreatorAppearance(value: CharacterAppearance, locks: CreatorLocks, random= Math.random): CharacterAppearance {
  const next={...value};
  const select=<T,>(choices: readonly T[])=>choices[Math.min(choices.length-1,Math.max(0,Math.floor(random()*choices.length)))];
  for(const key of creatorChoices) if(!locks[key]) Object.assign(next,{[key]:select(mascotOptions[key].filter(item=>item!==value[key])) ?? value[key]});
+ if (value.portrait) {
+   next.portrait = { ...value.portrait };
+   for (const key of creatorDetails) {
+     if (locks[key]) continue;
+     const options: readonly string[] = portraitOptions[key];
+     const selected = select(options.filter(option => option !== value.portrait![key]));
+     Object.assign(next.portrait, { [key]: selected });
+   }
+ }
  const alternatives=palettes.filter(palette=>creatorColors.some((key,i)=>!locks[key] && palette[i]!==value[key]));
  const palette=select(alternatives) ?? creatorColors.map(key=>defaultMascotAppearance[key]);
  creatorColors.forEach((key,i)=>{if(!locks[key]) next[key]=palette[i];});

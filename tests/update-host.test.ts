@@ -9,7 +9,7 @@ test('local controller accepts bounded validated actions and preserves uncertain
   let checkCalls = 0, beats = 0;
   let requestError: Error | undefined;
   const view = { availability: 'unavailable' as const, installation: { supported: true }, holdFor: null };
-  const controller = { view: () => view, check: async () => { checkCalls++; return view; }, request: async (_value: unknown) => { if (requestError) throw requestError; return view; }, cancel: (_value: unknown) => view, beat: (value: unknown) => { updateHeartbeatSchema.parse(value); beats++; return view; } };
+  const controller = { receipt: () => ({ kind: 'missing' as const }), view: () => view, check: async () => { checkCalls++; return view; }, request: async (_value: unknown) => { if (requestError) throw requestError; return view; }, cancel: (_value: unknown) => view, beat: (value: unknown) => { updateHeartbeatSchema.parse(value); beats++; return view; } };
   const server = createServer(updateHostRequestHandler(controller));
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const address = server.address(); assert(address && typeof address !== 'string');
@@ -21,6 +21,9 @@ test('local controller accepts bounded validated actions and preserves uncertain
   });
   try {
     assert.deepEqual(await call('status', {}), { status: 200, body: view });
+    assert.deepEqual(await call('receipt', {}), { status: 200, body: {kind:'missing'} });
+    assert.equal((await call('receipt', {}, {origin:'https://example.test'})).status, 400);
+    assert.equal(checkCalls + beats, 0);
     assert.equal((await call('check', {})).status, 200); assert.equal(checkCalls, 1);
     assert.equal((await call('check', { url: 'https://arbitrary.example.test' })).status, 409); assert.equal(checkCalls, 1);
     assert.equal((await call('status', {}, { origin: 'https://example.test' })).status, 400);

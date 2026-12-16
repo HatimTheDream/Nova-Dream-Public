@@ -56,3 +56,62 @@ test('ending an active meeting stops the original run and reconciles its history
  const history=recovered.state().history[0];assert.equal(history.state,'ended');assert.equal(history.next,1);assert.notEqual(history.turns[0].state,'running');
  assert.equal(f.store.readEntity('assignment',history.turns[0].planId)?.value.archived,true);assert.equal(f.gateway.nativeCalls.length,1);await recovered.close();
 }));
+
+test('a generic start cannot reuse the current speaker’s plan or obtain workspace tools',()=>fixture(async f=>{
+  f.meetings.command(f.device,f.gather);f.change('start');await f.meetings.reconcile();await tick();
+  const turn=f.meetings.state().current!.turns[0];
+  const input={requestId:randomUUID(),epoch:f.store.epoch,assignmentId:turn.planId,revision:1,projectRevision:null};
+  assert.throws(()=>f.assignments.start(f.device,input),/original discussion/);
+  assert.equal(f.gateway.nativeCalls.length,1);
+}));
+
+test('a missing attempt link after dispatch rejoins the original admission without another run',()=>fixture(async f=>{
+  f.meetings.command(f.device,f.gather);f.change('start');await f.meetings.reconcile();await tick();
+  const before=f.meetings.state().current!,key='hub:meeting:'+before.id;
+  const stored=f.store.internalRead<typeof before>(key)!;
+  delete stored.turns[0].attemptId;
+  f.store.internalWrite(key,stored);
+  await f.meetings.reconcile();await tick();
+  assert.equal(f.meetings.state().current!.turns[0].attemptId,before.turns[0].attemptId);
+  assert.equal(f.gateway.nativeCalls.length,1);
+}));
+
+test('replaying a pause after continuing cannot interrupt the next speaker',()=>fixture(async f=>{
+  f.meetings.command(f.device,f.gather);f.change('start');await f.meetings.reconcile();await tick();
+  const m=f.meetings.state().current!,id=m.turns[0].attemptId!;
+  f.gateway.finish('First contribution');await f.assignments.reconcile(id);await f.meetings.reconcile();
+  const current=f.meetings.state().current!;
+  assert.equal(current.next,1);
+  const pause={type:'pause',requestId:randomUUID(),epoch:f.store.epoch,meetingId:m.id,expectedRevision:current.revision};
+  f.meetings.command(f.device,pause);await f.meetings.reconcile();
+  f.change('start');await f.meetings.reconcile();await tick();
+  const second=f.meetings.state().current!.turns[1].attemptId!;
+  assert(second);
+  f.meetings.command(f.device,pause);await f.meetings.reconcile();await tick();
+  assert.equal(f.gateway.calls.filter(c=>c.method==='e3.assignments.stop').length,0);
+  assert.equal(f.assignments.summary(second).state,'running');
+}));
+
+test('a current request cannot control a retained discussion from another workspace epoch',()=>fixture(async f=>{
+  const before=f.meetings.command(f.device,f.gather),key='hub:meeting:'+before.id;
+  const older={...f.store.internalRead<object>(key),epoch:randomUUID()};
+  f.store.internalWrite(key,older);
+  for(const type of ['start','pause','end']){
+    assert.throws(()=>f.meetings.command(f.device,{requestId:randomUUID(),epoch:f.store.epoch,type,
+      meetingId:before.id,expectedRevision:before.revision}),/previous workspace/);
+    assert.deepEqual(f.store.internalRead(key),older);
+  }
+  assert.equal(f.gateway.nativeCalls.length,0);
+}));
+
+test('a pre-created matching plan ID does not replace the meeting request',()=>fixture(async f=>{
+  const m=f.meetings.command(f.device,f.gather);
+  const member=m.attendees[0],turn=m.turns[0];
+  f.store.mutate(f.device,{requestId:randomUUID(),epoch:f.store.epoch,kind:'assignment',entityId:turn.planId,expectedRevision:0,
+    payload:{...blankRecord('assignment','UTC'),agentId:member.id,agentRevision:member.revision,
+      title:'Other work',brief:'Unrelated question',executionMode:'discussion'}});
+  f.change('start');await f.meetings.reconcile();await tick();
+  assert.equal(f.meetings.state().current?.state,'paused');
+  assert.equal(f.gateway.nativeCalls.length,0);
+  assert.equal(f.store.readEntity('assignment',turn.planId)?.value.brief,'Unrelated question');
+}));

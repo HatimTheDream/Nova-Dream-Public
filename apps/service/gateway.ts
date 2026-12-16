@@ -8,21 +8,61 @@ import { chatGptProfileIdSchema } from '../../packages/domain/chatgpt-accounts.j
 import { maintenanceGatewayKind } from './update-maintenance.js';
 import { assertDirectGatewayRequest } from './direct-agent-gateway.js';
 import { isGroupGatewayRequest, assertGroupGatewayRequest } from './group-execution-gateway.js';
+import { validScheduleRequest } from './host-schedule-protocol.js';
 
 type Configuration = { url: string; token: string; generation: string };
 type DeviceToken = { token: string; scopes: string[] };
 type Client = Pick<GatewayClient, 'start' | 'stopAndWait' | 'request'>;
-type ModelCatalog = { models?: { id: string; name?: string; provider?: string; available?: boolean; reasoning?: boolean; tags?: string[]; thinkingLevels?: { id: string }[] }[] };
+type NativeModel = {
+  id: string; name?: string; provider?: string; available?: boolean; manualSelectionAllowed?: boolean;
+  reasoning?: boolean; tags?: string[]; thinkingLevels?: { id: string }[]; supportsFastMode?: boolean;
+};
+type ModelCatalog = { models?: NativeModel[] };
 const catalogSignature = (catalog: ModelCatalog) => JSON.stringify((catalog.models ?? []).map(({ id, provider, available, reasoning, thinkingLevels }) => ({ id, provider, available, reasoning, thinkingLevels })).sort((a, b) => `${a.provider}/${a.id}`.localeCompare(`${b.provider}/${b.id}`)));
-/** Internal model IDs that need a clean display label instead of the raw ID. */
-const modelDisplayNames: Record<string, string> = { 'openai/gpt-5.6-sol': 'GPT-5.6' };
-export const modelDisplayName = (id: string, name?: string) => modelDisplayNames[id] ?? (name && name !== id ? name : undefined) ?? id;
+/** Labels only. Discovery and access always come from the current gateway. */
+const modelDisplayNames = new Map([['openai/gpt-5.6-sol', 'GPT-5.6'], ['openai/gpt-6.3-astra', 'GPT-6.3 Astra']]);
+export const modelDisplayName = (id: string, name?: string) => modelDisplayNames.get(id) ?? (name && name !== id ? name : undefined) ?? id;
+function catalogModels(catalog: ModelCatalog): AssistantModel[] {
+  const rows = new Map<string, AssistantModel>(), denied = new Set<string>();
+  for (const model of catalog.models ?? []) {
+    if (typeof model?.id !== 'string' || !model.id || /[\s@\u0000-\u001f]/.test(model.id)) continue;
+    const provider = model.provider ?? (model.id.includes('/') ? model.id.split('/')[0] : undefined);
+    if (typeof provider !== 'string' || !/^[^\s/@\u0000-\u001f]+$/.test(provider)) continue;
+    // An OpenRouter-style ID can itself contain a namespace and a slash.
+    const id = model.id.startsWith(provider + '/') ? model.id : provider + '/' + model.id;
+    if (id.length > 150 || id.endsWith('/') || denied.has(id)) continue;
+    if (model.manualSelectionAllowed !== undefined && model.manualSelectionAllowed !== true) {
+      rows.delete(id); denied.add(id); continue;
+    }
+    const reasoning = Array.isArray(model.thinkingLevels) && model.reasoning !== false
+      ? [...new Set(model.thinkingLevels.map(level => level?.id).filter(id => typeof id === 'string' && /^[a-z0-9_-]{1,30}$/i.test(id)))] : undefined;
+    const name = typeof model.name === 'string' ? model.name.trim().slice(0, 160) : undefined;
+    const row: AssistantModel = { id, name: modelDisplayName(id, name), provider, reasoning, isDefault: Array.isArray(model.tags) && model.tags.includes('default'),
+      available: model.available === true, ...(typeof model.supportsFastMode === 'boolean' ? { supportsFastMode: model.supportsFastMode } : {}) };
+    const before = rows.get(id);
+    if (!before) rows.set(id, row);
+    else if (JSON.stringify(before) !== JSON.stringify(row)) rows.set(id, { ...before, available: false, reasoning: undefined });
+  }
+  return [...rows.values()];
+}
+const discoveryPeriodMs = 10 * 60_000;
+const minimumRefreshMs = 5_000;
+function checkAuthority(authorize: () => void) {
+  if (typeof authorize !== 'function') throw new Fault(403, 'gateway_authority', 'Model preparation requires current synchronous authority.');
+  const result: unknown = authorize();
+  if (result !== undefined) {
+    // Invalid asynchronous ports are refused, but their rejection remains owned.
+    void Promise.resolve(result).catch(() => undefined);
+    throw new Fault(403, 'gateway_authority', 'Model preparation requires current synchronous authority.');
+  }
+}
 export interface AssistantTransport {
   status(): AssistantConnection;
   serviceInfo?(): AgentServiceInfo;
   request<T = Record<string, unknown>>(method: string, params: unknown): Promise<T>;
   subscribe(listener: (event: EventFrame) => void): () => void;
   models(): Promise<AssistantModel[]>;
+  discoverModels?(mode: 'auto' | 'refresh' | 'prepared', authorize: () => void): Promise<AssistantModel[]>;
   /** Scoped preparation must refuse a catalog already owned by another read. */
   modelsWithAuthority?(authorize: () => void): Promise<AssistantModel[]>;
   attachmentPolicy(): { maxBytes?: number; maxImageBytes?: number; maxPayload?: number };
@@ -54,8 +94,13 @@ export class Gateway implements AssistantTransport {
     return pending;
   }
   private discoveredCatalog?: string;
-  private resetModels() { ++this.catalogEpoch; this.catalogRequest = undefined; this.discoveredCatalog = undefined; }
-  constructor(private store: Store, private version = 'development', private createClient: (options: GatewayClientOptions) => Client = options => new GatewayClient(options), private purpose: 'assistant' | 'skill-management' | 'permission-control' | 'response-control' | 'approval-review' | 'question-review' | 'browser-control' | 'account-control' | 'speech-playback' | 'update-control' = 'assistant') {}
+  private refreshedAt?: number;
+  private attemptedAt?: number;
+  private resetModels() {
+    ++this.catalogEpoch; this.catalogRequest = undefined; this.discoveredCatalog = undefined;
+    this.refreshedAt = this.attemptedAt = undefined;
+  }
+  constructor(private store: Store, private version = 'development', private createClient: (options: GatewayClientOptions) => Client = options => new GatewayClient(options), private purpose: 'assistant' | 'skill-management' | 'permission-control' | 'response-control' | 'approval-review' | 'question-review' | 'browser-control' | 'account-control' | 'speech-playback' | 'update-control' | 'schedule-control' = 'assistant') {}
   status(): AssistantConnection { return structuredClone(this.connection); }
   serviceInfo(): AgentServiceInfo { return agentServiceInfo({ id: 'openclaw', name: 'OpenClaw', state: this.connection.state, version: this.hello?.server?.version }); }
   subscribe(listener: (event: EventFrame) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
@@ -98,7 +143,7 @@ export class Gateway implements AssistantTransport {
     const generation = config.generation, lifecycle = ++this.lifecycle;
     const live = () => !this.stopped && this.lifecycle === lifecycle && this.connection.generation === generation;
     this.client = this.createClient({
-      url: config.url, token: config.token, clientName: 'gateway-client', clientDisplayName: this.purpose === 'assistant' ? 'Nova Dream' : this.purpose === 'update-control' ? 'Nova Dream — Software Update' : this.purpose === 'speech-playback' ? 'Nova Dream — Read aloud' : this.purpose === 'account-control' ? 'Nova Dream — Account selection' : this.purpose === 'browser-control' ? 'Nova Dream — Host browser' : this.purpose === 'question-review' ? 'Nova Dream — Question review' : this.purpose === 'approval-review' ? 'Nova Dream — Approval review' : this.purpose === 'response-control' ? 'Nova Dream — Response controls' : this.purpose === 'permission-control' ? 'Nova Dream — Access controls' : 'Nova Dream — Skill management', clientVersion: this.version, mode: 'backend', platform: process.platform, role: 'operator', scopes: this.purpose === 'question-review' ? ['operator.read', 'operator.questions'] : this.purpose === 'approval-review' ? ['operator.read', 'operator.approvals'] : this.purpose === 'speech-playback' ? ['operator.read', 'operator.talk'] : this.purpose === 'assistant' ? ['operator.read', 'operator.write'] : ['operator.read', 'operator.admin'], caps: this.purpose === 'approval-review' ? ['approvals'] : this.purpose === 'assistant' ? ['tool-events'] : [], minProtocol: 4, maxProtocol: 4, deviceIdentity: identity, requestTimeoutMs: this.purpose === 'browser-control' ? 45000 : 12000,
+      url: config.url, token: config.token, clientName: 'gateway-client', clientDisplayName: this.purpose === 'assistant' ? 'Nova Dream' : this.purpose === 'schedule-control' ? 'Nova Dream — Schedule control' : this.purpose === 'update-control' ? 'Nova Dream — Software Update' : this.purpose === 'speech-playback' ? 'Nova Dream — Read aloud' : this.purpose === 'account-control' ? 'Nova Dream — Account selection' : this.purpose === 'browser-control' ? 'Nova Dream — Host browser' : this.purpose === 'question-review' ? 'Nova Dream — Question review' : this.purpose === 'approval-review' ? 'Nova Dream — Approval review' : this.purpose === 'response-control' ? 'Nova Dream — Response controls' : this.purpose === 'permission-control' ? 'Nova Dream — Access controls' : 'Nova Dream — Skill management', clientVersion: this.version, mode: 'backend', platform: process.platform, role: 'operator', scopes: this.purpose === 'question-review' ? ['operator.read', 'operator.questions'] : this.purpose === 'approval-review' ? ['operator.read', 'operator.approvals'] : this.purpose === 'speech-playback' ? ['operator.read', 'operator.talk'] : this.purpose === 'assistant' ? ['operator.read', 'operator.write'] : ['operator.read', 'operator.admin'], caps: this.purpose === 'approval-review' ? ['approvals'] : this.purpose === 'assistant' ? ['tool-events'] : [], minProtocol: 4, maxProtocol: 4, deviceIdentity: identity, requestTimeoutMs: this.purpose === 'browser-control' ? 45000 : 12000,
       hostDeps: {
         signDevicePayload: (pem, payload) => sign(null, Buffer.from(payload), pem).toString('base64url'),
         publicKeyRawBase64UrlFromPem: pem => createPublicKey(pem).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64url'),
@@ -139,7 +184,13 @@ export class Gateway implements AssistantTransport {
       try { assertDirectGatewayRequest(method, params); }
       catch { throw new Fault(403, 'gateway_method', 'Only an exact original direct-agent request is allowed.'); }
     }
-    if (!(this.purpose === 'assistant' ? allowedMethods.has(method) || skillReadMethods.has(method) : this.purpose === 'update-control' ? ['system.info','gateway.suspend.prepare','gateway.suspend.status','gateway.suspend.resume'].includes(method) : this.purpose === 'speech-playback' ? ['talk.catalog', 'talk.speak'].includes(method) : this.purpose === 'account-control' ? method === 'models.authOrderSet' : this.purpose === 'browser-control' ? method === 'browser.request' : this.purpose === 'question-review' ? questionMethods.has(method) : this.purpose === 'approval-review' ? reviewMethods.has(method) : this.purpose === 'response-control' ? method === 'sessions.patch' : this.purpose === 'permission-control' ? ['sessions.create', 'sessions.patch'].includes(method) : skillManagementMethods.has(method))) throw new Fault(403, 'gateway_method', 'This Gateway operation is not exposed by Nova Dream.');
+    if (this.purpose === 'schedule-control' || method.startsWith('cron.')) {
+      const managing = this.purpose === 'schedule-control';
+      if ((!managing && this.purpose !== 'assistant') || !validScheduleRequest(method, params, managing))
+        throw new Fault(403, 'gateway_method', 'Only reviewed schedule operations are available.');
+      if (!managing && !this.connection.grantedScopes.includes('operator.read'))
+        throw new Fault(403, 'gateway_scope', 'Reading schedules is unavailable.');
+    } else if (!(this.purpose === 'assistant' ? allowedMethods.has(method) || skillReadMethods.has(method) : this.purpose === 'update-control' ? ['system.info','gateway.suspend.prepare','gateway.suspend.status','gateway.suspend.resume'].includes(method) : this.purpose === 'speech-playback' ? ['talk.catalog', 'talk.speak'].includes(method) : this.purpose === 'account-control' ? method === 'models.authOrderSet' : this.purpose === 'browser-control' ? method === 'browser.request' : this.purpose === 'question-review' ? questionMethods.has(method) : this.purpose === 'approval-review' ? reviewMethods.has(method) : this.purpose === 'response-control' ? method === 'sessions.patch' : this.purpose === 'permission-control' ? ['sessions.create', 'sessions.patch'].includes(method) : skillManagementMethods.has(method))) throw new Fault(403, 'gateway_method', 'This Gateway operation is not exposed by Nova Dream.');
     if (this.purpose === 'account-control') {
       const input = params as Record<string, unknown> | null;
       if (!input || input.provider !== 'openai' || input.agentId !== 'main' || !Array.isArray(input.profileIds) || !input.profileIds.length || input.profileIds.length > 100 || new Set(input.profileIds).size !== input.profileIds.length || input.profileIds.some(id => !chatGptProfileIdSchema.safeParse(id).success) || Object.keys(input).some(key => !['provider', 'agentId', 'profileIds'].includes(key))) throw new Fault(403, 'gateway_method', 'Account controls accept only the complete ChatGPT profile order on this host.');
@@ -187,15 +238,43 @@ export class Gateway implements AssistantTransport {
     void pending.finally(() => { if (this.catalogRequest === pending) this.catalogRequest = undefined; }).catch(() => undefined);
     return pending;
   }
+  /** Only an authenticated, visible picker asks for discovery. Never change
+   * native background settings, account, view, agent or permission scope. */
+  async discoverModels(mode: 'auto' | 'refresh' | 'prepared', authorize: () => void): Promise<AssistantModel[]> {
+    const epoch = this.catalogEpoch;
+    const check = () => {
+      checkAuthority(authorize);
+      if (epoch !== this.catalogEpoch || this.stopped || this.connection.state !== 'ready')
+        throw new Fault(503, 'gateway_replaced', 'The model connection changed. Reload the current models.');
+      if (this.purpose !== 'assistant' || !this.connection.grantedScopes.includes('operator.read'))
+        throw new Fault(403, 'gateway_scope', 'Reading the connected model list requires access.');
+      if (this.store.updateMaintenanceHeld || this.store.recoveryEffectsPaused)
+        throw new Fault(409, 'models_paused', 'Model discovery is paused during maintenance or recovery.');
+    };
+    check();
+    // Never turn a guarded read into a provider refresh. Wait for it to
+    // finish and recheck the caller and the connection before doing any work.
+    const held = this.catalogRequest;
+    const previous = held ? await held : undefined;
+    check();
+    const now = performance.now();
+    const recent = mode === 'prepared' || this.refreshedAt !== undefined && now - this.refreshedAt < (mode === 'auto' ? discoveryPeriodMs : minimumRefreshMs);
+    if (this.catalogRequest) {
+      const rows = await this.catalogRequest;
+      check(); return rows;
+    }
+    if (recent && previous) return previous;
+    if (!recent && this.attemptedAt !== undefined && now - this.attemptedAt < minimumRefreshMs)
+      throw new Fault(503, 'model_refresh_wait', 'Give the provider a few seconds before checking models again.');
+    if (!recent) this.attemptedAt = now;
+    const pending = this.trackCatalog(this.readModels(check, recent ? 'prepared' : 'refresh'));
+    this.catalogRequest = pending;
+    try { const rows = await pending; check(); return rows; }
+    finally { if (this.catalogRequest === pending) this.catalogRequest = undefined; }
+  }
   modelsWithAuthority(authorize: () => void): Promise<AssistantModel[]> {
     const check = () => {
-      if (typeof authorize !== 'function') throw new Fault(403, 'gateway_authority', 'Model preparation requires current synchronous authority.');
-      const result: unknown = authorize();
-      if (result !== undefined) {
-        // Invalid asynchronous ports are refused, but their rejection remains owned.
-        void Promise.resolve(result).catch(() => undefined);
-        throw new Fault(403, 'gateway_authority', 'Model preparation requires current synchronous authority.');
-      }
+      checkAuthority(authorize);
     };
     try {
       check();
@@ -205,26 +284,34 @@ export class Gateway implements AssistantTransport {
       return pending;
     } catch (error) { return Promise.reject(error); }
   }
-  private async readModels(authorize?: () => void): Promise<AssistantModel[]> {
+  private async readModels(authorize?: () => void, mode: 'prepared' | 'refresh' | 'enrich' = 'enrich'): Promise<AssistantModel[]> {
     const epoch = this.catalogEpoch;
     const check = () => {
       authorize?.();
       if (this.stopped || epoch !== this.catalogEpoch) throw new Fault(503, 'gateway_replaced', 'The model connection changed. Reload the current models.');
     };
     check();
-    let result = await this.request<ModelCatalog>('models.list', { agentId: 'main' }); check();
+    let force = mode === 'refresh';
+    let result = await this.request<ModelCatalog>('models.list', { agentId: 'main', ...(force ? { refresh: true } : {}) }); check();
     // A prepared native catalog can omit capabilities. Discover once for an
     // unchanged incomplete catalog; subsequent UI polling uses the cheap read.
-    if (result.models?.some(model => model.available === true && model.reasoning === undefined && model.thinkingLevels === undefined) && catalogSignature(result) !== this.discoveredCatalog) {
+    if (mode === 'enrich' && result.models?.some(model => model?.available === true && model.manualSelectionAllowed !== false && model.reasoning === undefined && model.thinkingLevels === undefined) && catalogSignature(result) !== this.discoveredCatalog) {
       check();
       result = await this.request<ModelCatalog>('models.list', { agentId: 'main', refresh: true }); check();
-      this.discoveredCatalog = catalogSignature(result);
+      force = true;
     }
-    const models = (result.models ?? []).filter(m => typeof m.id === 'string').map(model => {
-      const id = model.id.includes('/') ? model.id : `${model.provider}/${model.id}`;
-      return { id, name: modelDisplayName(id, model.name), provider: model.provider ?? 'OpenClaw', reasoning: model.thinkingLevels?.map(level => level.id), isDefault: model.tags?.includes('default') === true, available: model.available === true };
-    });
-    this.connection = { ...this.connection, modelAuthReady: models.some(model => model.available), message: models.some(model => model.available) ? 'OpenClaw and account models are ready.' : 'OpenClaw is connected. Sign in to ChatGPT through its model setup.' };
+    const models = catalogModels(result);
+    if (force) {
+      this.discoveredCatalog = catalogSignature(result);
+      this.refreshedAt = performance.now();
+    }
+    // A policy may allow an existing default session and disallow manual
+    // selection. Do not turn a picker restriction into a sign-in prompt.
+    const modelAuthReady = models.some(model => model.available) || result.models?.some(model =>
+      model?.manualSelectionAllowed === false && model.available === true && Array.isArray(model.tags) &&
+      model.tags.includes('default') && typeof model.id === 'string' && !!model.id) === true;
+    this.connection = { ...this.connection, modelAuthReady, message: modelAuthReady
+      ? 'OpenClaw and account models are ready.' : 'OpenClaw is connected. Model access is unconfirmed.' };
     return models;
   }
   async stop() {

@@ -1,6 +1,6 @@
 import { reversalLabel } from './task-actions';
 import type { useTaskReward } from './useTaskReward';
-import { Sparkles, X } from './icons';
+import { AlertCircle, Check, Clock3, Sparkles, X } from './icons';
 import type { useTaskActions } from './useTaskActions';
 
 type Props = {
@@ -16,6 +16,8 @@ export function TaskFeedback({ actions, credit }: Props) {
   const waiting = state.queue.length > 0;
   const { task, reward } = credit;
   const xp = reward?.total ?? task;
+  const completed = !busy && !waiting && !state.error && actions.recent?.completed;
+  const Mark = state.error ? AlertCircle : busy || waiting ? Clock3 : Check;
 
   if (!state.error && !state.notice && !waiting) return null;
 
@@ -26,8 +28,9 @@ export function TaskFeedback({ actions, credit }: Props) {
   if (busy) message = 'Saving task changes...';
 
   return (
-    <div className="connection-banner task-feedback" role={state.error ? 'alert' : 'status'}>
+    <div className="connection-banner task-feedback" data-completed={completed ? 'true' : undefined} role={state.error ? 'alert' : 'status'}>
       <span className="task-result">
+        <span className="task-confirmation" aria-hidden="true"><Mark size={18}/></span>
         <span>{state.error || message}</span>
         {xp !== 0 && (
           <strong className="task-credit">

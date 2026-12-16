@@ -22,6 +22,8 @@ export function createCalendarSync(epoch: string, deviceId: string, api: typeof 
   const due = (key: string) => now() - (attempted.get(key) ?? -Infinity) >= 60000;
   const remember = (key: string) => { attempted.set(key, now()); if (attempted.size > 128) attempted.delete(attempted.keys().next().value!); };
   return {
+    // Overview surfaces must never trigger discovery, selection changes or provider refresh.
+    read,
     async load(range: CalendarRange, force: boolean, signal?: AbortSignal) {
       let state = await read(range, signal);
       const runningSources = () => state.jobs.some(job => job.kind === 'sources' && job.state === 'running');

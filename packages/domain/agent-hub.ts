@@ -16,6 +16,7 @@ export type HubAgent = {
   status: HubStatus; reason: string; active: AssignmentActivity | null;
   returned: number; unresolved: number; latest: AssignmentActivity | null;
   plans: { id: string; revision: number; title: string; projectId: string | null }[];
+  usedSkills?: import('./workspace-skills.js').WorkspaceSkill[];
   routines: (Pick<AgentRoutine, 'id' | 'revision' | 'nextAt' | 'attention'> & { name: string; timezone: string })[];
   tasks: { id: string; title: string; status: Task['status'] }[];
   content: { id: string; title: string; stage: Content['stage'] }[];
@@ -24,7 +25,7 @@ export type HubAgent = {
   team?: { id: string; title: string; role: string; conversationId?: string };
 };
 export type HubMember = Pick<HubAgent, 'id' | 'revision' | 'name' | 'position' | 'appearance' | 'archived' | 'status' | 'reason' | 'team'> & { work?: { assignmentId: string; attemptId?: string; meetingId?: string; title: string; kind: 'active' | 'review' | 'result' } };
-export type HubState = { observedAt: number; runtimeReady: boolean; runtimeReason: string; agents: HubAgent[]; roster: HubMember[]; layout: HubLayout; total: number; nextCursor: string | null; activeAgentId: string | null; activity?: AgentActivityState };
+export type HubState = { teamRoles?: import('./team-roles.js').TeamRoles; links?: import('./hub-exchanges.js').HubLinks; observedAt: number; runtimeReady: boolean; runtimeReason: string; agents: HubAgent[]; roster: HubMember[]; layout: HubLayout; total: number; nextCursor: string | null; activeAgentId: string | null; activity?: AgentActivityState };
 export function hubStatus(active: AssignmentActivity | undefined, ready: boolean, latest?: AssignmentActivity, pendingChanges = 0, approvalWaiting = false): { status: HubStatus; reason: string } {
   if (active) {
     if (approvalWaiting && ready) return { status: 'waiting-owner', reason: 'An action needs your approval. Open the assignment to review it.' };

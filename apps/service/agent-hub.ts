@@ -3,11 +3,12 @@ import { assignmentHoldsSlot } from '../../packages/domain/assignments.js';
 import type { AgentRoutine } from '../../packages/domain/agent-routines.js';
 import { Store, Fault } from './store.js';
 import { AssignmentService } from './assignments.js';
+import { writeSkills } from '../../packages/domain/workspace-skills.js';
 import { randomUUID } from 'node:crypto';
 import type { ModuleAction } from '../../packages/domain/module-actions.js';
 import type { ReviewApproval } from '../../packages/domain/approvals.js';
 import { assignmentNeedsApproval } from '../../packages/domain/assignment-approvals.js';
-import type { TeamWork } from '../../packages/domain/team-work.js';
+import { hubLinks, type LinkSource } from '../../packages/domain/hub-exchanges.js';
 import type { Conversation, AssistantOperation } from '../../packages/domain/assistant.js';
 import { appendHubRoom, deskAvailable, hubLayoutCommandSchema, hubLayoutKey, roomFurnitureSlots, type HubLayout } from '../../packages/domain/hub-layout.js';
 import type { AgentActivity } from './agent-activity.js';
@@ -66,7 +67,8 @@ export class AgentHub {
     const waiting = new Set(activities.filter(a => assignmentHoldsSlot(a) && assignmentNeedsApproval(this.assignments.summary(a.id), approvals, this.now())).map(a => a.agentId));
     const changes = this.store.internalList<ModuleAction>('modules:action:').filter(a => a.epoch === this.store.epoch && a.assignmentId);
     const reviewStates = new Set(['preparing','pending','applying','partial','unknown']);
-    const teams=this.store.internalList<TeamWork & {epoch:string}>('team:run:').filter(t=>t.epoch===this.store.epoch&&!['complete','cancelled'].includes(t.state));
+    const teamHistory = this.store.internalList<LinkSource>('team:run:').filter(t => t.epoch === this.store.epoch);
+    const teams = teamHistory.filter(t => !['complete','cancelled'].includes(t.state));
     const teamWork=(agentId:string)=>{
       const team=teams.find(t=>t.steps[t.next]?.agentId===agentId);if(!team)return undefined;
       const step=team.steps[team.next],operation=step.operationId?this.store.internalRead<AssistantOperation>('assistant:operation:'+step.operationId):undefined;
@@ -90,7 +92,10 @@ export class AgentHub {
     const offset = focusId ? Math.floor(focusIndex / 12) * 12 : before ? all.findIndex(a => a.id === before) + 1 : 0;
     if (before && !offset) throw new Fault(404, 'hub_cursor', 'The roster changed. Return to the first office page.');
     const page = all.slice(offset, offset + 12), routines = this.store.internalList<AgentRoutine>('agent-routines:item:');
-    return { observedAt: this.now(), runtimeReady: availability.ready, runtimeReason: availability.ready ? 'Connected to this host’s assignment worker.' : 'Connect the Assistant on this host to run assignments.', total: all.length, activeAgentId: active?.agentId ?? null, nextCursor: offset + 12 < all.length ? page.at(-1)!.id : null,
+    const links = !showArchived && teamHistory.length ? hubLinks(this.store.epoch,
+      this.store.internalRead<{ revision: number }>('assistant:memory')?.revision ?? 0, teamHistory,
+      id => this.store.internalRead('team:conversation:' + id)) : undefined;
+    return { ...(links ? { links } : {}), observedAt: this.now(), runtimeReady: availability.ready, runtimeReason: availability.ready ? 'Connected to this host’s assignment worker.' : 'Connect the Assistant on this host to run assignments.', total: all.length, activeAgentId: active?.agentId ?? null, nextCursor: offset + 12 < all.length ? page.at(-1)!.id : null,
       layout: this.store.internalRead<HubLayout>(hubLayoutKey)!,
       ...(this.activity?{activity:this.activity.state()}:{}),
       roster: all.map(({ id, revision, name, position, appearance, archived }) => {const w=work(id),active=w.attempts.find(holds),latest=w.attempts[0],review=w.reviews[0],item=active??latest;return { id, revision, name, position, appearance, archived, ...hubStatus(active, availability.ready, latest,w.pending,waiting.has(id)),...teamWork(id),...(review?{work:{assignmentId:review.assignmentId,attemptId:review.attemptId,title:review.title,kind:'review' as const}}:item?{work:{assignmentId:item.assignmentId,attemptId:item.id,title:item.title,kind:active?'active' as const:'result' as const,...(meetingPlans.has(item.assignmentId)?{meetingId:meetingPlans.get(item.assignmentId)}:{})}}:{}) };}),
@@ -104,7 +109,7 @@ export class AgentHub {
         for(const id of linked('task')) {const task=this.store.readEntity('task',id);if(task&&!task.value.trashed)tasks.set(id,{id,title:task.value.title,status:task.value.status});}
         const content = new Map(agent.content.map(c=>[c.id,c]));
         for(const id of linked('content')) {const item=this.store.readEntity('content',id);if(item&&!item.value.archived)content.set(id,{id,title:item.value.title,stage:item.value.stage});}
-        return { ...agent,tasks:[...tasks.values()],content:[...content.values()],reviews,appliedChanges:applied.length,...hubStatus(current, availability.ready, attempts[0],pending,waiting.has(agent.id)),...teamWork(agent.id), active: current ?? null, latest: attempts[0] ?? null, returned: attempts.filter(a => a.state === 'returned').length, unresolved: attempts.filter(a => a.state === 'unknown' || a.state === 'stopping').length, routines: routines.filter(r => r.agentId === agent.id && !r.value.archived).map(r => ({ id: r.id, revision: r.revision, name: r.value.name, timezone: r.value.timezone, nextAt: r.nextAt, attention: r.attention })) };
+        return { ...agent,tasks:[...tasks.values()],content:[...content.values()],reviews,appliedChanges:applied.length,usedSkills:[...new Set(applied.flatMap(action => writeSkills(action.operation, action.input)))],...hubStatus(current, availability.ready, attempts[0],pending,waiting.has(agent.id)),...teamWork(agent.id), active: current ?? null, latest: attempts[0] ?? null, returned: attempts.filter(a => a.state === 'returned').length, unresolved: attempts.filter(a => a.state === 'unknown' || a.state === 'stopping').length, routines: routines.filter(r => r.agentId === agent.id && !r.value.archived).map(r => ({ id: r.id, revision: r.revision, name: r.value.name, timezone: r.value.timezone, nextAt: r.nextAt, attention: r.attention })) };
       }),
     };
   }

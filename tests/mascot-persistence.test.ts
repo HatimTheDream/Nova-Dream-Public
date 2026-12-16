@@ -9,7 +9,7 @@ import type { Command } from '../packages/domain/contracts.js';
 import { blankRecord, type AgentDesign, type PersonalProfile } from '../packages/domain/workspace-records.js';
 import { createSquareLynxAppearance } from '../packages/domain/square-lynx.js';
 import {
-  createMascotAppearance, defaultMascotAppearance, editableMascotAppearance, resolveMascotAppearance,
+  createMascotAppearance, defaultMascotAppearance, defaultPortrait, editableMascotAppearance, resolveMascotAppearance,
 } from '../packages/domain/mascot-appearance.js';
 
 test('saved mascot recipes survive Store restart and old portraits change only after an explicit appearance save', () => {
@@ -59,6 +59,36 @@ test('saved mascot recipes survive Store restart and old portraits change only a
     assert.ok(newRevision && 'appearance' in newRevision.value);
     assert.deepEqual(originalRevision.value.appearance, profile.appearance);
     assert.deepEqual(newRevision.value.appearance, chosen);
+  } finally {
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('new character details survive an independent store restart without changing prior agent versions', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'edition3-portrait-'));
+  let store = new Store(directory);
+  try {
+    const agent = { ...blankRecord('agent', 'UTC'), name: 'Studio', position: 'Designer', appearance: createMascotAppearance() } as AgentDesign;
+    const portrait = createMascotAppearance({
+      ...defaultMascotAppearance, glasses: 'panto', outfit: 'scarf',
+      portrait: { ...defaultPortrait, ears: 'folded', hair: 'curls', hairColor: '#b35442', accessory: 'star' },
+    });
+    const write = (kind: 'agent' | 'profile', entityId: string, payload: AgentDesign | PersonalProfile, expectedRevision = 0) =>
+      store.mutate('owner', { kind, entityId, payload, expectedRevision, requestId: randomUUID(), epoch: store.epoch });
+    write('agent', 'agent:studio', agent);
+    write('agent', 'agent:studio', { ...agent, appearance: portrait }, 1);
+    write('profile', 'profile:owner', { name: 'Artist', position: 'Designer', about: 'Retained', appearance: portrait });
+    store.close();
+    store = new Store(directory);
+    for (const [kind, id] of [['agent', 'agent:studio'], ['profile', 'profile:owner']] as const) {
+      const read = store.readEntity(kind, id)?.value;
+      assert.deepEqual(read?.appearance, portrait);
+      assert.deepEqual(editableMascotAppearance(read?.appearance), portrait.appearance);
+    }
+    const { versions } = store.recordHistory({ kind: 'agent', id: 'agent:studio' });
+    assert.equal(versions.length, 2);
+    assert.deepEqual(versions.find(row => row.revision === 1)?.value, agent);
   } finally {
     store.close();
     rmSync(directory, { recursive: true, force: true });

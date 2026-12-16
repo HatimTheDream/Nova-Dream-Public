@@ -77,9 +77,11 @@ export function AssistantOrganizationRailFrame({ open, width, setWidth, onToggle
         {spaceSwitch}
         <div className="dc-assistant-rail-actions" role="group" aria-label="Conversation list actions">
           <button type="button" onClick={onSearch} className="dc-assistant-rail-icon-button" aria-label="Search conversations" title="Search conversations"><Search size={18}/></button>
-          <button type="button" onClick={onNewDraft} className="dc-assistant-rail-icon-button" aria-label={newDraftLabel} title={newDraftLabel}><Plus size={18}/></button>
           <button type="button" onClick={onToggle} className="dc-assistant-rail-icon-button" aria-label="Close assistant sidebar" aria-expanded="true" aria-controls="assistant-organization" title="Close assistant sidebar (Ctrl+Shift+O)"><X size={18}/></button>
         </div>
+        <button type="button" onClick={onNewDraft} className="rail-new-draft" aria-label={newDraftLabel} title={newDraftLabel}>
+          <Plus size={18}/>{newDraftLabel}
+        </button>
       </div>
       {children}
       <div

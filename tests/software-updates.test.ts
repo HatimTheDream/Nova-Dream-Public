@@ -125,18 +125,92 @@ function call(origin:string,path:string,value?:unknown,headers:Record<string,str
 test('software update endpoints preserve authentication, origin, candidate and epoch guards',async t=>{
  const directory=mkdtempSync(join(tmpdir(),'nova-update-api-')),seen:string[]=[];
  const gateway:AssistantTransport={status:()=>({state:'ready',message:'Fixture',generation:'fixture',methods:[],grantedScopes:[],modelAuthReady:true}),serviceInfo:()=>agent,request:async<T>()=>({})as T,subscribe:()=>()=>{},models:async()=>[],attachmentPolicy:()=>({})};
- const host={async call<T>(action:string):Promise<T>{seen.push(action);return {availability:'current',installation:{supported:true},holdFor:null} as T;}};
+ const host={async call<T>(action:string):Promise<T>{seen.push(action);return (action==='receipt'?{kind:'missing'}:{availability:'current',receiptLookup:true,installation:{supported:true},holdFor:null}) as T;}};
  const service=await startServer({directory,port:0,gateway,candidateId:current,version:'1.12.11',updateHostClient:host});
  t.after(async()=>{await service.close();rmSync(directory,{recursive:true,force:true});});
  assert.equal((await call(service.origin,'software-update')).status,401);
  const session=await call(service.origin,'session',{}),headers={Cookie:session.cookie!.split(';')[0],'X-Edition3-Candidate':current};
  const status=await call(service.origin,'software-update',undefined,headers);assert.equal(status.status,200);assert.equal(status.data.installed.agent.version,'2026.9.2');assert.equal(status.data.holdFor,undefined);
+ assert.equal(status.data.readiness.connection.protocol,'unknown');
+ assert(!JSON.stringify(status.data.readiness).includes('fixture'));
  assert.equal((await call(service.origin,'software-update',undefined,{...headers,Origin:'https://hostile.invalid'})).status,403);
  assert.equal((await call(service.origin,'software-update/install',{epoch:service.store.epoch,candidateId:next,idempotencyKey:randomUUID(),when:'now'},{...headers,'X-Edition3-Candidate':next})).status,409);
  assert.equal((await call(service.origin,'software-update/install',{epoch:service.store.epoch,candidateId:next,idempotencyKey:randomUUID(),when:'now'},{...headers,'X-Edition3-Desktop':next})).status,409);
  assert.equal((await call(service.origin,'software-update/check',{epoch:randomUUID()},headers)).status,409);assert.equal(seen.includes('check'),false);
  assert.equal((await call(service.origin,'software-update/check',{epoch:service.store.epoch},headers)).status,200);assert.equal(seen.includes('check'),true);
+ const lookup = {epoch:service.store.epoch,candidateId:next,idempotencyKey:randomUUID(),when:'idle'};
+ assert.equal((await call(service.origin,'software-update/receipt',lookup)).status,401);
+ assert.equal((await call(service.origin,'software-update/receipt',lookup,{...headers,'X-Edition3-Candidate':next})).status,409);
+ assert.equal((await call(service.origin,'software-update/receipt',{...lookup,epoch:randomUUID()},headers)).status,409);
+ assert.equal(seen.includes('receipt'),false);
  service.store.setUpdateMaintenanceHeld(true);
+ const receipt = await call(service.origin,'software-update/receipt',lookup,headers);
+ assert.equal(receipt.status,200);assert.deepEqual(receipt.data,{kind:'missing'});
+ assert.equal(seen.filter(action=>action==='receipt').length,1);
+ assert(!seen.includes('install'));
  assert.equal((await call(service.origin,'commands',{},headers)).data.code,'update_maintenance');
  assert.equal((await call(service.origin,'software-update',undefined,headers)).status,200);
+});
+
+test('an unavailable or closed bridge or changed candidate cannot request installation after refresh', async () => {
+  for (const reason of ['disconnected','close','candidate']) {
+    const f = setup(), updates = new SoftwareUpdates(f.workspace,f.host);
+    try {
+      await updates.refresh();
+      if (reason === 'disconnected') f.disconnect();
+      else {
+        const original = f.host.call;
+        f.host.call = async function<T>(action: string, value: unknown): Promise<T> {
+          const reply = await original.call(f.host, action, value);
+          if (reason === 'close') updates.close();
+          else f.workspace.installed = () => ({novaVersion:'1.13.0',candidateId:next,agent});
+          return reply as T;
+        };
+      }
+      await assert.rejects(updates.install({epoch:f.workspace.epoch(),candidateId:next,idempotencyKey:randomUUID(),when:'now'}), /Reconnect/);
+      assert(!f.seen.some(x => x.action === 'install'));
+      if (reason === 'disconnected') assert.equal(updates.status().disconnected,true);
+    } finally { updates.close(); }
+  }
+});
+
+test('synchronous evidence failure does not permanently pin a failed heartbeat', async () => {
+  const f = setup(), updates = new SoftwareUpdates(f.workspace,f.host);
+  try {
+    f.workspace.blockers = () => { throw new Error('unavailable'); };
+    await updates.refresh(); assert.equal(updates.status().installation.supported,false);
+    f.workspace.blockers = () => [];
+    await updates.refresh(); assert.equal(updates.status().installation.supported,true);
+    assert.equal(f.seen.length,1);
+  } finally { updates.close(); }
+});
+
+test('the latest heartbeat cannot supply a missing or mismatched acknowledgement, even for an identical candidate', async () => {
+  const f=setup(), updates=new SoftwareUpdates(f.workspace,f.host), releaseId = 'd'.repeat(64);
+  const job={id:randomUUID(),state:'waiting' as const,requestedAt:0,updatedAt:1,candidateId:next};
+  try {
+    for (const wrong of [undefined,job,{...job,releaseId:'e'.repeat(64)},{...job,releaseId,state:'unknown'},{...job,releaseId,id:undefined}]) {
+      f.host.call=async<T>(action:string)=>({availability:'current', installation:{supported:true}, holdFor:null,
+        job:action==='install'?wrong:{...job,releaseId}}) as T;
+      await assert.rejects(updates.install({epoch:f.workspace.epoch(),candidateId:next,releaseId,idempotencyKey:randomUUID(),when:'idle'}), /did not confirm/);
+    }
+  } finally { updates.close(); }
+});
+
+test('the receipt endpoint verifies its workspace and typed response without a heartbeat, install or provider call', async () => {
+  const f=setup(), updates=new SoftwareUpdates(f.workspace,f.host), actions:string[]=[];
+  const request={epoch:f.workspace.epoch(),candidateId:next,idempotencyKey:randomUUID(),when:'idle'};
+  let result:unknown={kind:'missing'};
+  f.host.call=async<T>(action:string)=>{actions.push(action);return result as T;};
+  try {
+    assert.deepEqual(await updates.receipt(request),result);
+    result={kind:'found',candidateId:next,id:randomUUID(),state:'completed',when:'idle'};
+    assert.deepEqual(await updates.receipt(request),result);
+    for(const patch of [{candidateId:current},{when:'now'},{releaseId:'e'.repeat(64)},{state:'wrong'},{secret:'never'}]) {
+      const prev:unknown=result; result={...result as object,...patch};
+      await assert.rejects(updates.receipt(request),/could not be verified/); result=prev;
+    }
+    await assert.rejects(updates.receipt({...request,epoch:randomUUID()}),/changing workspaces/);
+    assert.equal(actions.length,7); assert(actions.every(action=>action==='receipt'));
+  } finally { updates.close(); }
 });

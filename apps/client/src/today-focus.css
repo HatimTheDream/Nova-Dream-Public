@@ -1,0 +1,99 @@
+.today-focus {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  align-items: start;
+  margin-block: 14px 4px;
+  gap: 14px;
+  color: var(--text);
+}
+.today-focus > section {
+  min-width: 0;
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 16px;
+}
+.today-focus > .focus-main {
+  background:
+    radial-gradient(ellipse at top right, #ffc2402b, transparent 68%),
+    linear-gradient(135deg, var(--soft-gold), var(--surface) 86%);
+  border-color: color-mix(in srgb, var(--action) 65%, var(--line));
+}
+.focus-identity { display: flex; align-items: center; gap: 11px; }
+.focus-identity > div { min-width: 0; }
+.focus-identity .square-lynx { flex: none; width: 56px !important; height: 56px !important; }
+.today-focus h2 { margin: 0; font-size: 1.13rem; letter-spacing: -.035em; line-height: 1.27; }
+.focus-identity h2 { margin-top: 5px; font-size: clamp(1.1rem, 2.5cqi, 1.38rem); }
+.focus-identity small { display: flex; align-items: center; flex-wrap: wrap; color: var(--muted); gap: 9px; font-size: var(--text-secondary); }
+.focus-identity small b { color: #653e02; background: #ffe4a3; border-radius: 12px; padding: 2px 9px; }
+.today-focus p { color: var(--muted); line-height: 1.5; margin: 10px 0 0; font-size: var(--text-secondary); }
+.focus-main > p:first-of-type { color: var(--text); font-size: .97rem; }
+.focus-main .focus-step b { color: var(--text); margin-right: 6px; }
+.focus-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; margin-top: 12px; }
+:root .home-today .today-focus button {
+  display: inline-flex;
+  align-items: center;
+  text-align: start;
+  line-height: 1.38;
+  min-height: 44px;
+  min-width: 0;
+  border: 0;
+  box-shadow: none;
+  border-radius: 11px;
+  padding: 8px;
+  background: none;
+  color: var(--text);
+  font-size: var(--text-secondary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+:root .home-today .today-focus .focus-start {
+  gap: 12px;
+  padding-inline: 15px;
+  background: #ffc64d;
+  color: #382400;
+  box-shadow: 0 3px #be8017;
+  margin-bottom: 3px;
+}
+:root .home-today .today-focus .focus-start:active { transform: translateY(2px); box-shadow: 0 1px #be8017; }
+:root .home-today .today-focus button:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+:root .home-today .today-focus .focus-controls button + button { color: var(--muted); }
+:root .home-today .today-focus .focus-row, :root .home-today .today-focus .focus-more {
+  width: 100%;
+  gap: 12px;
+  padding: 12px 0;
+  border-radius: 0;
+  align-items: center;
+  justify-content: space-between;
+}
+:root .home-today .today-focus .focus-more { color: var(--muted); }
+:root .home-today .today-focus .focus-row + button, :root .home-today .today-focus .focus-more + button { border-top: 1px solid var(--line); }
+:root .home-today .today-focus .focus-agenda button:last-child { padding-bottom: 0; }
+.focus-agenda h2 { margin-bottom: 3px; }
+.focus-row > span:first-child { align-self: flex-start; padding: 8px; display: flex; border-radius: 12px; }
+.focus-row.sky > span:first-child { background: #e6eeff; color: #2a5299; }
+.focus-row.leaf > span:first-child { background: #ddf4ed; color: #036454; }
+.focus-row.gold > span:first-child { background: #fff0cd; color: #8c4900; }
+.focus-row > span:nth-child(2) { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.focus-row > span strong { font-size: .97rem; font-weight: 650; }
+.focus-row > span small, .focus-row > span span { font-size: var(--text-secondary); font-weight: 450; color: var(--muted); }
+.focus-row > svg { flex: none; color: var(--muted); }
+@media (hover: hover) {
+  :root .home-today .today-focus button:hover { text-decoration: underline; text-underline-offset: 3px; }
+  :root .home-today .today-focus .focus-start:hover { background: #ffd471; }
+}
+@container nova-home (min-width: 740px) {
+  .today-focus:has(.focus-main + .focus-agenda) { grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); }
+  .today-focus > section { padding: 19px; }
+}
+@container nova-home (max-width: 390px) {
+  .today-focus > section { padding: 13px; }
+  .focus-identity .square-lynx { width: 48px !important; height: 48px !important; }
+  .focus-controls { column-gap: 3px; }
+  :root .home-today .today-focus .focus-start { padding-inline: 11px; }
+}
+@media (forced-colors: active) {
+  :root .home-today .today-focus button { border: 1px solid ButtonText; }
+}

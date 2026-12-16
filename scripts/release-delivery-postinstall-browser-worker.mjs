@@ -3,7 +3,7 @@ import {readFileSync,writeFileSync,existsSync,renameSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {canonicalBrowser,sha256,writeBrowserOnce,verifyBrowserTool} from './release-delivery-browser-primitives.mjs';
-import {verifyPlaywrightClosure,documentIdentity,verifyBrowserHealth,verifyDocumentIdentity,tasks,draft,ownedDraftCleanup} from './release-delivery-browser-checks.mjs';
+import {verifyPlaywrightClosure,documentIdentity,documentWindow,observeWindowPair,verifyBrowserHealth,verifyDocumentIdentity,tasks,draft,ownedDraftCleanup} from './release-delivery-browser-checks.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);},read=p=>JSON.parse(readFileSync(p,'utf8')),hash=v=>sha256(canonicalBrowser(v));
 export const RECOVERY_READ_SEMANTICS='maintained-get-projections-with-existing-housekeeping';
 export const RECOVERY_MAIL_POLICY=Object.freeze({mailActivityPolicy:'blocked',mailFunctionalityCoverage:'unverified'});
@@ -14,6 +14,9 @@ export function recoveryMailPolicy(value){
 const isMailPath=path=>path==='/api/mail'||path.startsWith('/api/mail/');
 export const RECOVERY_GAPS=Object.freeze(['old-document-retained','original-old-client-fence','actual-transition-observation']);
 export const RECOVERY_CHECKS=Object.freeze(['existing-session-authenticated','current-document-identity','copied-draft-before-edit','copied-draft-after-reload','current-stale-client-get-rejected','current-ui-reload-reaction','copied-draft-after-client-reload','current-ui-behavior','existing-saved-reply-visible','owned-copy-draft-cleaned']);
+const deadlineScope='current-installed-browser-deadline-recovery';
+export const DEADLINE_CHECKS=Object.freeze([...RECOVERY_CHECKS.slice(0,7),'two-current-documents',
+ ...RECOVERY_CHECKS.slice(7,9),'saved-reply-after-reload','owned-copy-draft-cleaned']);
 export function selectExistingRecoverySession(cookies,sessions,deadlineAtMs,origin='http://127.0.0.1:4383'){
  const matches=cookies.filter(c=>/^e3_session_[a-f0-9]{32}$/.test(c.name)&&c.domain==='127.0.0.1'&&c.path==='/'&&typeof c.value==='string')
   .map(cookie=>({cookie,row:sessions.find(s=>s.digest===sha256(cookie.value))})).filter(v=>v.row);
@@ -57,6 +60,7 @@ export async function installRecoveryFence(context,api,input,authority,sessions,
  need(/^http:\/\/127\.0\.0\.1:\d+$/.test(origin),'browser-recovery-origin-invalid');
  const mailPolicy=recoveryMailPolicy(authority),selected=selectExistingRecoverySession(await context.cookies(origin),sessions,authority.deadlineAtMs),expected=input.installed.installedHealth;
  const cookie=selected.cookie.name+'='+selected.cookie.value,headers={'cookie':cookie,'origin':origin,'x-edition3-client':'1','x-edition3-candidate':expected.candidateId};
+ let companion=null;
  let staleArmed=false,staleObserved=false,sessionPosts=0,sessionAttempts=0,forwardedPosts=0,connectedMailReadAccounts=0,mailRequestsBlocked=0,mailRequestsForwarded=0,failure=null,designatedPage=null;const blocked=[];const blockedRecord=value=>{if(isMailPath(value.path))mailRequestsBlocked++;if(blocked.length<64)blocked.push({...value,path:value.path.slice(0,192)});};
  const current=()=>{need(!failure,failure??'browser-recovery-fence-failed');need(clock()>=authority.startedAtMs&&clock()<authority.deadlineAtMs,'browser-recovery-deadline-exhausted');};
  const guard=async()=>{
@@ -71,7 +75,7 @@ export async function installRecoveryFence(context,api,input,authority,sessions,
  await context.route('**/*',async route=>{
   const request=route.request(),url=request.url(),method=request.method(),body=request.postData()??'';
   try{
-   current();if(!designatedPage||request.frame().page()!==designatedPage){blockedRecord({method,...recoveryRequestDiagnostic(url),reason:'browser-recovery-page-not-armed'});await route.abort('blockedbyclient');return;}if(!allowedRecoveryRequest(method,url,body,input.assistant.conversationId,origin)){
+   current();const owner=request.frame().page();if(!designatedPage||(owner!==designatedPage&&(!companion||owner!==companion))){blockedRecord({method,...recoveryRequestDiagnostic(url),reason:'browser-recovery-page-not-armed'});await route.abort('blockedbyclient');return;}if(!allowedRecoveryRequest(method,url,body,input.assistant.conversationId,origin)){
     blockedRecord({method,...recoveryRequestDiagnostic(url),bodySha256:body?sha256(body):null});await route.abort('blockedbyclient');return;
    }
    const pathname=new URL(url).pathname;
@@ -82,7 +86,7 @@ export async function installRecoveryFence(context,api,input,authority,sessions,
     need(live.row.digest===selected.row.digest&&live.cookie.name===selected.cookie.name,'browser-recovery-token-changed');
    }
    const forwarded={...request.headers(),...headers};delete forwarded['host'];delete forwarded['content-length'];delete forwarded['if-none-match'];
-   const stale=staleArmed&&!staleObserved&&method==='GET'&&pathname==='/api/snapshot';
+   const stale=owner===designatedPage&&staleArmed&&!staleObserved&&method==='GET'&&pathname==='/api/snapshot';
    if(stale){forwarded['x-edition3-candidate']=priorCandidateId;need(/^[a-f0-9]{64}$/.test(forwarded['x-edition3-candidate']??''),'browser-recovery-prior-candidate-required');}
    if(method==='POST')forwardedPosts++;if(isMailPath(pathname))mailRequestsForwarded++;
    const response=await api.fetch(url,{method,headers:forwarded,...(method==='POST'?{data:body}:{}),maxRedirects:0,timeout:15000});
@@ -93,7 +97,17 @@ export async function installRecoveryFence(context,api,input,authority,sessions,
    await route.fulfill({response});await response.dispose();
   }catch(error){blockedRecord({method,...recoveryRequestDiagnostic(url),reason:error.message});failure=/^[a-z][a-z0-9-]{0,99}$/.test(error.message)?error.message:'browser-recovery-fence-failed';await route.abort('blockedbyclient').catch(()=>{});}
  });
- return{guard,arm:page=>{need(!designatedPage&&context.pages().length===1&&context.pages()[0]===page,'browser-recovery-single-page-required');designatedPage=page;},armStale:()=>{staleArmed=true;},staleObserved:()=>staleObserved,summary:()=>({backendObservationSemantics:RECOVERY_READ_SEMANTICS,...mailPolicy,connectedMailReadAccounts,mailRequestsBlocked,mailRequestsForwarded,sessionDigest:selected.row.digest,deviceId:selected.row.deviceId,sessionPosts,sessionAttempts,blocked,mutatingRequestsForwarded:forwardedPosts,onlyExistingSessionPost:true,failure,webSocketsForwarded:0,serviceWorkers:'block'})};
+ return{guard,arm:page=>{need(!designatedPage&&context.pages().length===1&&context.pages()[0]===page,'browser-recovery-single-page-required');designatedPage=page;},
+ armSecond:page=>{
+  current();
+  const pages=context.pages();
+  need(authority.acceptanceScope===deadlineScope && mailPolicy.mailActivityPolicy==='blocked'
+   && designatedPage && staleObserved && !companion && page!==designatedPage
+   && pages.length===2 && pages.includes(page) && pages.includes(designatedPage)
+   && !designatedPage.isClosed() && !page.isClosed() && page.url()==='about:blank',
+   'deadline-second-page-not-admitted');
+  companion=page;
+ },armStale:()=>{staleArmed=true;},staleObserved:()=>staleObserved,summary:()=>({backendObservationSemantics:RECOVERY_READ_SEMANTICS,...mailPolicy,connectedMailReadAccounts,mailRequestsBlocked,mailRequestsForwarded,sessionDigest:selected.row.digest,deviceId:selected.row.deviceId,sessionPosts,sessionAttempts,blocked,mutatingRequestsForwarded:forwardedPosts,onlyExistingSessionPost:true,failure,webSocketsForwarded:0,serviceWorkers:'block'})};
 }
 /** A persistent Chromium window must remain alive while its blank replacement is created. */
 export async function prepareSingleRecoveryPage(context,fence){
@@ -105,22 +119,83 @@ export async function prepareSingleRecoveryPage(context,fence){
 }
 async function nav(page,label){const rail=page.locator('#main-navigation');if(!await rail.isVisible()){const b=page.getByRole('button',{name:'Show main navigation',exact:true});if(await b.isVisible())await b.click();}await page.locator('#main-navigation').getByRole('button',{name:label,exact:true}).click();}
 async function checkUi(page){await tasks(page);const search=page.getByRole('textbox',{name:'Search tasks',exact:true});await search.fill('Nova acceptance search');await search.press('Escape');need(await search.inputValue()===''&&await search.evaluate(e=>document.activeElement===e),'browser-recovery-search-escape-failed');await search.fill('Nova acceptance search');await page.getByRole('button',{name:'Clear task search',exact:true}).click();need(await search.inputValue()===''&&await search.evaluate(e=>document.activeElement===e),'browser-recovery-search-clear-failed');await page.locator('.breadcrumb').click();await page.keyboard.press('/');need(await search.evaluate(e=>document.activeElement===e),'browser-recovery-search-shortcut-failed');}
+export function verifySavedHistory(history, assistant) {
+ const expected = 'Nova verification ' + assistant.key + ' passed.';
+ need(sha256(expected) === assistant.replySha256 && history.conversationId === assistant.conversationId
+   && history.nativeId === assistant.nativeId && Array.isArray(history.messages), 'deadline-saved-conversation-changed');
+ const matches = history.messages.filter(m => m.id === assistant.savedMessageId);
+ need(matches.length === 1 && matches[0].role === 'assistant' && matches[0].text?.trim() === expected,
+   'deadline-saved-message-changed');
+ return {conversationId:assistant.conversationId, nativeId:assistant.nativeId,
+   savedMessageId:assistant.savedMessageId, replySha256:assistant.replySha256};
+}
+
+// Watch the main frame before navigation. The app can restore a conversation
+// and fetch history before its sidebar appears, without another selection.
+async function reloadWithReply(page, assistant, current, epoch, message) {
+ const before = await documentWindow(page, epoch);
+ let committed = false;
+ const navigated = frame => { if (frame === page.mainFrame()) committed = true; };
+ page.on('framenavigated', navigated);
+ try {
+  const history = page.waitForRequest(req => committed && req.method() === 'GET'
+    && req.frame() === page.mainFrame()
+    && new URL(req.url()).pathname === '/api/assistant/history/' + assistant.conversationId,
+    {timeout:105000});
+  const restore = async () => {
+   await page.reload({waitUntil:'domcontentloaded'});
+   await current();
+   await nav(page, 'Assistant');
+  };
+  const [request] = await Promise.all([history, restore()]);
+  const response = await request.response();
+  need(response?.ok(), 'deadline-history-reload-missing');
+  const reply = verifySavedHistory(await response.json(), assistant);
+  await message.waitFor({state:'visible',timeout:30000});
+  need(await message.count() === 1, 'deadline-reloaded-message-not-unique');
+  const after = await documentWindow(page, epoch);
+  need(after.timeOrigin > before.timeOrigin && hash(before.document) === hash(after.document),
+    'deadline-new-document-required');
+  return {before, after, reply};
+ } finally { page.off('framenavigated', navigated); }
+}
+
+async function verifyCurrentPair(context, page, request, fence, origin) {
+ const {input, prepared} = request, expected = input.installed.installedHealth;
+ const other = await context.newPage();
+ try {
+  fence.armSecond(other);
+  await other.goto(origin, {waitUntil:'domcontentloaded'});
+  await other.locator('.app-shell:not(.startup-handoff .app-shell)').waitFor({state:'visible',timeout:75000});
+  const live = await fence.guard();
+  const pair = await observeWindowPair(context, page, other, live.epoch, live.epoch, prepared.draft);
+  need(pair.original.timeOrigin !== pair.opened.timeOrigin, 'deadline-distinct-documents-required');
+  for (const window of [pair.original, pair.opened]) verifyDocumentIdentity(window.document, expected, {route:'full'});
+  return pair;
+ } finally { await other.close(); }
+}
 export async function runCurrentBrowserChecks(context,page,request,record,fence){
  const {input,prepared,authority}=request,origin=request.fixtureOrigin??'http://127.0.0.1:4383',expected=input.installed.installedHealth,contract={route:'full',target:input.fullTarget};
- const current=async()=>{need(context.pages().length===1,'browser-recovery-single-page-required');await page.locator('.app-shell:not(.startup-handoff .app-shell)').waitFor({state:'visible',timeout:45000});const guarded=await fence.guard(),live={health:guarded.health,epoch:guarded.epoch,identity:await documentIdentity(page)};verifyBrowserHealth(live.health,expected,live.epoch,contract);verifyDocumentIdentity(live.identity,live.health,contract);return live;};
+ const deadline=authority.acceptanceScope===deadlineScope;
+ const current=async()=>{need(context.pages().length===1&&context.pages()[0]===page,'browser-recovery-single-page-required');await page.locator('.app-shell:not(.startup-handoff .app-shell)').waitFor({state:'visible',timeout:deadline?75000:45000});const guarded=await fence.guard(),live={health:guarded.health,epoch:guarded.epoch,identity:await documentIdentity(page)};verifyBrowserHealth(live.health,expected,live.epoch,contract);verifyDocumentIdentity(live.identity,live.health,contract);return live;};
  await page.goto(origin,{waitUntil:'domcontentloaded'});const initial=await current();record('current-document-identity',initial.identity);
  await tasks(page);need(await(await draft(page)).inputValue()===prepared.draft,'browser-recovery-copied-draft-missing');const draftScreenshot=join(request.directory,'copied-draft-ui.png');await page.screenshot({path:draftScreenshot,fullPage:false});record('copied-draft-before-edit',{draftSha256:sha256(prepared.draft),screenshotSha256:sha256(readFileSync(draftScreenshot))});
  await page.reload({waitUntil:'domcontentloaded'});await current();await tasks(page);need(await(await draft(page)).inputValue()===prepared.draft,'browser-recovery-reloaded-draft-lost');record('copied-draft-after-reload',{draftSha256:sha256(prepared.draft)});
  fence.armStale();await page.getByRole('button',{name:'Reload app',exact:true}).waitFor({state:'visible',timeout:45000});need(fence.staleObserved(),'browser-recovery-real-stale-response-required');record('current-ui-reload-reaction',{realServerResponse:true});
  await page.getByRole('button',{name:'Reload app',exact:true}).click();await page.waitForLoadState('domcontentloaded');await current();await tasks(page);need(await(await draft(page)).inputValue()===prepared.draft,'browser-recovery-client-reload-draft-lost');record('copied-draft-after-client-reload',{draftSha256:sha256(prepared.draft)});
+ if(deadline)record('two-current-documents',await verifyCurrentPair(context,page,request,fence,origin));
  await checkUi(page);record('current-ui-behavior',{suite:'tasks-search-focus'});
  const text='Nova verification '+input.assistant.key+' passed.';need(sha256(text)===input.assistant.replySha256,'browser-recovery-saved-reply-hash-changed');await nav(page,'Assistant');
  const show=page.getByRole('button',{name:'Show assistant sidebar',exact:true});if(await show.isVisible())await show.click();
  const pending=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/assistant/history/'+input.assistant.conversationId&&r.ok(),{timeout:30000});
  await page.locator('[data-conversation-id="'+input.assistant.conversationId+'"] button.saved-draft').click();const history=await(await pending).json();
  need(history.nativeId===input.assistant.nativeId&&history.messages.filter(m=>m.id===input.assistant.savedMessageId&&m.role==='assistant'&&m.text?.trim()===text).length===1,'browser-recovery-original-message-missing');
+ if(deadline)verifySavedHistory(history,input.assistant);
  const message=page.getByRole('article',{name:'assistant message',exact:true}).filter({hasText:text});await message.waitFor({state:'visible'});need(await message.count()===1,'browser-recovery-original-message-not-unique');record('existing-saved-reply-visible',{conversationId:input.assistant.conversationId,nativeId:input.assistant.nativeId,savedMessageId:input.assistant.savedMessageId,replySha256:input.assistant.replySha256});
- const screenshot=join(request.directory,'accepted-ui.png');await page.screenshot({path:screenshot,fullPage:false});await ownedDraftCleanup(page,prepared.draft);record('owned-copy-draft-cleaned',{originalProfileUnchanged:true});await current();await fence.guard();
+ const reloaded=deadline?await reloadWithReply(page,input.assistant,current,expected.epoch,message):null;
+ const screenshot=join(request.directory,'accepted-ui.png');await page.screenshot({path:screenshot,fullPage:false});
+ if(reloaded)record('saved-reply-after-reload',{...reloaded,screenshotSha256:sha256(readFileSync(screenshot))});
+ await ownedDraftCleanup(page,prepared.draft);record('owned-copy-draft-cleaned',{originalProfileUnchanged:true});await current();await fence.guard();
  need(Date.now()<authority.deadlineAtMs,'browser-recovery-deadline-exhausted');return {loadedDocument:initial.identity,draftScreenshot:{path:draftScreenshot,sha256:sha256(readFileSync(draftScreenshot))},screenshot:{path:screenshot,sha256:sha256(readFileSync(screenshot))},fence:fence.summary()};
 }
 export async function currentBrowserWorker(requestPath){
@@ -140,6 +215,6 @@ export async function currentBrowserWorker(requestPath){
   result=await runCurrentBrowserChecks(context,page,request,record,fence);const peak=memory('accepted');need(peak.peakBytes<=Math.floor(2147483648*0.8),'browser-recovery-memory-headroom-insufficient');
  }catch(error){let diagnostics;try{diagnostics=await recoveryFailureDiagnostics(page,directory);}catch{diagnostics={unavailable:true};}writeBrowserOnce(join(directory,'failed.json'),{diagnostics,operationId:input.operationId,reason:/^[a-z][a-z0-9-]{0,99}$/.test(error.message)?error.message:'browser-recovery-ui-check-failed',detail:String(error.message).slice(0,2000),atMs:Date.now(),completedChecks:checks.map(c=>c.name),fence:fence?.summary()??null});}
  finally{clearTimeout(timer);if(context)await context.close().catch(()=>{});if(api)await api.dispose().catch(()=>{});const closed={operationId:input.operationId,sessionId:authority.sessionId,browserClosed:!context||context.pages().length===0,atMs:Date.now()};writeBrowserOnce(join(directory,'closed.json'),closed);memory('closed');}
- if(result&&!existsSync(join(directory,'failed.json')))writeBrowserOnce(join(directory,'result.json'),{format:1,kind:'nova-postinstall-browser-recovery-acceptance',accepted:true,browserUiVerified:true,acceptanceScope:'current-installed-browser-crash-recovery',...recoveryMailPolicy(authority),operationId:input.operationId,authority:request.authorityRef,inputSha256:hash(input),sessionId:authority.sessionId,startedAtMs:authority.startedAtMs,completedAtMs:Date.now(),originalTransitionCoverage:'unverified',transitionCoverageGaps:[...RECOVERY_GAPS],checks,...result,savedMessageId:input.assistant.savedMessageId,savedReplySha256:input.assistant.replySha256,newAssistantMessages:0,installationDispatched:false,sourceProfileInventorySha256:request.plan.profile.inventorySha256});
+ if(result&&!existsSync(join(directory,'failed.json')))writeBrowserOnce(join(directory,'result.json'),{format:1,kind:'nova-postinstall-browser-recovery-acceptance',accepted:true,browserUiVerified:true,acceptanceScope:authority.acceptanceScope===deadlineScope?deadlineScope:'current-installed-browser-crash-recovery',...recoveryMailPolicy(authority),operationId:input.operationId,authority:request.authorityRef,inputSha256:hash(input),sessionId:authority.sessionId,startedAtMs:authority.startedAtMs,completedAtMs:Date.now(),originalTransitionCoverage:'unverified',transitionCoverageGaps:[...RECOVERY_GAPS],checks,...result,savedMessageId:input.assistant.savedMessageId,savedReplySha256:input.assistant.replySha256,newAssistantMessages:0,installationDispatched:false,sourceProfileInventorySha256:request.plan.profile.inventorySha256});
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)currentBrowserWorker(process.argv[2]).catch(()=>{process.exitCode=1;});

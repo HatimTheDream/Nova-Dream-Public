@@ -15,6 +15,7 @@ const operation = (changes: Partial<AssistantOperation> = {}) => ({ id: 'same-op
 
 test('work duration stops at the first recorded settlement and uncertain progress never keeps ticking', () => {
   const later = Date.parse('2026-09-21T12:05:00Z');
+  assert.equal(workPhaseLabel(operation(), true, Date.parse(operation().createdAt)), 'Working');
   assert.equal(workPhaseLabel(operation(), true, later), 'Working for 5m 0s');
   assert.equal(workPhaseLabel(operation({ state: 'completed', settledAt: '2026-09-21T12:01:32Z', updatedAt: '2026-09-21T12:04:00Z' }), false, later), 'Worked for 1m 32s');
   assert.equal(workPhaseLabel(operation({ state: 'unknown' }), true, later), 'Progress unconfirmed · 5s observed');
@@ -33,6 +34,15 @@ test('active work starts open, finished work collapses, and a matching search ta
   assert.match(render({ operation: complete }), /aria-expanded="false"/);
   assert.match(render({ operation: complete }), /class="work-phase-content" hidden=""/);
   assert.match(render({ operation: complete, forceOpen: true }), /aria-expanded="true"/);
+});
+
+test('the quiet waiting state never offers an empty disclosure or pulses on unknown, stopping or completed work', () => {
+  const view = (op: AssistantOperation) => renderToStaticMarkup(createElement(WorkPhase,
+    { operation: op, waiting: true, children: null }));
+  assert.match(view(operation()), /reply-pulse/);
+  assert.doesNotMatch(view(operation()), /button/);
+  for (const op of [operation({state:'unknown'}),operation({cancelRequested:true}),operation({state:'completed'})])
+    assert.doesNotMatch(view(op), /reply-pulse/);
 });
 
 test('saved calls without results have an unconfirmed outcome rather than an active or successful label', () => {

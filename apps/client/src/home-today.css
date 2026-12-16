@@ -179,7 +179,7 @@
     outline-offset: 3px;
   }
 }
-:root button.home-today-task-open {
+:root .home-today button.home-today-task-open {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-content: stretch;
@@ -400,7 +400,7 @@
   .home-today-task-open > strong {
     font-size: max(15px, var(--text-secondary));
   }
-  :root button.home-today-task-open {
+  :root .home-today button.home-today-task-open {
     padding-block: 11px;
     gap: 2px;
   }
@@ -422,3 +422,39 @@
     font-size: max(16px, var(--text-body));
   }
 }
+
+/* First capture remains one action. Detailed planning opens only on request. */
+.home-today-capture.home-today-start {
+  position:relative;
+  padding:clamp(16px,3.5cqi,32px);
+  margin-block:16px;
+}
+.home-today-start > label {
+  min-height:54px; display:flex; align-items:center; justify-content:flex-start; text-align:start;
+  padding-inline-end:clamp(68px,23cqi,130px);
+}
+.home-daybreak {
+  position:absolute; right:clamp(10px,2cqi,26px); top:13px; width:clamp(76px,24cqi,118px);
+  pointer-events:none;
+}
+.home-quick-option { flex-basis:100%; }
+:root .home-quick-option > button {
+  display:inline-flex; gap:7px; align-items:center; padding:4px 8px;
+  background:var(--surface); border:1px solid var(--line); box-shadow:none; min-height:44px; color:var(--violet);
+}
+.home-today .home-step-preview {
+  max-width:640px; margin:0 0 16px; box-sizing:border-box; width:100%;
+  background:var(--surface); border-color:var(--line);
+}
+.home-step-preview legend { padding-inline:6px; font-weight:700; }
+@container nova-home (min-width:750px) {
+  .home-today-capture.home-today-start { padding-inline-end:clamp(160px,25cqi,280px); }
+  .home-daybreak { width:min(22cqi,220px); top:50%; transform:translateY(-50%); }
+  .home-today-start > label { padding-inline-end:0; min-height:0; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-nova-motion=reduce]) .home-daybreak circle {
+    animation:home-daybreak .45s ease-out both;
+  }
+}
+@keyframes home-daybreak { from { transform:translateY(6px); opacity:.65; } }

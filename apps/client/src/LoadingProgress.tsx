@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { motionPreference } from './interaction-feedback';
 import { approachValue, expectedPercent, paceInfo } from './loading-progress';
 
 // The bar moves continuously from 0 to 100 along this device's historical
@@ -16,7 +17,7 @@ function useSteadyPercent(target: number | undefined, timingKey: string | undefi
   const pace = useMemo(() => paceInfo(timingKey), [timingKey]);
   const startRef = useRef(0);
   if (startRef.current === 0) startRef.current = performance.now();
-  const reduceMotion = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
+  const reduceMotion = useMemo(() => motionPreference().matches, []);
   useEffect(() => {
     if (!hasTarget) return;
     let raf = 0, last = performance.now();

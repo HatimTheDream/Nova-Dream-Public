@@ -307,3 +307,87 @@ test('Group identity observation stays a scoped read with one bounded transport 
     assert.equal(maintenanceGatewayKind('e3.accounts.group-identity', params), 'read');
   } finally { await gateway.stop(); store.close(); rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('Assistant discovery updates a complete catalog without forcing every read or bypassing policy', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'nova-models-')), store = new Store(root);
+  const calls: unknown[] = [];
+  const hello = {protocol:4,features:{methods:['models.list'],events:[]},auth:{scopes:['operator.read']},policy:{}} as unknown as HelloOk;
+  let options!: GatewayClientOptions;
+  const base = {provider:'openai',id:'older',available:true,reasoning:false,tags:['default']};
+  const astra = {provider:'openai',id:'gpt-6.3-astra',available:true,thinkingLevels:[{id:'low'},{id:'max'}]};
+  let rows: unknown[] = [base];
+  let held: Promise<void> | undefined, fail = false;
+  const gateway = new Gateway(store, 'fixture', input => {
+    options = input;
+    return {start(){}, async stopAndWait(){}, async request<T>(method: string, params: unknown) {
+      assert.equal(method,'models.list'); calls.push(params);
+      await held;
+      if ((params as {refresh?: boolean}).refresh) {
+        if (fail) throw Error('Provider unavailable');
+        rows = [base,astra,{...astra,provider:'example',id:'lab/sub/model'},
+          {...astra,id:'denied',manualSelectionAllowed:false}, {...astra,id:'no-confirmation',available:undefined},
+          {...astra,id:'conflicting'}, {...astra,id:'conflicting',available:false}];
+      }
+      return {models:rows} as T;
+    }};
+  });
+  t.after(async () => { await gateway.stop(); store.close(); rmSync(root,{recursive:true,force:true}); });
+  await gateway.configure('ws://127.0.0.1:59999','fixture'); options.onHelloOk?.(hello);
+  const permit = () => {};
+  const [prepared, seen, also] = await Promise.all([gateway.models(),gateway.discoverModels('auto',permit),gateway.discoverModels('auto',permit)]);
+  assert.deepEqual(calls,[{agentId:'main'},{agentId:'main',refresh:true}]);
+  assert.equal(prepared.length,1);
+  assert.deepEqual(also,seen);
+  const latest=seen.find(m=>m.id==='openai/gpt-6.3-astra');
+  assert.equal(latest?.name,'GPT-6.3 Astra');
+  assert.deepEqual(latest?.reasoning,['low','max']);
+  assert.deepEqual(seen.filter(m=>m.available).map(m=>m.id),['openai/older','openai/gpt-6.3-astra','example/lab/sub/model']);
+  assert.equal(seen.filter(m=>m.isDefault).length,1);
+  assert.equal(seen.filter(m=>m.id==='openai/conflicting').length,1);
+  assert.ok(seen.every(m=>m.id!=='openai/denied'));
+  await gateway.discoverModels('auto',permit);
+  assert.equal(calls.filter((v:any)=>v.refresh).length,1);
+  assert.ok(calls.every((v:any)=>v.agentId==='main' && !('view' in v)));
+  const size=calls.length;
+  await assert.rejects(gateway.discoverModels('refresh',async()=>{throw Error('async invalid');}),/synchronous/);
+  await assert.rejects(gateway.discoverModels('refresh',()=>{throw Error('permission expired');}),/permission expired/);
+  assert.equal(calls.length,size);
+  store.setUpdateMaintenanceHeld(true);
+  await assert.rejects(gateway.discoverModels('refresh',permit),/paused/);
+  store.setUpdateMaintenanceHeld(false);
+  rows=[{...base,reasoning:undefined}];
+  await gateway.discoverModels('prepared',permit);
+  assert.deepEqual(calls.at(-1),{agentId:'main'});
+  await gateway.discoverModels('auto',permit);
+  assert.equal(calls.filter((v:any)=>v.refresh).length,1,'a recent read cannot trigger implicit rediscovery');
+  rows=[{...base,manualSelectionAllowed:false}];
+  assert.deepEqual(await gateway.discoverModels('auto',permit),[]);
+  assert.equal(gateway.status().modelAuthReady,true);
+  rows=[base];
+  options.onClose?.(1006,'reconnect'); options.onHelloOk?.(hello); await gateway.models();
+  rows=[{...base,reasoning:undefined}];
+  const countBefore=calls.length;
+  await gateway.discoverModels('prepared',permit);
+  assert.equal(calls.length,countBefore+1);
+  assert.deepEqual(calls.at(-1),{agentId:'main'});
+  rows=[base];
+  fail=true;
+  await assert.rejects(gateway.discoverModels('refresh',permit),/Provider unavailable/);
+  assert.equal(calls.filter((v:any)=>v.refresh).length,2);
+  fail=false;
+  options.onClose?.(1006,'reconnect'); options.onHelloOk?.(hello); await gateway.models();
+  let release!:()=>void;
+  held=new Promise(resolve=>{release=resolve;});
+  const guarded=gateway.modelsWithAuthority(permit);
+  const waiting=gateway.discoverModels('refresh',permit);
+  const count=calls.length;
+  await assert.rejects(gateway.modelsWithAuthority(permit),/held/);
+  assert.equal(calls.length,count);
+  options.onClose?.(1006,'replacement'); release();
+  for(const promise of [guarded,waiting]) await assert.rejects(promise,/changed/);
+  assert.equal(calls.length,count);
+  assert.equal(gateway.status().modelAuthReady,false);
+  options.onHelloOk?.({...hello,auth:{scopes:[]}} as unknown as HelloOk);
+  await gateway.models();
+  await assert.rejects(gateway.discoverModels('refresh',permit),/requires access/);
+});

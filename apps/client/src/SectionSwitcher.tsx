@@ -2,6 +2,14 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { ModuleId } from '../../../packages/domain/contracts';
 import { ArrowDown, ArrowUp, Settings, type Icon } from './icons';
 import { Dialog } from './ui';
+import { novaIcon } from './NovaIcon';
+
+export const SectionMark = novaIcon(<>
+  <rect x="3" y="3" width="7" height="7" rx="2" fill="currentColor" fillOpacity=".2"/>
+  <rect x="14" y="3" width="7" height="7" rx="2"/>
+  <rect x="3" y="14" width="7" height="7" rx="2"/>
+  <rect x="14" y="14" width="7" height="7" rx="2" fill="currentColor"/>
+</>, 'sections', 'SectionMark');
 
 type Props = {
   items: { id: ModuleId; label: string; icon: Icon }[];
@@ -48,12 +56,17 @@ export function SectionSwitcher({ items, current, open, close, move, announcemen
           </li>
         ))}
       </ol> : <div className="section-choices">
-        {options.map(({ id, label, icon: Glyph }) => <button key={id}
+        {options.map(({ id, label, icon: Glyph }) => <button key={id} data-section={id}
           aria-current={current === id ? 'page' : undefined}
           aria-description={id === 'settings' && updateAvailable ? 'Software update available' : undefined}
-          onClick={() => { close(); open(id); }}><Glyph size={18}/>{label}</button>)}
+          onClick={() => { close(); open(id); }}><span className="section-glyph"><Glyph size={18}/>
+            {id === 'settings' && updateAvailable && <span className="settings-update-dot" aria-hidden="true"/>}
+          </span><span>{label}</span></button>)}
       </div>}
-      <button className="section-edit" onClick={() => setEditing(!editing)}>{editing ? 'Done' : 'Edit Order'}</button>
+      <button className="section-edit" onClick={event => {
+        moved.current = event.currentTarget;
+        setEditing(!editing);
+      }}>{editing ? 'Done' : 'Edit Order'}</button>
       {editing && <span className="sr-only" role="status">{announcement}</span>}
     </div>
   </Dialog>;

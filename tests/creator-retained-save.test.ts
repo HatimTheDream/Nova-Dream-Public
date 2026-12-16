@@ -112,6 +112,59 @@ test('storage failure and revision conflict block scoped writes without losing t
  f.render().change({...saved,name:'Keep me',appearance:changed});f.full(true);await f.render().flush({...saved,appearance:changed});assert.equal(calls,0);assert.equal(f.render().storageError,true);
  f.full(false);await f.render().flush({...saved,appearance:changed});assert.equal(calls,1);assert.equal(f.render().conflict?.code,'revision_conflict');await f.render().flush({...saved,appearance:null});assert.equal(calls,1);assert.equal((f.render().value as PersonalProfile).name,'Keep me');
 });
+test('new character goes to the missing identity or to work setup without writing a record', async t => {
+  const f = fixture(t), id = 'agent:new';
+  const step = `e3:agent-creator-step:device:${id}:${retainedWindowId}`;
+  f.storage.set(step, JSON.stringify('appearance'));
+  const writes = t.mock.method(globalThis, 'fetch', async () => Response.json({}));
+  const render = () => {
+    f.state.index = 0;
+    return RecordEditor({ kind: 'agent', id, snapshot: f.snapshot, refresh: async () => {}, editTask() {} });
+  };
+  const fields = () => nodes(render()).find(node => node.type?.name === 'RecordFields').props;
+  assert.equal(fields().appearanceControls.draftOnly, true);
+  await fields().appearanceControls.onSaveLook(changed);
+  assert.equal(fields().agentStep, 'identity');
+  assert.deepEqual(fields().value.appearance, changed);
+  fields().change({ ...fields().value, name: 'River', position: 'Independent designer' });
+  nodes(render()).find(node => node.props.className === 'agent-look-link').props.onClick();
+  assert.equal(fields().agentStep, 'appearance');
+  f.full(true);
+  await fields().appearanceControls.onSaveLook(changed);
+  assert.equal(fields().agentStep, 'appearance', 'failed retention must not advance');
+  f.full(false);
+  await fields().appearanceControls.onSaveLook(changed);
+  assert.equal(fields().agentStep, 'work');
+  assert.equal(f.storage.get(step), JSON.stringify('work'));
+  assert.equal(fields().value.position, 'Independent designer');
+  assert.deepEqual(fields().value.appearance, changed);
+  assert.equal(writes.mock.callCount(), 0);
+});
+
+test('a conflicting appearance save exposes the existing recovery controls and keeps other writing', async t => {
+  const f = fixture(t), id = 'agent:review';
+  f.storage.set(`e3:agent-creator-step:device:${id}:${retainedWindowId}`, JSON.stringify('appearance'));
+  const value = { ...blankRecord('agent', 'UTC') as AgentDesign, name: 'River', position: 'Researcher', appearance: saved.appearance };
+  const entity = { id, revision: 2, value, deviceId: 'device', updatedAt: '2026-10-15T00:00:00Z' };
+  const render = () => {
+    f.state.index = 0;
+    return RecordEditor({ kind: 'agent', id, entity, snapshot: f.snapshot, refresh: async () => {}, editTask() {} });
+  };
+  const fields = () => nodes(render()).find(node => node.type?.name === 'RecordFields').props;
+  const writes = t.mock.method(globalThis, 'fetch', async () => Response.json({
+    code: 'revision_conflict', message: 'Changed elsewhere', current: { ...entity, revision: 3 },
+  }, { status: 409 }));
+  assert.equal(render().props['data-look-only'], true);
+  fields().change({ ...value, name: 'Draft name', appearance: changed });
+  await fields().appearanceControls.onSaveLook(changed);
+  assert.equal(render().props['data-look-only'], undefined);
+  assert.ok(nodes(render()).some(node => node.type?.name === 'Conflict'));
+  assert.equal(fields().appearanceControls.saveDisabled, true);
+  assert.equal(fields().value.name, 'Draft name');
+  assert.deepEqual(fields().value.appearance, changed);
+  assert.equal(writes.mock.callCount(), 1);
+});
+
 test('RecordEditor wires the actual saved preview, appearance-only Save/Cancel, and draft-only Use Look',async t=>{
  const f=fixture(t),calls:any[]=[];
  f.storage.set(f.journalKey,JSON.stringify({value:{...saved,name:'Kept unsaved name',appearance:changed},revision:7,epoch:'epoch',dirty:true}));

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { EventFrame, HelloOk } from '@openclaw/gateway-protocol/frame-guards';
+import { validateGatewaySuspendStatusParams } from '@openclaw/gateway-protocol';
 import type { GatewayClientOptions } from '@openclaw/gateway-client';
 import type { AssistantConnection } from '../packages/domain/assistant.js';
 import { Store } from '../apps/service/store.js';
@@ -176,6 +177,35 @@ test('native process replacement retires its old receipt without resuming the su
   assert.deepEqual(await f.lease.release(f.job),[]);assert.equal(f.counts().resumes,0);assert.deepEqual(f.lease.pendingJobIds(),[]);
   assert.deepEqual(await f.lease.acquire(f.job),[]);assert.equal(new Set(f.requests).size,2);assert.equal(f.lease.snapshot(f.job).nativeSuspended,true);
 });
+test('silent control changes invalidate a verified heartbeat until a new controlled acquisition',async t=>{
+  const f=setup(t);
+  const state=f.factory().status();
+  for(const change of ['scope','methods','version'] as const){
+    assert.deepEqual(await f.lease.acquire(f.job),[]);
+    const methods=state.methods,scopes=state.grantedScopes;
+    assert.equal(f.lease.snapshot(f.job).nativeSuspended,true);
+    if(change==='scope')state.grantedScopes=['operator.read'];
+    else if(change==='methods')state.methods=state.methods.filter(key=>key!=='gateway.suspend.status');
+    else f.reportVersion('2026.9.8-1');
+    assert.equal(f.lease.snapshot(f.job).nativeSuspended,false,change);
+    state.methods=methods;state.grantedScopes=scopes;f.reportVersion(undefined);
+    assert.equal(f.lease.snapshot(f.job).nativeSuspended,false,'A new observation is required');
+    assert.deepEqual(f.lease.pendingJobIds(),[f.job]);
+  }
+  assert.deepEqual(await f.lease.release(f.job),[]);
+});
+
+test('a clock reversal invalidates an observed suspension without losing recovery',async t=>{
+  const f=setup(t);
+  assert.deepEqual(await f.lease.acquire(f.job),[]);
+  f.advance(-100);
+  assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
+  f.advance(100);
+  assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
+  assert.deepEqual(f.lease.pendingJobIds(),[f.job]);
+  assert.deepEqual(await f.lease.release(f.job),[]);
+});
+
 test('expiry, connection changes and native admission events invalidate readiness',async t=>{
   const f=setup(t);await f.lease.acquire(f.job);f.advance(106000);assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
   await f.lease.acquire(f.job);f.event();assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
@@ -191,6 +221,184 @@ test('startup qualification is cached only for the same ready lease and failure 
   await f.lease.acquire(f.job);assert.equal(checks,1);assert.deepEqual(await f.lease.release(f.job),[]);
   f.runtime.updateStartupBlockers=()=>{checks++;return [];};assert.deepEqual(await f.lease.acquire(f.job),[]);assert.equal(checks,2);assert.equal(f.lease.snapshot(f.job).nativeSuspended,true);
 });
+// Pause the real lease at a transport boundary. The fake child has already
+// answered, while the promise is still in flight on the control connection.
+function delayedLease(t:TestContext,waitFor='gateway.suspend.prepare',skip=0){
+  const f=setup(t);
+  let enter!:()=>void,finish!:()=>void,emit!:(event:EventFrame)=>void;
+  const entered=new Promise<void>(resolve=>enter=resolve),pending=new Promise<void>(resolve=>finish=resolve);
+  let checks=0,delayed=false;
+  let held:{suspensionId:string;expiresAtMs:number}|undefined;
+  let status=(expiresAtMs:number):unknown=>({status:'ready',expiresAtMs});
+  const reads:unknown[]=[];
+  f.runtime.updateStartupBlockers=()=>{checks++;return [];};
+  const factory=()=>{
+    const control=f.factory();
+    return {...control,
+      subscribe(listener:(event:EventFrame)=>void){emit=listener;return control.subscribe(listener);},
+      async request<T>(method:string,params:unknown):Promise<T>{
+        let result:unknown;
+        if(method==='gateway.suspend.status'){
+          reads.push(params);
+          assert(held);
+          assert.deepEqual(params,{suspensionId:held.suspensionId});
+          result=status(held.expiresAtMs);
+        }else{
+          const value=await control.request<Record<string,unknown>>(method,params);
+          if(method==='gateway.suspend.prepare'&&value.status==='ready'){
+            held={suspensionId:String(value.suspensionId),expiresAtMs:Number(value.expiresAtMs)};
+            if(waitFor==='gateway.suspend.status')emit({type:'event',event:'gateway.suspension',payload:{phase:'suspended'}});
+          }
+          result=value;
+        }
+        if(!delayed&&method===waitFor&&skip--===0){delayed=true;enter();await pending;}
+        return result as T;
+      },
+    };
+  };
+  const lease=new NativeUpdateLease(f.store,f.runtime,factory,f.now,f.assistant);
+  t.after(async()=>{finish();await lease.close();});
+  const event=(event:string,payload:unknown={})=>emit({type:'event',event,payload});
+  return {...f,lease,entered,finish,event,reads,checks:()=>checks,status:(read:typeof status)=>status=read};
+}
+
+test('a late native prepare cannot reestablish readiness after a lost connection or invalidated admission',async t=>{
+  for(const event of ['e3.history-gap','e3.connected','e3.disconnected','e3.connection-stopped','gateway.suspension'])
+    await t.test(event,async child=>{
+      const f=delayedLease(child);f.version('2026.9.8');
+      const pending=f.lease.acquire(f.job);
+      await f.entered;
+      const original=f.store.internalRead<any>('update:native-lease:'+f.job);
+      f.event(event,{phase:'accepting'});
+      f.finish();
+      const blockers=await pending;
+      assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
+      assert.equal(blockers[0]?.code,'native_unknown');
+      assert.equal(f.checks(),0);
+      assert.deepEqual(f.reads,[]);
+      assert.deepEqual(f.counts(),{prepares:1,resumes:0,systems:1});
+      const saved=f.store.internalRead<any>('update:native-lease:'+f.job);
+      assert.equal(saved.requestId,original.requestId);
+      assert.equal(saved.processInstanceId,original.processInstanceId);
+      assert.equal(saved.state,'held');
+      assert.ok(saved.suspensionId);
+      assert.deepEqual(f.lease.pendingJobIds(),[f.job]);
+      assert.deepEqual(await f.lease.acquire(f.job),[]);
+      assert.equal(f.lease.snapshot(f.job).nativeSuspended,true);
+      assert.equal(f.checks(),1);
+      assert.equal(f.store.internalRead<any>('update:native-lease:'+f.job).suspensionId,saved.suspensionId);
+      assert.deepEqual(f.requests,[saved.requestId,saved.requestId]);
+      assert.deepEqual(await f.lease.release(f.job),[]);
+      assert.equal(f.catalogReads(),1);
+    });
+});
+
+test('a late native identity read cannot begin a suspension after an event gap',async t=>{
+  const f=delayedLease(t,'system.info');
+  const pending=f.lease.acquire(f.job);
+  await f.entered;
+  f.event('e3.history-gap');f.finish();
+  const blockers=await pending;
+  assert.equal(f.counts().prepares,0);
+  assert.equal(blockers[0]?.code,'native_unknown');
+  assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
+  assert.deepEqual(f.lease.pendingJobIds(),[]);
+  assert.deepEqual(await f.lease.acquire(f.job),[]);
+  assert.equal(f.counts().systems,2);
+  assert.deepEqual(await f.lease.release(f.job),[]);
+});
+
+// Check the installed protocol's argument validator and the application's
+// supported response shapes. All managed children here are synthetic.
+for(const version of ['2026.9.2','2026.9.6','2026.9.8'] as const)
+  test(version+' suspended notification requires one exact read, a fresh startup check and the original lease',async t=>{
+    const f=delayedLease(t);f.version(version);
+    const pending=f.lease.acquire(f.job);
+    await f.entered;
+    f.event('tick');
+    f.event('gateway.suspension',{phase:'suspended'});
+    f.finish();
+    assert.deepEqual(await pending,[]);
+    const receipt=f.store.internalRead<any>('update:native-lease:'+f.job);
+    assert.deepEqual(f.reads,[{suspensionId:receipt.suspensionId}]);
+    assert.equal(validateGatewaySuspendStatusParams(f.reads[0]),true);
+    assert.equal(validateGatewaySuspendStatusParams({requestId:receipt.requestId}),false);
+    assert.equal(validateGatewaySuspendStatusParams({suspensionId:receipt.suspensionId,requestId:receipt.requestId}),false);
+    assert.equal(f.lease.snapshot(f.job).nativeSuspended,true);
+    assert.equal(f.checks(),1);
+    f.event('e3.history-gap');
+    assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
+    assert.deepEqual(await f.lease.acquire(f.job),[]);
+    assert.equal(f.checks(),2);
+    assert.equal(f.reads.length,1);
+    assert.deepEqual(f.requests,[receipt.requestId,receipt.requestId]);
+    assert.deepEqual(await f.lease.release(f.job),[]);
+    assert.equal(f.counts().resumes,1);
+  });
+
+test('a suspended notice cannot override unavailable, unrecognized or contradictory status',async t=>{
+  const responses:Record<string,(expiry:number)=>unknown>={
+    unsupported:()=>{throw Error('not supported');}, running:()=>({status:'running'}),
+    draining:()=>({status:'draining'}), missing:()=>({status:'ready'}),
+    extended:expiresAtMs=>({status:'ready',expiresAtMs:expiresAtMs+1}),
+    changed:expiresAtMs=>({status:'ready',expiresAtMs,activeCount:1}),
+  };
+  for(const [name,read] of Object.entries(responses))await t.test(name,async child=>{
+    const f=delayedLease(child);f.status(read);
+    const pending=f.lease.acquire(f.job);
+    await f.entered;
+    f.event('gateway.suspension',{phase:'suspended'});f.finish();
+    assert.equal((await pending)[0]?.code,'native_unknown');
+    assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
+    assert.equal(f.checks(),0);
+    assert.equal(f.reads.length,1);
+    assert.equal(f.counts().prepares,1);
+    assert.deepEqual(f.lease.pendingJobIds(),[f.job]);
+    assert.deepEqual(await f.lease.release(f.job),[]);
+    assert.equal(f.counts().resumes,1);
+  });
+});
+
+test('a second signal or expired lease while checking status cannot revive a late response',async t=>{
+  for(const event of ['e3.connected','e3.history-gap','gateway.suspension','expiry'])await t.test(event,async child=>{
+    const f=delayedLease(child,'gateway.suspend.status');f.version('2026.9.8');
+    const pending=f.lease.acquire(f.job);
+    assert.equal(await Promise.race([f.entered.then(()=>true),pending.then(()=>false)]),true);
+    if(event==='expiry')f.advance(105000);else f.event(event,{phase:'suspended'});
+    f.finish();
+    assert.equal((await pending)[0]?.code,'native_unknown');
+    assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
+    assert.equal(f.reads.length,1);
+    assert.deepEqual(await f.lease.release(f.job),[]);
+    assert.equal(f.counts().resumes,1);
+  });
+});
+
+test('an interrupted renewal never clears, replaces or revives the original suspension',async t=>{
+  for(const kind of ['busy','different lease','two signals','unknown phase','changed version'])await t.test(kind,async child=>{
+    const f=delayedLease(child,'gateway.suspend.prepare',1);f.version('2026.9.6');
+    assert.deepEqual(await f.lease.acquire(f.job),[]);
+    const key='update:native-lease:'+f.job,original=f.store.internalRead(key);
+    if(kind==='busy')f.busy();
+    if(kind==='different lease')f.response((_,value)=>({...value,suspensionId:randomUUID()}));
+    const pending=f.lease.acquire(f.job);
+    await f.entered;
+    if(kind==='changed version')f.reportVersion('2026.9.8');
+    if(kind==='two signals')f.event('gateway.suspension',{phase:'accepting'});
+    f.event('gateway.suspension',{phase:kind==='unknown phase'?'unknown':'suspended'});
+    f.finish();
+    assert.equal((await pending)[0]?.code,'native_unknown');
+    assert.deepEqual(f.store.internalRead(key),original);
+    assert.equal(f.lease.snapshot(f.job).nativeSuspended,false);
+    assert.equal(f.reads.length,0);
+    assert.equal(f.checks(),1);
+    f.reportVersion(undefined);
+    f.response((_,result)=>result);
+    assert.deepEqual(await f.lease.release(f.job),[]);
+    assert.equal(f.counts().resumes,1);
+  });
+});
+
 test('closing during a late native prepare preserves its receipt without claiming readiness',async t=>{
   const f=setup(t);let finish!:()=>void,entered!:()=>void;
   const enteredPromise=new Promise<void>(resolve=>entered=resolve),wait=new Promise<void>(resolve=>finish=resolve);
@@ -217,6 +425,9 @@ test('real update control has finite authority and repeated configuration preser
   await assert.rejects(control.request('gateway.suspend.prepare',{requestId:f.job,terminalPolicy:'preserve',drain:true}));
   f.store.setUpdateMaintenanceHeld(false);await assert.rejects(control.request('gateway.suspend.prepare',{requestId:f.job,terminalPolicy:'preserve',drain:false}));
   f.store.setUpdateMaintenanceHeld(true);await control.request('gateway.suspend.prepare',{requestId:f.job,terminalPolicy:'preserve',drain:false});
+  await assert.rejects(control.request('gateway.suspend.status',{requestId:f.job}),/own suspension lease/);
+  await control.request('gateway.suspend.status',{suspensionId:'our-lease'});
+  assert.equal(calls.filter(x=>x==='gateway.suspend.status').length,1);
   await control.request('gateway.suspend.resume',{suspensionId:'our-lease'});assert.equal(calls.filter(x=>x==='gateway.suspend.prepare').length,1);
   await ordinary.configure('ws://127.0.0.1:59999','changed-fixture');assert.equal(writes,2);
 });

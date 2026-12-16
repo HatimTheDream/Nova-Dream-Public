@@ -56,6 +56,10 @@ export function createInboxSource(options: Options) {
     const nextKey = JSON.stringify([target.nonce, account, scope]); if (!force && lastKey === nextKey) return; lastKey = nextKey;
     const attempt = ++generation;
     if (target.epoch !== options.epoch) { store.setState({ status: 'error', value: undefined, error: 'This link belongs to an earlier workspace. Reopen its saved source after recovery.' }); return; }
+    if (target.replyGeneration && target.replyGeneration !== account?.generation) {
+      store.setState({ status: 'error', value: undefined, error: 'The mail connection changed. Open the original account in Inbox to review this reply.' });
+      return;
+    }
     if (!account) { store.setState({ status: 'error', value: undefined, error: 'Connect the original mail account with read permission to open this email. Its saved source and your writing are kept.' }); return; }
     const previous = store.getState();
     const retained = previous.scope === scope && previous.value?.account.generation === account.generation ? previous.value : undefined;

@@ -1,0 +1,76 @@
+.agent-profile, .rule-modes, .shared-skills, .assigned-skills, .profile-personality, .rule-review {
+  display: grid; min-width: 0; gap: 12px; font-size: var(--text-secondary); line-height: 1.45;
+  color: var(--text); overflow-wrap: anywhere; grid-template-columns: minmax(0, 1fr);
+}
+.agent-profile, .shared-skills, .skill-setup { container-type: inline-size; }
+.agent-profile :is(p, small), .shared-skills :is(p, small), .skill-setup :is(small, p) {
+  margin: 0; line-height: 1.45; color: var(--muted); font-size: var(--text-secondary);
+}
+.agent-signature, .rule-review, .profile-personality {
+  background: linear-gradient(116deg, var(--soft-gold), var(--surface) 87%); border: 1px solid var(--line);
+  border-radius: 18px; padding: 14px;
+}
+.agent-signature, .skill-label, .skill-label > span:first-child, .profile-switch button, .profile-run, .rule-modes label > span {
+  display: flex; align-items: center; gap: 10px;
+}
+.agent-signature strong { font-size: var(--text-body); }
+.agent-signature > :last-child, .skill-label > span:last-child, .profile-run > span { min-width: 0; text-align: left; }
+.agent-profile small, .skill-label small { display: block; }
+.profile-switch { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+:root .agent-profile .profile-switch button[aria-pressed] {
+  --button-depth: 0px; height: auto;
+  min-width: 0; justify-content: center; gap: 6px; box-shadow: none; border: 1px solid transparent; color: var(--muted);
+  background: none; padding: 6px 2px; font-size: var(--text-secondary); border-radius: 13px;
+}
+:root .agent-profile .profile-switch button[aria-pressed=true] { border-color: var(--action); background: var(--soft-gold); color: var(--text); }
+.agent-profile :is(button, select, summary), .shared-skills :is(button, select, summary), .skill-setup :is(button, summary, select) { min-height: 44px; }
+:is(.agent-profile, .shared-skills, .skill-setup) summary { align-content: center; cursor: pointer; }
+:is(.agent-profile, .shared-skills, .skill-setup) :is(select, input) { width: 100%; max-width: 100%; min-width: 0; }
+:is(.agent-profile, .shared-skills, .skill-setup) button { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.agent-profile .hub-current-card { margin: 0; }
+.agent-profile .profile-run { justify-content: start; min-width: 0; padding: 12px; gap: 12px; }
+.profile-run svg, .skill-label > span:first-child { flex: none; }
+.profile-personality button, .rule-preview button { justify-self: start; }
+.rule-modes { margin: 12px 0; }
+.rule-review { padding: 12px; }
+.rule-preview { display: grid; gap: 8px; }
+.assigned-skills, .rule-mode { gap: 6px; }
+.skill-filter { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+.skill-filter label { min-width: 0; flex: 1 1 210px; }
+.assigned-skills > label, .shared-skill, .skill-setup .rule-mode {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(154px, 40%); align-items: center; gap: 9px;
+  padding: 9px 0; border-top: 1px solid var(--line); min-width: 0;
+}
+.assigned-skills > label > small { grid-column: 1 / -1; }
+.skill-label > span:first-child { width: 36px; height: 36px; border-radius: 12px; justify-content: center; background: var(--soft-gold); }
+.skill-label small, .shared-skill > span:last-child { font-weight: 450; }
+@container (max-width: 490px) {
+  .profile-switch button { flex-direction: column; gap: 3px; }
+  .assigned-skills > label, .shared-skill { grid-template-columns: minmax(0, 1fr); }
+  .shared-skill > span:last-child, .shared-skill details { padding-left: 46px; }
+  .profile-switch { gap: 2px; grid-template-columns: 1.08fr .82fr 1.1fr 1fr; }
+  :root:is([data-interface-text-size=large], [data-interface-text-size=extra-large], [data-interface-font=sora]) .profile-switch {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :root:is([data-interface-text-size=large], [data-interface-text-size=extra-large], [data-interface-font=sora]) .profile-switch button { flex-direction: row; }
+  .skill-setup .rule-mode { grid-template-columns: minmax(0, 1fr) minmax(140px, 62%); }
+}
+@container (max-width: 320px) {
+  .profile-switch { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+  .profile-switch button { flex-direction: row; }
+  .skill-setup .rule-mode { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) {
+  :is(.agent-profile, .shared-skills, .skill-setup) :is(input, select) { font-size: max(16px, var(--text-body)); min-height: 44px; }
+}
+
+.skill-library-grid { display: grid; align-items: start; gap: 4px 24px; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 930px) {
+  .skill-library-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .skill-library-grid .shared-skill { min-height: 74px; }
+  .skill-filter { max-width: 590px; }
+}
+.rule-off button { margin-top: 8px; }
+.agent-profile .hub-current-card p { font-size: var(--text-secondary); }
+.agent-profile .hub-current-card .hub-work-link { margin: 8px 0; }
+.agent-profile .hub-current-card .hub-work-link small { color: var(--muted); }

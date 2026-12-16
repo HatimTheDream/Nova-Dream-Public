@@ -90,7 +90,7 @@ function host<P>(component: (props: P) => any, initial: P, respond: (path: strin
   };
 }
 
-test('Settings uses seven equal owner destinations and keeps restricted phone children out at any width', async () => {
+test('Settings keeps seven grouped owner destinations and keeps restricted phone children out at any width', async () => {
   const selected: string[] = [], data = snapshot();
   const app = host(SettingsPage, { appIcon: 'red', selected: 'index', select: value => selected.push(value), snapshot: data, online: true, access: { surface: 'web', requiresPairing: false }, general: createElement('p', null, 'Retained General'), openAssistant() {} });
   try {
@@ -207,6 +207,26 @@ test('a read-only connection can confirm model access without offering a writabl
     await app.flush();
     assert.ok(app.calls.slice(before).some(call => call.path.endsWith('/state')));
     assert.ok(app.calls.every(call => call.init.method === 'GET' && !call.path.includes('refresh=1')));
+  } finally { app.close(); }
+});
+
+test('offline and recovery views do not present stale voice or model access as available', async () => {
+  const app = host(Connections, { snapshot:snapshot(), online:true, openAssistant() {}, section:'assistant' }, path => {
+    if (path.endsWith('/state')) return {connection:{...connection,modelAuthReady:true}};
+    if (path.endsWith('/voice/catalog')) return {state:'available'};
+    return reading(path);
+  });
+  try {
+    await app.flush();
+    const current = () => nodes(app.tree).find(node => node.props.className === 'settings-assistant-options')!;
+    const facts = () => nodes(current()).find(node => node.props.className === 'connection-facts')!;
+    assert.match(text(current()), /Voice connection available/);
+    for (const next of [{online:false},{online:true,recoveryPaused:true}]) {
+      await app.update(next);
+      assert.doesNotMatch(text(current()), /Voice connection available|Ready to work/);
+      assert.doesNotMatch(text(facts()), /Available|Connected/);
+      assert.match(text(facts()), /Not confirmed/);
+    }
   } finally { app.close(); }
 });
 

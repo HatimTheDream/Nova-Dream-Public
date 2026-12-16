@@ -6,6 +6,10 @@ import {canonicalBrowser,sha256,verifyRemoteWindow,verifyBrowserTool,verifyRemot
 import {verifyPlaywrightClosure,verifyInitialBrowserIdentity,verifySecondPage,ready,tasks,draft,documentWindow,ownedDraftCleanup,accept,untilOriginalDeadline} from './release-delivery-browser-checks.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);},sleep=ms=>new Promise(r=>setTimeout(r,ms)),read=p=>JSON.parse(readFileSync(p,'utf8'));
 const safe=e=>/^[a-z][a-z0-9-]{0,99}$/.test(e?.message??'')?e.message:'browser-dom-or-transport-check-failed';
+// Check what the kernel applied before starting the disposable browser.
+export function verifyBrowserUnitLimits(high, max) {
+  need(high === '1476395008' && max === '2147483648', 'browser-unit-memory-policy-mismatch');
+}
 export async function remoteBrowserWorker(originalPath){
   const dir=dirname(resolve(originalPath)),original=read(originalPath),binding=original.binding,options=binding.options;
   verifyRemoteWindow(binding);
@@ -20,8 +24,10 @@ export async function remoteBrowserWorker(originalPath){
     const cgroup=readFileSync('/proc/self/cgroup','utf8').split('\n').find(line=>line.startsWith('0::'))?.slice(3);
     need(cgroup?.startsWith('/')&&!cgroup.split('/').includes('..'),'browser-memory-cgroup-invalid');
     const root='/sys/fs/cgroup'+cgroup;
+    const max=readFileSync(root+'/memory.max','utf8').trim();
+    if(name==='tools-verified')verifyBrowserUnitLimits(readFileSync(root+'/memory.high','utf8').trim(),max);
     const sample={operationId:binding.operationId,atMs:Date.now(),milestone:name,
-      maxBytes:Number(readFileSync(root+'/memory.max','utf8').trim()),
+      maxBytes:Number(max),
       currentBytes:Number(readFileSync(root+'/memory.current','utf8').trim()),peakBytes:Number(readFileSync(root+'/memory.peak','utf8').trim()),
       stat:readFileSync(root+'/memory.stat','utf8'),events:readFileSync(root+'/memory.events','utf8')};
     writeBrowserOnce(join(dir,'memory-'+name+'.json'),sample);

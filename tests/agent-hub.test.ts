@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { chartWork } from '../apps/client/src/team-chart';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -104,13 +105,21 @@ test('returned work retains pending review and links only applied canonical reco
   let member=f.hub.state().agents[0];
   assert.equal(f.store.entityCursor,originalCursor);assert.equal(member.status,'waiting-owner');
   assert.equal(member.reviews[0].attemptId,attempt.id);assert.equal(member.appliedChanges,0);assert.equal(member.tasks.length,0);
+  assert.deepEqual(member.usedSkills, []);
   assert.doesNotMatch(JSON.stringify(f.hub.state()),/Private proposed title/);
   const later=f.start();await tick();f.gateway.finish('Later result');await f.service.reconcile(later.id);
+  const cursor = f.store.entityCursor, saved = f.store.snapshot(f.device);
+  const chart = chartWork(f.hub.state().roster[0], saved.records?.assignment);
+  assert.equal(chart.work?.assignmentId, f.plan.id);
+  assert.equal(chart.work?.attemptId, attempt.id);
+  assert.equal(chart.work?.kind, 'review');
+  assert.equal(f.store.entityCursor, cursor);
   assert.equal(f.hub.state().agents[0].status,'waiting-owner');
   const task=f.create('task',{title:'Review canonical research',notes:'',status:'open',planned:'2026-09-13',due:'2026-09-13'});
   f.store.internalWrite('modules:action:'+id,{...action,state:'applied',revision:2,result:{id:task.id}});
   member=f.hub.state().agents[0];assert.equal(member.status,'idle');assert.equal(member.reviews.length,0);
   assert.equal(member.appliedChanges,1);assert.equal(member.tasks[0].id,task.id);
+  assert.deepEqual(member.usedSkills, ['tasks']);
   const hub=new AgentHub(f.store,f.service);assert.equal(hub.state().agents[0].tasks[0].id,task.id);
   assert.equal(f.store.snapshot(f.device).taskState?.earnedXp,0);
 }));
@@ -123,4 +132,20 @@ test('team execution is visible in the hub with a direct conversation link and n
   assert.doesNotMatch(JSON.stringify(f.hub.state()),/Private team brief/);
   assert.throws(()=>f.start(),/unfinished team stage/);
   f.store.internalWrite('assistant:operation:'+operationId,{state:'unknown'});assert.equal(f.hub.state().agents[0].status,'waiting-owner');
+}));
+
+test('Hub only supplies links for verified team stages and never copies note or result text', () => fixture(async f => {
+  const epoch = f.store.epoch, teamId = randomUUID(), request = randomUUID(), op = randomUUID(), chat = randomUUID();
+  const member = { agentId: f.agent.id, agentRevision: f.agent.revision, role: 'build' };
+  f.store.internalWrite('assistant:memory', { revision: 7, entries: [{ text: 'Private context sentinel' }] });
+  f.store.internalWrite('team:run:' + teamId, { id: teamId, epoch, revision: 2, state: 'complete', updatedAt: 8,
+    projectId: 'project:item', requests: [{ submit: request }], steps: [{ ...member, conversationId: chat,
+      operationId: op, state: 'complete', result: 'Private result sentinel' }] });
+  assert.equal(f.hub.state().links?.steps.length, 0);
+  f.store.internalWrite('team:conversation:' + chat, { epoch, teamId, ...member, access: {} });
+  const read = f.hub.state();
+  assert.equal(read.links?.steps[0]?.operationId, op);
+  assert.equal(read.links?.memoryRevision, 7);
+  assert.doesNotMatch(JSON.stringify(read), /Private (context|result) sentinel/);
+  assert.equal(f.hub.state(undefined, true).links, undefined);
 }));

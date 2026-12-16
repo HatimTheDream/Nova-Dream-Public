@@ -1,0 +1,54 @@
+.task-guide {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: linear-gradient(115deg, var(--soft-gold), var(--surface) 85%);
+  color: var(--text);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: var(--text-secondary);
+  line-height: 1.45;
+}
+.project-guide { margin: 12px 0 20px; }
+.task-guide p, .task-guide small { margin: 3px 0 0; color: var(--muted); line-height: 1.45; }
+.task-guide .guide-next p { font-size: var(--text-body); color: var(--text); }
+.guide-meter, .guide-next, .guide-controls, .guide-controls span {
+  display: flex; align-items: center; gap: 9px; min-width: 0;
+}
+.guide-next { align-items: flex-start; }
+.guide-next > span, .guide-blockers button > .e3-icon { flex: none; }
+.guide-meter { flex-wrap: wrap; }
+.guide-meter progress { flex: 1; min-width: 66px; height: 9px; max-width: 100%; accent-color: #14806b; }
+.guide-controls { flex-wrap: wrap; }
+.guide-controls:empty { display: none; }
+.guide-controls span { color: var(--muted); gap: 5px; }
+:root .task-guide .guide-controls button, :root .task-guide .guide-blockers button {
+  min-height: 44px; height: auto; font-size: var(--text-secondary); min-width: 0;
+  padding: 7px 12px; border-radius: 12px; overflow-wrap: anywhere; white-space: normal;
+}
+:root .task-guide .guide-blockers button {
+  width: 100%; justify-content: space-between; text-align: start; border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; padding-inline: 0; box-shadow: none; background: transparent;
+}
+.guide-blockers button small { display: block; font-size: var(--text-secondary); }
+.guide-blockers, .guide-preview { display: grid; min-width: 0; gap: 8px; }
+.guide-preview { padding-top: 6px; border-top: 1px solid var(--line); }
+.guide-preview select { width: 100%; min-width: 0; max-width: 100%; min-height: 44px; font-size: max(16px, var(--text-body)); }
+.guide-preview .guide-duration { border-top: 1px solid var(--line); }
+.guide-after { border-top: 1px solid var(--line); margin-bottom: -6px; }
+.guide-after[open] { margin-bottom: 0; }
+.guide-preview .guide-items > label + label { border-top: 1px solid color-mix(in srgb,var(--line) 70%, transparent); }
+.guide-preview .guide-items > label > span { min-width: 0; overflow-wrap: anywhere; }
+.guide-preview .guide-items > label:has(input:not(:checked)) span { color: var(--muted); }
+.guide-preview .guide-items > label:focus-within { outline: 2px solid var(--violet); outline-offset: -2px; border-radius: 8px; }
+.guide-preview .guide-items { display: grid; gap: 0; max-height: min(48dvh, 360px); overflow: auto; }
+.task-guide .guide-preview label:has(input[type=checkbox]) {
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-start;
+  padding-block: 5px; gap: 10px; color: var(--text); min-height: 44px; font-size: var(--text-secondary);
+  text-align: start; cursor: pointer;
+}
+.task-guide .guide-preview label input[type=checkbox] { flex: none; width: 20px; height: 20px; min-height: 0; accent-color: #147865; }
+.task-guide .guide-preview label small { margin-left: auto; white-space: nowrap; flex: none; }
+.task-guide summary { cursor: pointer; padding: 11px 0; min-height: 44px; font-weight: 600; }

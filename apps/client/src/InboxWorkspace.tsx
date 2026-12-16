@@ -31,13 +31,16 @@ import './dreamclaw/inbox-compose.css';
 import { ModuleLoading } from './ModuleLoading';
 import type { InboxProps } from './OriginalInbox';
 
-// Route changes must also preserve writing that could not fit in browser storage.
-const retainedWriting = new Map<string, ReturnType<typeof createInboxWriting>>();
+// Home reads the same scoped stores without creating new delivery requests.
+import { InboxReplyWait, LinkedReplyPanel } from './ReplyWait';
+import { useReplyLinks } from './useReplyLinks';
+import { sameMailThread } from '../../../packages/domain/reply-links';
+import { retainedWriting, retainedDelivery } from './dreamclaw/reply-resume';
 const retainedTriage = new Map<string, ReturnType<typeof createInboxTriageJournal>>();
 const retainedFileJournals = new Map<string, ReturnType<typeof createInboxFileJournal>>();
 const retainedSources = new Map<string, ReturnType<typeof createInboxSource>>();
 const retainedFollowups = new Map<string, ReturnType<typeof createInboxFollowups>>();
-const retainedDelivery = new Map<string, ReturnType<typeof createInboxDeliveryJournal>>();
+
 
 type Props = InboxProps & {
   identity: { id: string; previous?: string };
@@ -50,6 +53,7 @@ export default function InboxWorkspace({
   snapshot, searchRequest, openSettings, openCalendar, openContact, refresh,
   identity, initialAccounts, initialScope, acceptMailScope,
 }: Props) {
+  const sharedReplies = useReplyLinks(snapshot);
   const [contactInput, setContactInput] = useState<MailContactPrepare>();
   const [source] = useState(() => {
     const key=`${snapshot.epoch}:${snapshot.deviceId}:${identity.id}`;
@@ -189,7 +193,12 @@ export default function InboxWorkspace({
   }, [snapshot.epoch, snapshot.deviceId]);
   const storageWarning = storageError || deliveryStorageError || fileStorageError || triageState.storageError || followupState.storageError
     ? 'Browser storage is full. Keep this window open to preserve your writing and mail status.' : undefined;
-  return <InboxHostProvider host={{ ...host, scopeVersion, storageWarning, ...(queryHandoff ? { searchParams: new URLSearchParams({ search: queryHandoff.query }) } : {}) }}>
+  return <InboxHostProvider host={{ ...host, linkReply: receipt => <InboxReplyWait key={receipt} snapshot={snapshot} receipt={receipt} shared={sharedReplies}/>,
+    linkedReply: (pointer, seen, remember) => {
+      const link = sharedReplies.list?.links.find(item => sameMailThread(item.pointer, pointer) &&
+        snapshot.tasks.some(t => t.id === item.taskId && t.revision === item.revision));
+      return link && <LinkedReplyPanel key={link.id} snapshot={snapshot} shared={sharedReplies} link={link} seen={seen} remember={remember}/>;
+    }, calendarScope: { deviceId: snapshot.deviceId, timezone: snapshot.layout.value.timezone }, scopeVersion, storageWarning, ...(queryHandoff ? { searchParams: new URLSearchParams({ search: queryHandoff.query }) } : {}) }}>
     {contactInput && <MailContactDialog key={JSON.stringify(contactInput)} input={contactInput} journalKey={`e3:mail-contact:${snapshot.epoch}:${snapshot.deviceId}:${identity.id}:${JSON.stringify([contactInput.source, contactInput.messageId])}`} previousJournalKey={identity.previous ? `e3:mail-contact:${snapshot.epoch}:${snapshot.deviceId}:${identity.previous}:${JSON.stringify([contactInput.source, contactInput.messageId])}` : undefined} close={() => setContactInput(undefined)} refresh={refresh} opened={id => { setContactInput(undefined); openContact(id); }}/>}
     <div ref={inboxRoot} className="dreamclaw-module dc-inbox-module">
     {(connectionError || storageWarning) && <div className="inbox-host-notice" role="alert">{connectionError || storageWarning}</div>}

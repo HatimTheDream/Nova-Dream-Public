@@ -14,4 +14,4 @@ export type TeamStep=Omit<TeamAttempt,'attempt'>&{agentId:string;agentName:strin
 export type TeamWork={reviewRound?:number;reviewOutcome?:'needs_changes'|'ready_for_review'|'unreported';applyFindings?:{available:boolean;reason?:string;round:number;limit:number};id:string;revision:number;projectId:string;projectName:string;title:string;brief:string;folder:string;maxMinutes:number;state:'running'|'paused'|'stopping'|'complete'|'cancelled'|'attention';message:string;steps:TeamStep[];next:number;createdAt:number;updatedAt:number};
 export type TeamWorkView='all'|'active'|'history';
 export type TeamWorkPage={runs:TeamWork[];nextCursor:string|null};
-export type TeamConversationAccess={epoch:string;teamId:string;agentId:string;agentRevision:number;access:AgentAccess;role:TeamStep['role'];handoffIds?:string[];review?:TeamReviewScope};
+export type TeamConversationAccess={epoch:string;teamId:string;agentId:string;agentRevision:number;access:AgentAccess;editRules?:import('./workspace-skills.js').EditRules;role:TeamStep['role'];handoffIds?:string[];review?:TeamReviewScope};

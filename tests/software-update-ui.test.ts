@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Parser } from 'htmlparser2';
 import type { UpdateStatus } from '../packages/domain/software-update.js';
-import { confirmedUpdateReceipt, retainedUpdateRequest, SoftwareUpdateView } from '../apps/client/src/SoftwareUpdateSettings.js';
+import { confirmedUpdateReceipt, retainedUpdateRequest, sameDisplayedUpdate, SoftwareUpdateView } from '../apps/client/src/SoftwareUpdateSettings.js';
 
 const status = (patch: Partial<UpdateStatus> = {}): UpdateStatus => ({
   installed: { novaVersion: '1.12.11', candidateId: 'old', agent: { id: 'openclaw', name: 'OpenClaw', state: 'ready', version: '2026.9.2' } },
@@ -84,15 +84,15 @@ test('progress represents observed download bytes only', () => {
 });
 
 test('uncertain receipts retain the original candidate and cannot offer a second update', () => {
-  const saved = { epoch: 'workspace', candidateId: 'original', idempotencyKey: 'same-receipt', when: 'idle' as const };
-  assert.deepEqual(retainedUpdateRequest({ ...saved, unexpected: 'omit' }, 'workspace'), saved);
+  const saved = { epoch: 'bc24a65c-bbf6-428a-839c-ce188b0e96ca', candidateId: 'b'.repeat(64), idempotencyKey: 'bce1b67e-475b-4118-a95c-65f9d1ffc71c', when: 'idle' as const };
+  assert.deepEqual(retainedUpdateRequest({ ...saved, unexpected: 'omit' }, saved.epoch), saved);
   assert.equal(retainedUpdateRequest(saved, 'other-workspace'), undefined);
-  for (const invalid of [null, { ...saved, when: 'automatic' }, { ...saved, idempotencyKey: 1 }]) assert.equal(retainedUpdateRequest(invalid, 'workspace'), undefined);
+  for (const invalid of [null, { ...saved, when: 'automatic' }, { ...saved, idempotencyKey: 1 }, {...saved,candidateId:'alias'}, {...saved,idempotencyKey:'invalid'}]) assert.equal(retainedUpdateRequest(invalid, saved.epoch), undefined);
   const buttons = elements(render(status(), { pending: true }), 'button');
   assert.equal(buttons.some(b => /Update Nova Dream|Update Nova Dream when idle/.test(b.text)), false);
-  assert.ok(buttons.find(b => b.text === 'Reconcile update request'));
+  assert.ok(buttons.find(b => b.text === 'Check saved request'));
   assert.equal(confirmedUpdateReceipt(saved,status({job:job('completed')})),undefined);
-  assert.equal(confirmedUpdateReceipt(saved,status({job:{...job('cancelled'),candidateId:saved.candidateId}}))?.state,'cancelled');
+  assert.equal(confirmedUpdateReceipt(saved,status({job:{...job('cancelled'),id:'b1908e6c-9138-408e-a062-40d8ba85db92',candidateId:saved.candidateId}}))?.state,'cancelled');
   assert.match(render(status(),{receipt:'Saved update request: Update cancelled.'}),/Saved update request: Update cancelled\./);
 });
 
@@ -106,4 +106,49 @@ test('a combined reviewed release has one action, while upstream discovery alone
   const html=render(upstream);assert.match(html,/OpenClaw update available/);assert.doesNotMatch(html,/Up to date/);
   assert.equal(elements(html,'button').filter(b=>/^Update /.test(b.text)).length,0);
   assert.match(html,/compatible installation package is not yet available/);
+});
+
+test('stale cancellation and changed job identity are rejected before posting', () => {
+  const original = {...job('waiting'),releaseId:'a'.repeat(64)};
+  assert(sameDisplayedUpdate(original,{...original,state:'verifying'}));
+  for (const changed of [undefined,{...original,id:'replacement'},{...original,releaseId:undefined},
+    {...original,candidateId:'another'},{...original,state:'installing' as const}]) {
+    assert(!sameDisplayedUpdate(original,changed));
+  }
+});
+
+test('a candidate match alone cannot confirm a different release, unknown job state or missing receipt ID', () => {
+  const intent={epoch:'bc24a65c-bbf6-428a-839c-ce188b0e96ca',candidateId:'b'.repeat(64),idempotencyKey:'bce1b67e-475b-4118-a95c-65f9d1ffc71c',when:'idle' as const};
+  const prior={...job('waiting'),candidateId:intent.candidateId,id:'b1908e6c-9138-408e-a062-40d8ba85db92'};
+  assert(confirmedUpdateReceipt(intent,status({job:prior})));
+  for(const change of [{releaseId:'e'.repeat(64)}, {id:''}, {state:'wrong'}]) {
+    assert.equal(confirmedUpdateReceipt(intent,status({job:{...prior,...change} as typeof prior})),undefined);
+  }
+  assert.equal(confirmedUpdateReceipt({...intent,releaseId:'e'.repeat(64)},status({job:prior})),undefined);
+});
+
+test('upstream links must match the precise regular tag and a disconnected supervisor cannot display live success', () => {
+  const upstream = {state:'available' as const,version:'2026.9.6-1',releaseNotesUrl:'https://github.com/openclaw/openclaw/releases/tag/v2026.9.6-1'};
+  assert.equal(elements(render(status({agentUpdate:upstream})),'a').length,1);
+  assert.equal(elements(render(status({agentUpdate:{...upstream,releaseNotesUrl:'https://example.test/'}})),'a').length,0);
+  const disconnected = render(status({job:job('completed'),disconnected:true,agentUpdate:upstream}));
+  assert.doesNotMatch(disconnected,/>Updated<|OpenClaw release notes/);
+  assert.match(disconnected,/Reconnecting to update status/);
+  assert(elements(disconnected,'button').filter(b=>b.text.includes('Update Nova')).every(b=>'disabled' in b.attributes));
+});
+
+test('the owner report separates pending work and access from a signed offer without enabling installation', () => {
+  const readiness: NonNullable<UpdateStatus['readiness']> = {
+    activity: {observedAt:500, groups:['voice','agents','recovery']},
+    connection:{protocol:'reported',runtime:'reported',model:'reported',voice:'access',team:'access',direct:'version',
+      scheduleRead:'reported',scheduleHistory:'methods',scheduleRevision:'version'},
+  };
+  const input=status({readiness,blocker:{code:'voice',message:'Finish the call.'},installation:{supported:false,reason:'Review required.'}});
+  const html=render(input);
+  assert.match(html,/Finish the call/);assert.match(html,/agent work and backup or recovery/);assert.doesNotMatch(html,/voice or dictation/i);
+  assert.match(html,/4 of 9 reported/);assert.match(html,/Access missing/);assert.match(html,/Outside supported versions/);
+  assert(elements(html,'button').filter(b=>b.text.startsWith('Update ')).every(b=>'disabled' in b.attributes));
+  for (const props of [{failed:true},{online:false},{restricted:'Owner only.'},{pending:true}]) {
+    assert.doesNotMatch(render(input,props),/Connection Checks|Access missing|Outside supported versions/);
+  }
 });

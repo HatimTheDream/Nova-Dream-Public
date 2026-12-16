@@ -10,9 +10,11 @@ import { routineSchema, statusNames } from '../../../packages/domain/tasks';
 import { taskBlockers, taskDateLabel, taskSearch } from '../../../packages/domain/task-presentation';
 import { taskProgressLabel } from './task-list-view';
 import { taskWorkOrigin } from '../../../packages/domain/task-work';
-import { Bot, CalendarDays, CheckSquare2, Clock3, Plus, RefreshCw, Search, X } from './icons';
+import { Bot, CalendarDays, CheckSquare2, Clock3, List, Plus, RefreshCw, Search, X } from './icons';
 import { Dialog } from './ui';
 import { TaskOccurrenceDetails } from './TaskOccurrenceDetails';
+import { PlanPreview } from './TaskGuide';
+import { TodayFocus, type TodayRoutes } from './TodayFocus';
 import { usePlanningClock } from './usePlanningClock';
 import { retainedWindowId } from './useWorkspace';
 import { mayLeaveHomeDraft, registerHomeDraftNavigation } from './home-draft-navigation';
@@ -31,6 +33,21 @@ import {
 import './home-today.css';
 
 export type HomeTaskActions = ReturnType<typeof useTaskActions>;
+
+function Daybreak() {
+  return <svg className="home-daybreak" viewBox="0 0 160 90" aria-hidden="true" focusable="false">
+    <g stroke="var(--action-edge)" strokeWidth="3" strokeLinecap="round" fill="none">
+      <path d="M80 9v8m-26 2 6 6m-17 17 8 1m55-24-6 6m17 17-8 1"/>
+    </g>
+    <circle cx="80" cy="48" r="23" fill="var(--gold)"/>
+    <path fill="var(--soft-sky)" d="M2 64q38-39 79-14t77 7v11q-62 20-156-4"/>
+    <path fill="color-mix(in srgb,var(--sky) 65%,var(--soft-sky))" d="M35 69q88-54 122-9-33 22-122 9"/>
+    <path fill="var(--green)" d="M8 67q35-26 88 3 22 8 49-2-50 29-137-1"/>
+    <path fill="var(--soft-gold)" d="M61 81q48-5 12-11t22-15q-36 10-10 13t-2 15z"/>
+    <path stroke="var(--text)" strokeWidth="2.5" strokeLinecap="round" d="M118 50V21"/>
+    <path fill="var(--brand-red)" d="M119 21q7-4 14-1l9 2-4 6 4 6-10-2q-6-2-13 1z"/>
+  </svg>;
+}
 function focusVisible(control: HTMLElement | null) {
   if (control && !control.closest('[hidden]')) control.focus();
 }
@@ -140,7 +157,9 @@ export function HomeToday({
   actions,
   editTask,
   openTasks,
+  routes,
 }: {
+  routes?: TodayRoutes;
   snapshot: Snapshot;
   actions?: HomeTaskActions;
   editTask: (task: Entity<Task>) => void;
@@ -172,6 +191,8 @@ export function HomeToday({
   };
   const [quick, setQuick] = useState(readQuick),
     [plan, setPlan] = useState(readPlan);
+  const [preview, setPreview] = useState<{ key: string; date: string; timezone: string }>();
+  const activePreview = useRef<typeof preview>(undefined);
   const [adding, setAdding] = useState(false),
     [planning, setPlanning] = useState(false),
     [error, setError] = useState(''),
@@ -210,6 +231,7 @@ export function HomeToday({
     if (quick.scope !== scope) {
       setQuick(readQuick());
       setPlan(readPlan());
+      setPreview(undefined);
       setAdding(false);
       setPlanning(false);
       setError('');
@@ -217,7 +239,7 @@ export function HomeToday({
     }
   }, [scope, quick.scope]);
   useEffect(() => {
-    if (adding) focusVisible(input.current);
+    if (adding && !preview) focusVisible(input.current);
   }, [adding]);
   const current = () => owner.current.mounted && owner.current.scope === scope;
   const busy = !actions || actions.busy || actions.state.queue.length > 0;
@@ -226,6 +248,22 @@ export function HomeToday({
   const savedQuick = quickValue && snapshot.tasks.find((task) => task.id === quickValue.id);
   const starting = !today.tasks.length && !today.attention.length && !today.candidates.length;
   const capturing = starting || adding;
+  const previewKey = JSON.stringify([scope, quickValue?.id, quickValue?.title]);
+  const canBreakDown = capturing && !!quickValue?.title.trim() && !savedQuick;
+  const showingSteps = canBreakDown && preview?.key === previewKey;
+  const dayChanged = showingSteps && (preview.date !== today.date || preview.timezone !== today.timezone);
+  const reviewToday = () => {
+    if (current() && !busy && !flight.current) {
+      setAdding(true);
+      setPreview({ key: previewKey, date: today.date, timezone: today.timezone });
+    }
+  };
+  activePreview.current = showingSteps ? preview : undefined;
+  const closeSteps = () => {
+    activePreview.current = undefined;
+    setPreview(undefined);
+    focusVisible(input.current);
+  };
   const canPlan =
     today.candidates.length > 0 || !planValue || !!planValue.query || planValue.changes.length > 0;
   const suggestPlan = !today.planned.length && today.candidates.length > 0;
@@ -285,8 +323,9 @@ export function HomeToday({
   const leave = (next: () => void) => {
     if (current() && mayLeaveHomeDraft()) next();
   };
-  const add = async () => {
+  const add = async (steps?: Partial<Task>) => {
     if (!quickValue || busy || flight.current || !current() || !quickValue.title.trim()) return;
+    if (steps ? !preview || preview !== activePreview.current || !steps.checklist?.length : !!activePreview.current) return;
     if (!changeQuick(quickValue)) return;
     const latest = owner.current.snapshot;
     const saved = latest.tasks.find((task) => task.id === quickValue.id);
@@ -297,6 +336,16 @@ export function HomeToday({
     let task: Entity<Task>;
     try {
       task = homeQuickTask(quickValue, latest, Date.now());
+      if (steps) {
+        if (task.value.planned !== preview?.date || task.value.timezone !== preview?.timezone) {
+          setError('The planning day changed. Review the title and steps for today.');
+          return;
+        }
+        // Retain the same capture ID and submit one ordinary task. A suggestion
+        // can supply only the reviewed checklist and its optional estimate.
+        task.value = taskSchema.parse({ ...task.value, checklist: steps.checklist,
+          ...(steps.estimateMinutes ? { estimateMinutes: steps.estimateMinutes } : {}) });
+      }
     } catch (reason) {
       setError((reason as Error).message);
       return;
@@ -346,12 +395,13 @@ export function HomeToday({
         const next = { id: 'task:' + crypto.randomUUID(), title: '' };
         const encoded = persist(quickKey, submitted, next);
         setQuick({ scope, raw: encoded, value: next });
-        if (starting) setAdding(false);
+        setPreview(undefined);
+        if (starting || steps) setAdding(false);
         // The Add button mounts on the first confirmed task. Wait for React to
         // commit it, and avoid stealing focus if the user has already moved on.
         requestAnimationFrame(() => {
           if (current() && document.activeElement === document.body) {
-            focusVisible(starting ? addTrigger.current : input.current);
+            focusVisible(starting || steps ? addTrigger.current : input.current);
           }
         });
       } else if (success) setNotice('Task added. Newer capture writing remains kept.');
@@ -563,7 +613,7 @@ export function HomeToday({
               Plan Today
             </button>
           )}
-          {!starting && (
+          {!starting && !showingSteps && (
             <button
               ref={addTrigger}
               className={`compact-action compact-utility${suggestPlan || adding ? '' : ' primary'}`}
@@ -586,7 +636,7 @@ export function HomeToday({
           )}
         </div>
       </header>
-      <p className="metadata">
+      {(!routes || planning || !today.planned.length) && <p className="metadata">
         {today.planned.length > 0 ? (
           <>
             <Clock3 size={16} /> Planned to-dos · {estimate(today.planned)}
@@ -600,15 +650,16 @@ export function HomeToday({
             {today.overdue.length} overdue
           </strong>
         )}
-      </p>
+      </p>}
       {capturing && (
         <form
           className={`home-today-capture${starting ? ' home-today-start' : ''}`}
           onSubmit={(event) => {
             event.preventDefault();
-            void add();
+            if (!showingSteps) void add();
           }}
         >
+          {starting && <Daybreak/>}
           <label className={starting ? undefined : 'sr-only'} htmlFor="home-quick-title">
             {starting ? 'What’s one thing you want to finish today?' : 'Add a task for today'}
           </label>
@@ -618,20 +669,42 @@ export function HomeToday({
             maxLength={300}
             value={quickValue?.title ?? ''}
             disabled={busy || !quickValue}
-            placeholder="Add a task for today…"
+            readOnly={showingSteps}
+            placeholder={starting ? 'Add a task…' : 'Add a task for today…'}
             onFocus={() => setAdding(true)}
             onChange={(event) => {
+              setPreview(undefined);
               if (quickValue) changeQuick({ ...quickValue, title: event.target.value });
             }}
           />
-          <button
+          {!showingSteps && <button
             className="primary compact-action compact-utility"
             disabled={busy || !quickValue?.title.trim()}
           >
             {savedQuick ? 'Open Task' : 'Add'}
-          </button>
+          </button>}
+          {canBreakDown && !showingSteps && <div className="home-quick-option">
+            <button type="button" disabled={busy} onClick={reviewToday}>
+              <List size={17}/>Break It Down
+            </button>
+          </div>}
         </form>
       )}
+      {dayChanged && <div className="notice warning" role="alert">
+        <span>The day changed. These steps haven’t been added. Today is {today.date} in {today.timezone}.</span>
+        <button disabled={busy} onClick={reviewToday}>Use Today’s Date</button>
+        <button disabled={busy} onClick={closeSteps}>Cancel</button>
+      </div>}
+      {showingSteps && quickValue && <fieldset className="task-guide home-step-preview" disabled={busy || dayChanged}
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.defaultPrevented && !busy) {
+            event.preventDefault(); event.stopPropagation(); closeSteps();
+          }
+        }}>
+        <legend>Plan Steps</legend>
+        <PlanPreview capture key={previewKey} value={{title:quickValue.title.trim(),notes:'',status:'open',planned:today.date,due:''}}
+          change={patch => void add(patch)} close={closeSteps}/>
+      </fieldset>}
       {capturing && !quickValue && (
         <p role="alert">Unreadable draft kept in this browser. Use Task Details to start another.</p>
       )}
@@ -660,13 +733,20 @@ export function HomeToday({
       {Object.keys(unkept.current).length > 0 && (
         <div className="home-today-unkept">
           <button onClick={retryKeeping}>Retry Keeping Writing</button>
-          {Object.entries(unkept.current).map(([kind, kept]) => (
-            <details key={kind}>
+          {Object.keys(unkept.current).some(key => key !== quickKey && key !== planKey) &&
+            <p>Writing from a previous workspace is waiting in this window. Retry keeps it only in the original workspace.</p>}
+          {Object.entries(unkept.current).map(([key, kept]) => (key === quickKey || key === planKey) && (
+            <details key={key}>
               <summary>Writing awaiting browser storage</summary>
               <pre className="home-source-text">{JSON.stringify(kept?.value, null, 2)}</pre>
             </details>
           ))}
         </div>
+      )}
+      {routes && !planning && (
+        <TodayFocus key={`${scope}:${today.date}:${today.timezone}`} today={today} snapshot={snapshot}
+          now={now} routes={routes} actions={planValue ? actions : undefined}
+          pendingPlan={planValue?.changes.map(row => row.id)} editTask={task => leave(() => editTask(task))}/>
       )}
       <div className="home-today-columns">
         {group('To-Do', today.planned)}

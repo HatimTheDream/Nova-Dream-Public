@@ -17,6 +17,15 @@ type Props = {
   updateAvailable: boolean;
 };
 
+/** Arrow keys browse only. Activation and reordering require separate gestures. */
+export function railDestination(key: string, index: number, count: number) {
+  if (index < 0 || index >= count) return;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  if (key === 'ArrowDown') return Math.min(count - 1, index + 1);
+  if (key === 'ArrowUp') return Math.max(0, index - 1);
+}
+
 export function NavigationRail({ modules, nav, current, visible, close, open, menu, setMenu, updateAvailable }: Props) {
   const trigger = useRef<HTMLElement | null>(null);
   const focused = useRef<string | null>(null);
@@ -48,8 +57,9 @@ export function NavigationRail({ modules, nav, current, visible, close, open, me
     trigger.current = button;
     setMenu(id);
   };
-  return <NavigationLabels placement="right" suspended={Boolean(nav.dragging)}>
+  return <NavigationLabels placement="right" order={nav.order.join(',')} suspended={Boolean(nav.dragging)}>
     <nav id="main-navigation" className="primary-rail" data-reorder-host aria-label="Main navigation" hidden={!visible}
+      aria-description="Use Up and Down to browse, Enter to open, or Alt and an arrow to reorder."
       onFocusCapture={event => {
         if (event.target.matches('[data-navigation-label]')) focused.current = event.target.getAttribute('aria-label');
       }}
@@ -58,7 +68,15 @@ export function NavigationRail({ modules, nav, current, visible, close, open, me
         if (outside) focused.current = null;
       }}
       onKeyDown={event => {
-        if (!event.defaultPrevented && event.key === 'Escape' && !menu) { event.preventDefault(); close(); }
+        if (event.defaultPrevented || menu || nav.dragging) return;
+        if (event.key === 'Escape') { event.preventDefault(); close(); return; }
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const entries = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[data-navigation-label]'));
+        const next = railDestination(event.key, entries.findIndex(button => button === event.target), entries.length);
+        if (next === undefined) return;
+        event.preventDefault();
+        entries[next].focus({ preventScroll: true });
+        entries[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }}>
       <div className="rail-modules" ref={nav.containerRef} data-reorder-scroll>
         {nav.order.map((id, index) => {

@@ -38,6 +38,16 @@ const loader = registerHooks({
   load(url, context, next) {
     if (url === 'nova-direct:react') return { format: 'module', shortCircuit: true, source: `export * from ${JSON.stringify(react)};
       const h=()=>globalThis[Symbol.for('nova.test.direct-agent-ui')];
+      // These fixtures mount components in isolation, outside the chart provider.
+      import { createContext as reactContext } from ${JSON.stringify(react)};
+      const defaults = new WeakMap();
+      export const createContext = value => {
+        const context = reactContext(value); defaults.set(context,value); return context;
+      };
+      export const useContext = context => {
+        if (!defaults.has(context)) throw Error('Provide the missing test context');
+        return defaults.get(context);
+      };
       export const useState=v=>h().state(v),useRef=v=>h().ref(v),useId=()=>h().id();
       export const useEffect=(f,d)=>h().effect(f,d),useLayoutEffect=useEffect;
       export const useMemo=(f,d)=>h().memo(f,d),useCallback=(f,d)=>h().memo(()=>f,d);
@@ -63,6 +73,7 @@ const { default: RecordsPage } = await import('../apps/client/src/RecordsPage');
 const { HomeLibrary } = await import('../apps/client/src/HomeLibrary');
 const { AgentsWorkspaceNavigation, AgentWorkControls } = await import('../apps/client/src/AgentsWorkspaceControls');
 const { default: AgentHub } = await import('../apps/client/src/AgentHub');
+const { AgentProfile } = await import('../apps/client/src/AgentProfile');
 const { Headquarters } = await import('../apps/client/src/nova/hub/Headquarters');
 const { registerAgentDraftNavigation, mayLeaveAgentDrafts } = await import('../apps/client/src/agent-workspace-navigation');
 const { registerHomeDraftNavigation } = await import('../apps/client/src/home-draft-navigation');
@@ -155,11 +166,17 @@ test('Headquarters footer opens its exact first displayed agent after an initial
     const hq=f.mount(Headquarters,{...hqProps,openProfile:(...args:unknown[])=>{passed=args;original(...args);}});
     await hq.flush();hq.find(n=>n.props.className==='hq-selected-person').props.onClick({currentTarget:element});
     await page.flush();assert.equal(passed[0],hqProps.state.roster[0]);assert.deepEqual(passed[0],first);assert.equal(passed[1],element);
-    const profile=page.find(n=>n.type===Dialog&&n.props.title==='Same Name');
-    nodes(profile).find(n=>n.type==='button'&&text(n).trim()==='Edit Agent').props.onClick();
+    const details = page.find(n => n.type === AgentProfile);
+    assert.equal(details.props.member.id, first.id);
+    const view = f.mount(AgentProfile, details.props);
+    await view.flush();
+    const profile = view.find(n => n.type === Dialog && n.props.title === 'Same Name');
+    const edit = view.button('Edit Agent');
+    assert.equal(edit.props.disabled, false);
+    edit.props.onClick();
     assert.deepEqual(opened,['agent:one']);assert.equal(f.storage.get(roomKey),roomRaw);
     assert.equal(f.storage.get(`e3:hub:${scope.epoch}:${scope.deviceId}:${scope.windowId}:selected`),JSON.stringify(first.id));
-    profile.props.close();await page.flush();assert.equal(nodes(page.tree).some(n=>n.type===Dialog&&n.props.title==='Same Name'),false);
+    profile.props.close();await page.flush();assert.equal(nodes(page.tree).some(n=>n.type===AgentProfile||n.type===Dialog&&n.props.title==='Same Name'),false);
     assert.deepEqual(postCalls(f),[]);
   } finally { f.close(); }
 });
@@ -174,9 +191,9 @@ test('Headquarters footer refuses unavailable or changed displayed identity and 
       openAgent(){},assignWork(){},openPlan(){},openRoutine(){},openContent(){},editTask(){}});
     await page.flush();const props=page.find(n=>n.type===Headquarters).props, element={focus(){}};
     props.openProfile({...member,id:'agent:missing'},element);props.openProfile({...member,revision:2},element);await page.flush();
-    assert.equal(nodes(page.tree).some(n=>n.type===Dialog&&n.props.title==='Same Name'),false);
+    assert.equal(nodes(page.tree).some(n=>n.type===AgentProfile||n.type===Dialog&&n.props.title==='Same Name'),false);
     props.pick(member,element);await page.flush();
-    assert.equal(nodes(page.tree).some(n=>n.type===Dialog&&n.props.title==='Same Name'),false);
+    assert.equal(nodes(page.tree).some(n=>n.type===AgentProfile||n.type===Dialog&&n.props.title==='Same Name'),false);
     page.close();const before=new Map(f.storage);props.openProfile(member,element);await page.flush();
     assert.deepEqual(f.storage,before);assert.deepEqual(postCalls(f),[]);
   } finally { f.close(); }

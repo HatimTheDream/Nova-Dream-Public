@@ -1,3 +1,4 @@
+import {retainedReleases} from './retained-transitions.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
@@ -29,18 +30,10 @@ function fixture(t, version='2.28.46', buildVersion='1.0.419') {
   const id=randomUUID(),epoch=randomUUID(),oldId=sha256('prior'),nextId=sha256('target');
   const app=(candidateId,version,buildVersion)=>({candidateId,version,buildVersion});
   const predecessor = {
-    '2.29.0': ['2.28.50','1.0.423'],
+    ...Object.fromEntries(retainedReleases.map(({version,prior}) => [version, [prior.version,prior.buildVersion]])),
+    '2.42.0': ['2.36.5','1.0.446'],
     '2.30.0': ['2.29.0','1.0.424'],
     '2.30.1': ['2.29.0','1.0.424'],
-    '2.33.0': ['2.29.0','1.0.424'],
-    '2.35.0': ['2.29.0','1.0.424'],
-    '2.35.1': ['2.29.0','1.0.424'],
-    '2.35.4': ['2.29.0','1.0.424'],
-    '2.36.1': ['2.29.0','1.0.424'],
-    '2.36.2': ['2.29.0','1.0.424'],
-    '2.36.3': ['2.29.0','1.0.424'],
-    '2.36.4': ['2.29.0','1.0.424'],
-    '2.36.5': ['2.36.4','1.0.445'],
     '2.30.2': ['2.29.0','1.0.424'],
   }[version] ?? ['2.28.39','1.0.412'];
   const old=app(oldId,...predecessor);
@@ -127,19 +120,11 @@ for (const [version, build, previousVersion, previousBuild] of [
   ['2.28.47', '1.0.420', '2.28.46', '1.0.419'],
   ['2.28.48', '1.0.421', '2.28.47', '1.0.420'],
   ['2.28.49', '1.0.422', '2.28.48', '1.0.421'],
-  ['2.29.0', '1.0.424', '2.28.50', '1.0.423'],
   ['2.30.0', '1.0.425', '2.29.0', '1.0.424'],
   ['2.30.1', '1.0.426', '2.30.0', '1.0.425'],
   ['2.30.2', '1.0.427', '2.30.1', '1.0.426'],
-  ['2.33.0', '1.0.431', '2.32.0', '1.0.430'],
-  ['2.35.0', '1.0.433', '2.34.0', '1.0.432'],
-  ['2.35.1', '1.0.434', '2.35.0', '1.0.433'],
-  ['2.35.4', '1.0.437', '2.35.3', '1.0.436'],
-  ['2.36.1', '1.0.442', '2.36.0', '1.0.441'],
-  ['2.36.2', '1.0.443', '2.36.1', '1.0.442'],
-  ['2.36.3', '1.0.444', '2.36.2', '1.0.443'],
-  ['2.36.4', '1.0.445', '2.36.3', '1.0.444'],
-  ['2.36.5', '1.0.446', '2.36.4', '1.0.445']
+  ...retainedReleases.map(({version, buildVersion, previousVersion, previousBuild}) =>
+    [version, buildVersion, previousVersion, previousBuild]),
 ]) {
   test(`recovery update ${version} requires its own measured Tasks window and exact build`, t => {
     const f = fixture(t, version, build);
@@ -174,6 +159,11 @@ for (const [target, build, version, buildVersion] of [
   ['2.36.2', '1.0.443', '2.36.1', '1.0.442'],
   ['2.36.2', '1.0.443', '2.36.0', '1.0.441'],
   ['2.36.2', '1.0.443', '2.29.0', '1.0.423'],
+  ['2.42.0', '1.0.480', '2.41.10', '1.0.479'],
+  ['2.42.0', '1.0.480', '2.29.0', '1.0.424'],
+  ['2.42.0', '1.0.480', '2.36.3', '1.0.444'],
+  ['2.42.0', '1.0.480', '2.36.4', '1.0.445'],
+  ['2.42.0', '1.0.480', '2.36.5', '1.0.445'],
   ['2.36.3', '1.0.444', '2.36.2', '1.0.443'],
   ['2.36.3', '1.0.444', '2.36.1', '1.0.442'],
   ['2.36.3', '1.0.444', '2.36.0', '1.0.441'],
@@ -337,3 +327,30 @@ for (const [version, buildVersion] of [['2.36.4','1.0.445'],['2.36.5','1.0.446']
     assert.throws(f.bind,/ordinary-window-qualification-required/);
   });
 }
+
+
+
+test('4.1 requires an independently closed browser review even when a local draft survived',async t=>{
+  const f=fixture(t,'2.42.0','1.0.480');
+  const registry=createDeliveryRegistry();
+  const binding=f.bind();
+  assert.equal(verifyRetainedWindowPolicy(binding.windowPolicy,binding),true);
+  assert.equal(binding.windowPolicy.qualification.reviewSha256,f.target.browserWindowQualification.sha256);
+  const files=f.terminal.files;
+  for(const [record,key,bad] of [
+    [f.plan,'modelRequestsAllowed',true], [files['browser-done'],'sentModelRequests',1],
+    [files['check-old-client-fence'],'name','draft-only'], [files['documents-old-page-reloaded'],'draftRetained',false],
+    [files['target-ready'],'epoch',randomUUID()], [f.terminal.units.browser,'MainPID','23'],
+    [files['memory-new-page-ready'],'peakBytes',2**31], [f.terminal,'originalOwnerPidsClosed',false],
+    [f.review,'independentReview',false], [f.descriptor.operation,'buildVersion','1.0.479']
+  ]){
+    const original=record[key]; record[key]=bad; f.freeze();
+    assert.throws(f.bind); record[key]=original;
+  }
+  f.freeze(); f.save('terminal',{});
+  assert.throws(f.bind);
+  delete f.target.browserWindowQualification;
+  f.descriptor.target=f.save('target',f.target);
+  await assert.rejects(registry.phasePreflight('package',f.descriptor,f.prior),/ordinary-window-qualification-required/);
+  assert.throws(f.bind,/ordinary-window-qualification-required/);
+});

@@ -10,6 +10,7 @@ import { intervalClock, routineWithClock, type RoutineClock } from './agent-rout
 import { routineScheduleFields, routineCron } from './agent-routine-schedule';
 import { dayInZone } from '../../../packages/domain/tasks';
 import './agent-routines.css';
+import { HostSchedulesPanel } from './HostSchedulesPanel';
 import { RetainedLocalDrafts } from './retained-local-drafts';
 import { agentDraftScope, registerAgentDraftNavigation } from './agent-workspace-navigation';
 
@@ -50,6 +51,7 @@ export function AgentRoutines({ snapshot, openPlan }: { snapshot: Snapshot; open
     catch (reason) { if (mounted.current) setError(reason instanceof Error ? reason.message : 'Earlier history could not load.'); }
   };
   return <><div className="record-toolbar"><p className="metadata">Recurring work uses saved assignment plans. This host must be awake and the Assistant connected.</p><button className="primary" onClick={create}><Plus size={18}/>New routine</button></div>
+    {!archived && <HostSchedulesPanel/>}
     <div className="record-filters"><label>Show<select value={archived ? 'archived' : 'current'} onChange={e => setArchived(e.target.value === 'archived')}><option value="current">Current routines</option><option value="archived">Archived routines</option></select></label></div>
     {error && <p className="field-error" role="alert">{error}</p>}
     <div className={`record-workspace${index.selected ? ' has-selection' : ''}`}><section className="record-list" aria-label="Routines">

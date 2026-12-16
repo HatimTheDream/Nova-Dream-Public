@@ -1,6 +1,7 @@
 import { resolveSquareLynxAppearance } from './square-lynx.js';
 
 export const MASCOT_CATALOG = 'nova-mascot-3' as const;
+export const PORTRAIT_CATALOG = 'nova-mascot-4' as const;
 const legacyMascotCatalog = 'nova-mascot-1';
 
 /** Frozen revision 1/2 IDs; opening an older recipe never upgrades its shape. */
@@ -31,6 +32,29 @@ export type MascotAppearance = {
   glassesColor: string;
 };
 
+// Only characters with an explicit portrait store these choices. Revisions
+// 1–3 retain their exact keys, including the original six-color palette.
+export const portraitOptions = Object.freeze({
+  ears: Object.freeze(['lynx', 'round', 'tall', 'folded', 'wide', 'notched', 'kit', 'tilted'] as const),
+  hair: Object.freeze(['natural', 'flick', 'sweep', 'curls', 'bob', 'crest', 'bun', 'buns'] as const),
+  cheeks: Object.freeze(['tufted', 'smooth', 'round', 'ruff', 'swept', 'cloud', 'square', 'tapered'] as const),
+  build: Object.freeze(['balanced', 'slim', 'broad', 'round'] as const),
+  accessory: Object.freeze(['none', 'headphones', 'bow', 'flower', 'star', 'beret', 'sprout', 'hoops'] as const),
+});
+export type PortraitChoice = keyof typeof portraitOptions;
+export type PortraitDetails = {
+  [K in PortraitChoice]: typeof portraitOptions[K][number];
+} & {
+  /** A null tint follows markings or clothing accents when the palette changes. */
+  hairColor: string | null;
+  accessoryColor: string | null;
+};
+export type CharacterAppearance = MascotAppearance & { portrait?: PortraitDetails };
+export const defaultPortrait: Readonly<PortraitDetails> = Object.freeze({
+  ears: 'lynx', hair: 'natural', cheeks: 'tufted', build: 'balanced', accessory: 'none',
+  hairColor: null, accessoryColor: null,
+});
+
 export const defaultMascotAppearance: Readonly<MascotAppearance> = Object.freeze({
   face: 'classic', pattern: 'signature', outfit: 'suit', glasses: 'none',
   fur: '#f7ecd6', markings: '#cf2c40', eyes: '#edac23',
@@ -39,10 +63,12 @@ export const defaultMascotAppearance: Readonly<MascotAppearance> = Object.freeze
 
 export type MascotAppearanceRecord = {
   schemaVersion: 1;
-  catalogRevision: typeof MASCOT_CATALOG;
-  appearance: MascotAppearance;
+  catalogRevision: typeof MASCOT_CATALOG | typeof PORTRAIT_CATALOG;
+  appearance: CharacterAppearance;
 };
 
+const portraitKeys = Object.keys(portraitOptions) as PortraitChoice[];
+const tintKeys = ['hairColor', 'accessoryColor'] as const;
 const choiceKeys = ['face', 'pattern', 'outfit', 'glasses'] as const;
 const legacyColorKeys = ['fur', 'markings', 'eyes', 'clothing', 'accent'] as const;
 const colorKeys = [...legacyColorKeys, 'glassesColor'] as const;
@@ -73,10 +99,28 @@ function hasExactly(fields: Record<string, PropertyDescriptor>, keys: readonly s
   return Object.keys(fields).length === keys.length && keys.every(key => Object.hasOwn(fields, key));
 }
 
+function parsePortrait(input: unknown): PortraitDetails | undefined {
+  const fields = dataFields(input);
+  if (!fields || !hasExactly(fields, [...portraitKeys, ...tintKeys])) return;
+  const result = { ...defaultPortrait };
+  for (const key of portraitKeys) {
+    const value: unknown = fields[key].value;
+    if (typeof value !== 'string' || !(portraitOptions[key] as readonly string[]).includes(value)) return;
+    Object.assign(result, { [key]: value });
+  }
+  for (const key of tintKeys) {
+    const value: unknown = fields[key].value;
+    if (value === null) continue;
+    if (typeof value !== 'string' || value.length !== 7 || !colorPattern.test(value)) return;
+    result[key] = value.toLowerCase();
+  }
+  return result;
+}
+
 /** A safe editable value: missing or invalid fields use the original look.
  * Saved records use stricter validation below rather than silently repairing. */
-export function normalizeMascotAppearance(input: unknown): MascotAppearance {
-  const appearance: MascotAppearance = { ...defaultMascotAppearance };
+export function normalizeMascotAppearance(input: unknown): CharacterAppearance {
+  const appearance: CharacterAppearance = { ...defaultMascotAppearance };
   const fields = dataFields(input);
   if (!fields) return appearance;
   for (const key of choiceKeys) {
@@ -90,21 +134,25 @@ export function normalizeMascotAppearance(input: unknown): MascotAppearance {
     const value: unknown = fields[key]?.value;
     if (typeof value === 'string' && value.length === 7 && colorPattern.test(value)) appearance[key] = value.toLowerCase();
   }
+  const portrait = parsePortrait(fields.portrait?.value);
+  if (portrait) appearance.portrait = portrait;
   return appearance;
 }
 
 export function createMascotAppearance(input: unknown = defaultMascotAppearance): MascotAppearanceRecord {
-  return { schemaVersion: 1, catalogRevision: MASCOT_CATALOG, appearance: normalizeMascotAppearance(input) };
+  const appearance = normalizeMascotAppearance(input);
+  return { schemaVersion: 1, catalogRevision: appearance.portrait ? PORTRAIT_CATALOG : MASCOT_CATALOG, appearance };
 }
 
 export function resolveMascotAppearance(source: unknown):
-  { status: 'ready'; appearance: MascotAppearance; source: unknown } |
+  { status: 'ready'; appearance: CharacterAppearance; source: unknown } |
   { status: 'unconfigured' | 'invalid' | 'unsupported'; source: unknown } {
   if (source == null) return { status: 'unconfigured', source };
   const fields = dataFields(source);
   if (!fields) return { status: 'invalid', source };
   const catalog = fields.catalogRevision?.value as unknown;
-  if (fields.schemaVersion?.value !== 1 || (catalog !== MASCOT_CATALOG && catalog !== 'nova-mascot-2' && catalog !== legacyMascotCatalog)) {
+  const fullPortrait = catalog === PORTRAIT_CATALOG;
+  if (fields.schemaVersion?.value !== 1 || (!fullPortrait && catalog !== MASCOT_CATALOG && catalog !== 'nova-mascot-2' && catalog !== legacyMascotCatalog)) {
     return { status: 'unsupported', source };
   }
   if (!hasExactly(fields, envelopeKeys)) return { status: 'invalid', source };
@@ -113,8 +161,10 @@ export function resolveMascotAppearance(source: unknown):
   // Version 1 keeps its exact saved shape. The editable/rendered copy alone
   // receives the original frame ink; opening a record never migrates it.
   const savedColorKeys = catalog === legacyMascotCatalog ? legacyColorKeys : colorKeys;
-  const savedOptions = catalog === MASCOT_CATALOG ? mascotOptions : originalMascotOptions;
-  if (!choices || !hasExactly(choices, [...choiceKeys, ...savedColorKeys])) return { status: 'invalid', source };
+  const savedOptions = fullPortrait || catalog === MASCOT_CATALOG ? mascotOptions : originalMascotOptions;
+  const keys = [...choiceKeys, ...savedColorKeys, ...(fullPortrait ? ['portrait'] : [])];
+  if (!choices || !hasExactly(choices, keys)) return { status: 'invalid', source };
+  if (fullPortrait && !parsePortrait(choices.portrait.value)) return { status: 'invalid', source };
   for (const key of choiceKeys) {
     const value: unknown = choices[key].value;
     if (typeof value !== 'string' || !(savedOptions[key] as readonly string[]).includes(value)) {
@@ -134,7 +184,7 @@ const legacyMarkings = { red: '#cf2e3b', teal: '#1f9e8e', purple: '#7a5af8', gol
 
 /** Convert only for the editor. Merely opening it must not write a migration:
  * callers keep the original source/renderer until the user chooses a change. */
-export function editableMascotAppearance(source: unknown): MascotAppearance {
+export function editableMascotAppearance(source: unknown): CharacterAppearance {
   const resolved = resolveMascotAppearance(source);
   if (resolved.status === 'ready') return resolved.appearance;
   const fields = dataFields(source);

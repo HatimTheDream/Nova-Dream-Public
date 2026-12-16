@@ -134,3 +134,36 @@
   .project-choices { max-height: max(96px, calc(100dvh - 280px)); }
   :root dialog.dialog:has(.project-picker) .dialog-inner { padding: 12px; }
 }
+
+/* Give the title the whole row unless a filed project needs a second line. */
+@container assistant-conversation (max-width:620px) {
+  :root .assistant-workspace .conversation-heading { padding-block:5px; min-height:56px; }
+  :root .conversation-heading .conversation-title > input {
+    min-height:44px; font-size:max(16px,var(--text-body));
+  }
+  :root .conversation-heading .project-button { min-height:44px; padding-inline:6px; }
+  .conversation-heading .conversation-title:has(.project-button[data-selected=false]) {
+    flex-direction:row; align-items:center; gap:2px;
+  }
+  :root .conversation-heading .conversation-title:has(.project-button[data-selected=false]) > :is(input,strong) {
+    min-width:0; flex:1 1 auto; width:0;
+  }
+  .conversation-heading .conversation-project-control:has(.project-button[data-selected=false]) {
+    flex:0 0 44px; max-width:44px;
+  }
+  :root .conversation-heading button.project-button[data-selected=false] {
+    width:44px; height:44px; padding:0; justify-content:center; color:var(--muted);
+  }
+  :root .conversation-heading button.project-button[data-selected=false] > :not(:first-child) { display:none !important; }
+  :root .conversation-heading button.project-button[data-selected=false] > .e3-icon:first-child {
+    width:19px !important; height:19px !important;
+  }
+  :root .conversation-heading button.project-button[data-selected=true] { min-height:44px; padding:6px 10px; }
+}
+
+@container assistant-conversation (max-width:390px) {
+  :root .conversation-heading .conversation-title > strong {
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+    overflow:hidden; white-space:normal; overflow-wrap:anywhere;
+  }
+}

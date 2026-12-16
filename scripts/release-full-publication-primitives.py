@@ -159,7 +159,11 @@ def upload_verified(module, token, gate, record, out, name, path, expected_bytes
     url = 'https://uploads.github.com/repos/HatimTheDream/Nova-Dream/releases/' + str(record['id']) + '/assets?name=' + urllib.parse.quote(name)
     opener = urllib.request.build_opener(NoRedirect())
     request = urllib.request.Request(url, data=content, method='POST', headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/octet-stream', 'User-Agent': 'Nova-Reviewed-Release'})
-    with opener.open(request, timeout=120) as response:
+    # The dependency archive is substantially larger than the app. Allow
+    # one slow transfer inside the existing ten-minute per-asset deadline.
+    # On an uncertain result the original intent still requires readback.
+    dependency = re.fullmatch(r'nova-[0-9]+[.][0-9]+[.][0-9]+-app-dependencies[.]tgz', name)
+    with opener.open(request, timeout=300 if dependency else 120) as response:
         require(response.status == 201, 'Upload not confirmed.')
         data = response.read(65537)
         require(len(data) <= 65536, 'Oversized upload response.')

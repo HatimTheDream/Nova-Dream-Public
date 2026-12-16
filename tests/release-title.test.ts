@@ -3,6 +3,9 @@ import test from 'node:test';
 import { buildLabel, loadedUpdateTitle, releaseTitle } from '../apps/client/src/release-title';
 
 test('milestones are concise and retain one name across maintenance builds', () => {
+  assert.equal(releaseTitle('2.42.0'), 'Nova Dream 4.1');
+  assert.equal(releaseTitle('2.42.1', true), 'Nova Dream 4.1 (2.42.1)');
+  assert.equal(releaseTitle('2.41.10'), 'Nova Dream 4.0');
   assert.equal(releaseTitle('2.30.0'), 'Nova 2.9 Connect');
   assert.equal(releaseTitle('2.30.2'), 'Nova 2.9 Connect');
   assert.equal(releaseTitle('2.31.0'), 'Nova 3 Focus');

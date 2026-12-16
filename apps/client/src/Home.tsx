@@ -17,7 +17,8 @@ const viewIcons = { today: Sun, library: Folder, ideas: Sparkles, feed: FileText
 const views: View[] = ['today', 'library', 'ideas', 'feed'];
 const NewsFeed=lazy(()=>import('./NewsFeed'));
 type Props = Pick<HomeSpaceProps, 'snapshot' | 'open' | 'editTask'> & Omit<HomeSourceActions, 'onPrepareAssignment'> & {
- openLibraryAssignment?: (id: string) => boolean;
+ active?: boolean;
+ openLibraryAssignment?: (id: string, attemptId?: string) => boolean;
  openDraft?: (id: string) => void;
  libraryTarget?: LibraryTarget; clearLibraryTarget?: () => void;
  taskActions?: HomeTaskActions;
@@ -61,7 +62,12 @@ export function Home(props: Props) {
     return <button className="compact-action" key={id} type="button" id={`home-tab-${id}`} role="tab" aria-selected={displayedView === id} aria-controls={`home-panel-${id}`} tabIndex={displayedView === id ? 0 : -1} ref={node => { if (node) tabs.current.set(id, node);else tabs.current.delete(id); }} onClick={() => select(id)}><Icon size={17}/>{id[0].toUpperCase() + id.slice(1)}</button>;
   })}</nav>
   {error && <p role="alert">{error}</p>}
-  <div id="home-panel-today" role="tabpanel" aria-labelledby="home-tab-today" hidden={displayedView !== 'today'}><HomeToday snapshot={props.snapshot} actions={props.taskActions} editTask={task => leave(() => props.editTask(task))} openTasks={() => leave(() => props.open('tasks'))}/></div>
+  <div id="home-panel-today" role="tabpanel" aria-labelledby="home-tab-today" hidden={displayedView !== 'today'}><HomeToday routes={props.active !== false && displayedView === 'today' ? {
+   inbox: prepare => leave(() => { prepare(); props.open('inbox'); }),
+   calendar: prepare => leave(() => { prepare(); props.open('calendar'); }),
+   draft: props.openDraft ? id => leave(() => props.openDraft!(id)) : undefined,
+   assignment: props.openLibraryAssignment ? (id, attempt) => leave(() => props.openLibraryAssignment!(id, attempt)) : undefined,
+  } : undefined} snapshot={props.snapshot} actions={props.taskActions} editTask={task => leave(() => props.editTask(task))} openTasks={() => leave(() => props.open('tasks'))}/></div>
   <div id="home-panel-library" role="tabpanel" aria-labelledby="home-tab-library" hidden={displayedView !== 'library'}><HomeLibrary libraryTarget={libraryTarget} snapshot={props.snapshot} controller={controller} onAssistantHandoff={handoff} onPrepareAssignment={props.openLibraryAssignment ? prepareAssignment : undefined} openResource={props.openResource ? reference => leave(() => props.openResource!(reference)) : undefined}/></div>
   <div id="home-panel-ideas" role="tabpanel" aria-labelledby="home-tab-ideas" hidden={displayedView !== 'ideas'}>{view === 'ideas' && <HomeIdeas snapshot={props.snapshot} controller={controller} onAssistantHandoff={handoff} openResource={props.openResource ? reference=>leave(()=>props.openResource!(reference)):undefined} {...{ openDraft: props.openDraft ? (id: string) => leave(() => props.openDraft!(id)) : undefined }}/>}</div>
   <div id="home-panel-feed" role="tabpanel" aria-labelledby="home-tab-feed" hidden={displayedView !== 'feed'}>{view === 'feed' && <Suspense fallback={<LoadingRing label="Loading Feed…"/>}><NewsFeed key={scope} snapshot={props.snapshot} library={controller} onAssistantHandoff={handoff} openLibrary={id=>{

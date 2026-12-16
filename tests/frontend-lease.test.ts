@@ -35,7 +35,7 @@ test('workspace selection structural fence excludes frontend admission while ord
 test('root heartbeat and frontend begin serialize both competing workspace-switch orders',async()=>{
  for(const beginFirst of [false,true]) {
   const f=fixture();const supervisor=new UpdateSupervisor({status:()=>({availability:'current' as const}),check:async()=>({availability:'current' as const}),verifiedRelease:()=>undefined},
-   {current:()=>undefined,find:()=>undefined,save:()=>{}},{prepare:async()=>{},preflight:async()=>{},run:async()=>('unchanged' as const),reconcile:async()=>undefined},()=>candidateId,()=>1000,undefined,f.lease);
+   {current:()=>undefined,find:()=>undefined,save:()=>{}},{prepare:async()=>{},preflight:async()=>{},run:async()=>('unchanged' as const),reconcile:async()=>undefined},()=>({candidateId,novaVersion:'2.3.0',schemaVersion:55,protocolVersion:4,platform:'linux',arch:'x64',nodeMajor:24}),()=>1000,undefined,f.lease);
   let held:string|null=null,switching=false;
   const updates=new SoftwareUpdates({epoch:()=>epoch,installed:()=>({novaVersion:'2.3.0',candidateId,agent:{id:'openclaw',name:'OpenClaw',state:'unconfigured'}}),heldFor:()=>held,hold:id=>{held=id;},blockers:()=>switching?[...Array.from({length:35},(_,i)=>({code:'ordinary-'+i,message:'Saved work'})),{code:'recovery',message:'Reserved workspace switch'}]:[]},
    {async call<T>(action:string,value:unknown):Promise<T>{return (action==='heartbeat'?supervisor.beat(value as import('../apps/service/update-host-client.js').UpdateHeartbeat):supervisor.view()) as T;}});
@@ -79,7 +79,7 @@ test('whole updater refuses an active frontend lease without turning it into wor
  const f=fixture();const current={status:()=>({availability:'current' as const}),check:async()=>({availability:'current' as const}),verifiedRelease:()=>undefined};
  const journal={current:()=>undefined,find:()=>undefined,save:()=>{throw Error('must not save');}};
  const installer={prepare:async()=>{},preflight:async()=>{},run:async()=>('unchanged' as const),reconcile:async()=>undefined};
- const supervisor=new UpdateSupervisor(current,journal,installer,()=>candidateId,()=>1000,undefined,f.lease);
+ const supervisor=new UpdateSupervisor(current,journal,installer,()=>({candidateId,novaVersion:'2.3.0',schemaVersion:55,protocolVersion:4,platform:'linux',arch:'x64',nodeMajor:24}),()=>1000,undefined,f.lease);
  supervisor.beat({candidateId,epoch,heldFor:null,nativeSuspended:false,blockers:[]});const input=f.input();f.lease.begin(input);
  assert.equal(supervisor.view().holdFor,null);assert.equal(supervisor.view().installation?.supported,false);
  await assert.rejects(supervisor.request({}),/interface update/);assert.throws(()=>supervisor.assertOperatorAdmission(),/existing installation/);

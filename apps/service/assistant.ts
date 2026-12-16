@@ -1,3 +1,5 @@
+import { ReplyReaders } from './assistant-reply.js';
+import type { ReplyCursor } from '../../packages/domain/assistant-reply.js';
 import { AssistantPlans } from './assistant-plans.js';
 import { assertOrdinaryAssistant, admitDirectAgentConversation } from './direct-agent.js';
 import { directAgentMessageAuthor, captureDirectAgentTurn, assertDirectAgentOperation } from '../../packages/domain/direct-agent.js';
@@ -114,6 +116,18 @@ export class AssistantService {
   private stopListening: () => void;
   private earlyEvents = new Map<string, EventFrame[]>();
   private closed = false;
+  private readonly replyReaders = new ReplyReaders();
+  closeReplyReaders() { this.replyReaders.close(); }
+  readReply(request: ReplyCursor, signal: AbortSignal, authorize: () => void) {
+    return this.replyReaders.read(request, signal, () => {
+      authorize();
+      const conversation = this.conversation(request.conversationId);
+      const op = this.currentOperation(this.operation(request.id), conversation);
+      if (!op || conversation.directAgent || conversation.archived || this.store.updateMaintenanceHeld || this.store.recoveryEffectsPaused)
+        throw new Fault(409, 'reply_changed', 'Check the current conversation.');
+      return op;
+    });
+  }
   private officeReader = new OfficeReader();
   private conversationSearch: ConversationSearch;
   private settingRequests = new Map<string, string>();
@@ -229,7 +243,7 @@ export class AssistantService {
     this.stopListening = gateway.subscribe(event => { void this.event(event).catch(() => undefined); });
     this.queueTimer = setInterval(() => this.runAutomaticQueues(), 750); this.queueTimer.unref?.();
   }
-  close() { this.directOwner?.close(); this.continuations.close(); this.removals.close(); this.closed = true; this.researchProgress.close(); clearInterval(this.queueTimer); this.stopListening(); this.artifactReader.close(); void this.officeReader.close(); }
+  close() { this.closeReplyReaders(); this.directOwner?.close(); this.continuations.close(); this.removals.close(); this.closed = true; this.researchProgress.close(); clearInterval(this.queueTimer); this.stopListening(); this.artifactReader.close(); void this.officeReader.close(); }
   private recoverInterrupted() {
     if (this.closed || this.store.updateMaintenanceHeld || this.store.recoveryEffectsPaused) return;
     if (!this.store.recoveryEffectsPaused) for (const value of this.interruptedDirectPreparations.splice(0)) {
@@ -477,6 +491,8 @@ export class AssistantService {
     if (current && terminal.has(current.state) && canonical(value) === canonical(current)) return current;
     const saved = {...value,updatedAt:observedAt};
     this.store.internalBatchJoined([{id:operationKey(value.id),value:saved},...ideaOperationIndex(this.store,saved)]);
+    if (terminal.has(saved.state) || saved.cancelRequested || saved.state === 'unknown') this.replyReaders.forget(saved.id);
+    if (saved.lastSequence !== current?.lastSequence || saved.state !== current?.state || saved.cancelRequested !== current?.cancelRequested) this.replyReaders.notify(saved.id);
     if (saved.context.directAgent && (terminal.has(saved.state) || saved.cancelRequested)) this.directOwner?.end(saved.id);
     if (!saved.context.directAgent) this.plans.observe(saved);
     this.researchProgress?.changed();
@@ -1247,6 +1263,19 @@ export class AssistantService {
     if (limit && bytes.length > limit) throw new Fault(413, 'gateway_attachment_limit', 'An attachment reading exceeds this Gateway’s current limit. Split the file into smaller sources. The original file is kept.');
     return { type: isImage ? 'image' : 'file', fileName: reading ? attachment.name + '.reading.txt' : attachment.name, mimeType, sizeBytes: bytes.length, content: bytes.toString('base64') };
   }
+  // Auto uses only advertised effort levels. Catalog discovery may take up to
+  // 90 s and is shared with Settings. Stop waiting for this optional hint
+  // without cancelling its owner or changing a captured model or preference.
+  private async effortCatalog() {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.gateway.models(),
+        new Promise<never[]>(resolve => { timeout = setTimeout(() => resolve([]), 120); }),
+      ]);
+    } catch { return []; }
+    finally { clearTimeout(timeout); }
+  }
   private async dispatch(id: string) {
     let operation = this.operation(id);
     try {
@@ -1283,7 +1312,7 @@ export class AssistantService {
           ? { policy: 'task-v1' as const, demand: target.effortDemand ?? demand, level: target.autoEffort?.level ?? nativeThinking(target.thinking) ?? null, model: target.autoEffort?.model ?? target.model, reason: 'steering' as const }
           : operation.context.workMode === 'goal'
             ? { policy: 'task-v1' as const, demand, level: null, model: operation.model, reason: 'session-managed' as const }
-            : resolveAutoEffort(demand, operation.model, await this.gateway.models().catch(() => []), history.nativeSettings?.model);
+            : resolveAutoEffort(demand, operation.model, await this.effortCatalog(), history.nativeSettings?.model);
         if (this.closed) return;
         this.assertConnection(conversation);
         operation = this.saveOperation({ ...operation, autoEffort });
@@ -1634,6 +1663,8 @@ export class AssistantService {
   }
   private async event(event: EventFrame) {
     if (this.closed) return;
+    if (['e3.disconnected','e3.connection-stopped','e3.connected','e3.history-gap'].includes(event.event))
+      this.replyReaders.reset();
     if (event.event === 'e3.disconnected') { this.researchProgress.changed(); return; }
     if (event.event === 'e3.connected' || event.event === 'e3.history-gap') {
       this.researchProgress.changed();
@@ -1671,6 +1702,8 @@ export class AssistantService {
         void this.reconcile(operation.conversationId).catch(() => undefined);
       } else {
         const saved = this.saveOperation(updated);
+        if (data.seq > operation.lastSequence && data.seq === saved.lastSequence)
+          this.replyReaders.observe(saved, data.stream, detail);
         if (data.stream === 'tool') this.researchProgress.observeNativeTool(saved, data);
       }
     } else if (event.event === 'chat' && ['final', 'error', 'aborted'].includes(data.state)) {

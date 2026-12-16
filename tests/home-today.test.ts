@@ -4,7 +4,7 @@ import { defaultLayout, type Entity, type Snapshot, type Task } from '../package
 import type { TaskState } from '../packages/domain/tasks';
 import { homePlanChanges, homeQuickTask, homeTodayState, newHomePlan, readHomePlan, readHomeQuick, taskEstimate } from '../apps/client/src/home-today-state';
 import { createTaskActions, type TaskJournal } from '../apps/client/src/task-actions';
-import { dayOptions, planDayBrief } from '../apps/client/src/assistant-day';
+import { dayOptions, draftSelection, planDayBrief } from '../apps/client/src/assistant-day';
 
 const now = Date.parse('2026-10-19T23:00:00Z');
 const entity = <T>(id: string, value: T, revision = 1): Entity<T> => ({ id, value, revision, deviceId: 'fixture', updatedAt: new Date(now).toISOString() });
@@ -266,4 +266,45 @@ test('quick capture keeps its original stable ID and refuses to duplicate a save
  assert.equal(original.value.title, 'Keep this exact draft');
  assert.throws(() => homeQuickTask(quick, { ...source, tasks: [{ ...original, revision: 1 }] }, now), /already has/);
  assert.equal(readHomeQuick('{"id":"other","title":"keep"}'), undefined);
+});
+
+test('fitting a draft narrows checked estimates in Today order and skips fixed, blocked and missing estimates', () => {
+  const source = snapshot([
+    task('first', { estimateMinutes: 15 }),
+    task('large', { estimateMinutes: 45 }),
+    task('no-estimate'),
+    task('later', { plannedTime: '19:30', estimateMinutes: 5 }),
+    task('waiting', { status: 'waiting', estimateMinutes: 5 }),
+    task('blocked', { status: 'blocked', estimateMinutes: 5 }),
+    task('unselected', { estimateMinutes: 5 }),
+    task('last', { estimateMinutes: 15 }),
+  ]);
+  const shown = dayOptions(source, now);
+  const selected = new Set(shown.items.map(row => row.id).filter(id => id !== 'unselected'));
+  const original = structuredClone(shown);
+  const result = draftSelection(shown, selected, 30);
+  assert.deepEqual([...result.fit].sort(), ['first', 'last']);
+  assert.equal(result.minutes, 90);
+  assert.equal(result.over, 60);
+  assert.equal(result.missing, 1);
+  assert.equal(selected.size, 7);
+  assert.deepEqual(shown, original);
+  const text = planDayBrief(source, now, undefined, { shown, selected: result.fit, time: 30 });
+  assert.match(text, /30 min estimated/);
+  assert.doesNotMatch(text, /large|later|waiting|blocked|unselected|no-estimate/);
+  const empty = draftSelection(shown, new Set(), 15);
+  assert.equal(empty.fit.size, 0);
+  assert.match(empty.summary, /No task titles/);
+  assert.equal(draftSelection(shown, selected, 0).fit.size, 0);
+});
+
+test('a fit gives the imminent deadline priority and never brings back an unchecked task', () => {
+  const data = state();
+  data.orders = [{ revision: 1, date: '2026-10-19', timezone: 'America/Los_Angeles', taskIds: ['early', 'due'] }];
+  const source = snapshot([task('early', { estimateMinutes: 25 }), task('due', {
+    estimateMinutes: 30, due: '2026-10-19', dueTime: '16:45', timezone: 'America/Los_Angeles' })], data);
+  const shown = dayOptions(source, now);
+  assert.equal(shown.items[0].id, 'early');
+  assert.deepEqual([...draftSelection(shown, new Set(['early', 'due']), 30).fit], ['due']);
+  assert.deepEqual([...draftSelection(shown, new Set(['early']), 30).fit], ['early']);
 });

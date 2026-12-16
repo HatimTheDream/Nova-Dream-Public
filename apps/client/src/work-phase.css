@@ -46,3 +46,26 @@
 .work-action-group>summary:focus-visible { outline:2px solid var(--violet); outline-offset:3px; }
 .work-activity-row>summary,.work-action-group>summary { font-weight:400; }
 @media (max-width:650px) { .work-action-group>summary { min-height:44px; gap:7px; }.work-action-group-content { padding-left:12px; } }
+
+.work-waiting {
+  display:flex; align-items:center; gap:9px; min-height:42px; color:var(--muted);
+  font-size:var(--text-secondary); font-weight:540;
+}
+.reply-pulse { display:inline-flex; gap:3px; align-items:center; }
+.reply-pulse i { width:6px; height:6px; border-radius:50%; background:var(--violet); }
+.reply-pulse i:nth-child(2) { background:var(--gold); }
+.reply-pulse i:nth-child(3) { background:var(--sky); }
+:root .work-phase--active > button.work-phase-trigger {
+  min-height:44px; font-size:var(--text-secondary); font-weight:550;
+  padding:4px 0; border-bottom:none;
+}
+.work-phase--active .work-phase-content { padding-top:4px; }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-nova-motion=reduce]) .reply-pulse i { animation:reply-signal 1.4s ease-in-out infinite; }
+  :root:not([data-nova-motion=reduce]) .reply-pulse i:nth-child(2) { animation-delay:120ms; }
+  :root:not([data-nova-motion=reduce]) .reply-pulse i:nth-child(3) { animation-delay:240ms; }
+}
+@keyframes reply-signal {
+  0%, 45%, 100% { transform:translateY(0); }
+  20% { transform:translateY(-3px); }
+}

@@ -111,7 +111,7 @@ test('source tools bind exact captured files and suppress late readings after th
 });
 test('canonical Task, Contact, Content, Profile, Agent, Project and Home writes preserve unrelated fields and survive duplicate tool calls',async t=>{
  const f=fixture(t);
- for(const [kind,changes] of Object.entries({task:{title:'Workshop'},contact:{name:'Mina',otherOrganizations:['Harbor']},content:{title:'Outline'},agent:{name:'Editor',position:'Content editor'},project:{name:'Workshop',purpose:'Bring people together'},profile:{name:'Hatim'}})){
+ for(const [kind,changes] of Object.entries({task:{title:'Workshop'},contact:{name:'Mina',otherOrganizations:['Harbor']},content:{title:'Outline'},agent:{name:'Editor',position:'Content editor'},project:{name:'Workshop',purpose:'Bring people together'},profile:{name:'Avery'}})){
   const input=f.save(kind,changes),[a,b]=await Promise.all([f.invoke(input),f.invoke(input)]);assert.equal(a.state,'applied',kind);assert.equal(a.id,b.id);assert.equal(f.store.listEntities(kind as any).length,1,kind);
   const entity:any=a.result;assert.equal(entity.revision,1);assert.equal(entity.deviceId,f.device);
   assert.equal((await f.invoke(input)).id,a.id);
@@ -276,4 +276,56 @@ test('computer actions require review, expose original results in the same chat 
  const result:any=await f.service.invoke(f.input('computer.result',{id:next.id},false));assert.equal(result.state,'completed');
  const original=f.operation.id;f.operation.id=randomUUID();assert.equal((await f.service.invoke(f.input('computer.result',{id:next.id},false)) as any).state,'completed');f.operation.id=original;
  f.conversation.id=randomUUID();f.operation.conversationId=f.conversation.id;await assert.rejects(f.service.invoke(f.input('computer.result',{id:next.id},false)),/original conversation/);
+});
+
+test('agent access changes require review, kept rules never authorize another profile or enlarge a running team', async t => {
+  const f = fixture(t);
+  const proposed = await f.invoke(f.save('agent', { name: 'Planner', position: 'Planning', access: { tasks: 'edit' },
+    editRules: { default: 'ask', skills: {} } }));
+  assert.equal(proposed.state, 'pending');
+  assert.equal(f.store.listEntities('agent').length, 0);
+  const saved = await f.decide(proposed, 'apply');
+  assert.equal(saved.state, 'applied');
+  const agent = f.store.listEntities('agent')[0];
+  const peer = (await f.invoke(f.save('agent', { name: 'Reviewer', position: 'Review' }))).result as { id: string };
+  const place = (rules: unknown) => f.store.internalWrite('team:conversation:' + f.conversation.id, {
+    epoch: f.store.epoch, teamId: randomUUID(), agentId: agent.id, agentRevision: 1, access: { tasks: 'edit' }, role: 'build',
+    editRules: rules,
+  });
+  const edit = (revision: number, changes: object) => {
+    const before = f.store.readEntity('agent', agent.id)!;
+    f.store.mutate(f.device, { requestId: randomUUID(), epoch: f.store.epoch, kind: 'agent',
+      entityId: before.id, expectedRevision: revision, payload: { ...before.value, ...changes } });
+  };
+  const auto = { default: 'automatic', skills: {} };
+  place(auto);
+  const first = await f.invoke(f.save('task', { title: 'Review me' }));
+  assert.equal(first.state, 'pending', 'a new restriction applies immediately');
+  await f.restart();
+  assert.deepEqual(f.store.readEntity('agent', agent.id)?.value.editRules, agent.value.editRules);
+  assert.equal(f.store.readEntity('agent', peer.id)?.value.editRules, undefined);
+  edit(1, { editRules: auto });
+  assert.throws(() => edit(1, { access: {} }), /changed|conflict|revision|version|saved/i);
+  place(agent.value.editRules);
+  assert.equal((await f.invoke(f.save('task', { title: 'Still pinned' }))).state, 'pending');
+  place(auto);
+  assert.equal((await f.invoke(f.save('task', { title: 'Within existing rights' }))).state, 'applied');
+  edit(2, { access: {} });
+  await assert.rejects(f.decide(first, 'apply'), /permission/);
+  await assert.rejects(f.invoke(f.save('task', { title: 'Denied' })), /capability/);
+  assert.deepEqual(f.store.listEntities('task').map(row => row.value.title), ['Within existing rights']);
+});
+
+test('review mode cannot be bypassed during an outstanding automatic change', async t => {
+  const f = fixture(t);
+  const created = await f.invoke(f.save('agent', {name:'Writer', position:'Writer', access:{tasks:'edit'}}));
+  await f.decide(created, 'apply');
+  const agent = f.store.listEntities('agent')[0];
+  f.store.internalWrite('team:conversation:' + f.conversation.id, { epoch: f.store.epoch,
+    agentId: agent.id, agentRevision: agent.revision, role: 'build', access: {tasks:'edit'} });
+  const flight = f.invoke(f.save('task', {title:'Hold'}));
+  f.store.mutate(f.device,{requestId:randomUUID(),epoch:f.store.epoch,kind:'agent',entityId:agent.id,
+    expectedRevision:agent.revision,payload:{...agent.value,editRules:{default:'automatic',skills:{tasks:'ask'}}}});
+  await assert.rejects(flight, /requires review/);
+  assert.equal(f.store.listEntities('task').length, 0);
 });

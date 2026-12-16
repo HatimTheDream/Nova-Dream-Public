@@ -1,3 +1,24 @@
 # Pinned upstream fixtures are verified byte-for-byte against their SHA-256.
 tests/fixtures/openclaw-*.js.txt text eol=lf
+# Keep the reviewed retained-startup helper hashes stable on Windows checkouts.
+deploy/update-runner/app_dependencies.py text eol=lf
+deploy/update-runner/codex_log_retention.py text eol=lf
+deploy/update-runner/hosted-retained-catalog.mjs text eol=lf
+deploy/update-runner/hosted_retained_catalog.py text eol=lf
+deploy/update-runner/hosted_retained_configuration.py text eol=lf
+deploy/update-runner/install.py text eol=lf
+deploy/update-runner/local-retained-configuration.mjs text eol=lf
+deploy/update-runner/operator_rehearsal.py text eol=lf
+deploy/update-runner/recovery.py text eol=lf
 deploy/update-runner/verify-session-bindings.mjs text eol=lf
+deploy/update-runner/workspace_key.py text eol=lf
+# Other digest-bound delivery workers and inputs.
+deploy/update-runner/frontend.py text eol=lf
+deploy/update-runner/request_install.py text eol=lf
+scripts/release-assistant-transport.py text eol=lf
+scripts/release-dependency-local-worker.py text eol=lf
+scripts/release-dependency-metadata-successor.py text eol=lf
+scripts/release-frontend-executor.py text eol=lf
+scripts/release-frontend-plan.py text eol=lf
+scripts/release-frontend-refresh.py text eol=lf
+scripts/release-retained-feed-dependencies.py text eol=lf

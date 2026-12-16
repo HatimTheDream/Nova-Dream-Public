@@ -11,6 +11,9 @@ import {ReleaseJournal,validateJournalDirectory} from './release-coordinate.mjs'
 
 const need=(value,code)=>{if(!value)throw Error(code);};
 const MAX=128*1024**2;
+// A relocated operator revalidates the archive and the entire promoted tree
+// twice in each pass. Keep the timeout finite without truncating either read.
+const verificationLimits=Object.freeze({timeoutMs:300000,maximum:65536});
 const WORKER_SHA='389a8095cb1d39e444a18ea88dec27e0bfc47f246b3fe23a813cb7f275b354bc';
 const PARSER_SHA='e7f2617ed8d05b7d83da62e857822b737ff3a1c47b6704af5d3e1783e043b290';
 const worker=fileURLToPath(new URL('./release-retained-feed-dependencies.py',import.meta.url));
@@ -79,11 +82,11 @@ export async function materializeRetainedFeedDependencies({base,pair,dependencie
   const requestBytes=Buffer.from(canonical(request)+'\n');
   need(requestBytes.length<=8192,'feed-dependency-request-too-large');
   const args=['-I','-B',worker,'--request-base64',requestBytes.toString('base64'),'--request-sha',sha256(requestBytes)];
-  const plan=JSON.parse(await command(python.path,[...args,'--plan'],{timeoutMs:120000,maximum:65536}));
+  const plan=JSON.parse(await command(python.path,[...args,'--plan'],verificationLimits));
   need(plan.passed===true&&plan.readOnly===true,'feed-dependency-plan-failed');
   // Create the normal Node resolution directory using the maintained ACL path.
   validateJournalDirectory(join(base.directory,'node_modules'),{create:true});
-  const result=JSON.parse(await command(python.path,args,{timeoutMs:120000,maximum:65536}));
+  const result=JSON.parse(await command(python.path,args,verificationLimits));
   need(result.materialized===true&&result.candidateUnchanged===true&&result.candidateId===base.candidateId
     &&result.archiveSha256===dependencies.archive.sha256&&result.destination===join(base.directory,'node_modules','zod'),
     'feed-dependency-materialization-result-changed');

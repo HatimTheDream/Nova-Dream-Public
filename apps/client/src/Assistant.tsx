@@ -49,7 +49,7 @@ const ProjectManager = lazy(() => import('./ProjectManager').then(module => ({ d
 const ConversationCleanupPanel = lazy(() => import('./ConversationCleanupPanel').then(module => ({ default: module.ConversationCleanupPanel })));
 const ConversationSearch = lazy(() => import('./ConversationSearch').then(module => ({ default: module.ConversationSearch })));
 const ConversationReader = lazy(() => import('./ConversationReader').then(module => ({ default: module.ConversationReader })));
-import { Archive, ArrowDown, ArrowUp, Check, Download, File, Folder, MessageSquare, Mic, Paperclip, PanelLeft, Device, PanelRight, Plus, RotateCcw, Save, Settings2, Square, X, Shield, AudioLines, Trash2, MoreHorizontal, ChevronDown, Search, Research, Queue, Image, Target, List, Users } from './icons';
+import { Archive, History, ArrowDown, ArrowUp, Check, Download, File, Folder, MessageSquare, Mic, Paperclip, PanelLeft, Device, PanelRight, Plus, RotateCcw, Save, Settings2, Square, X, Shield, AudioLines, Trash2, MoreHorizontal, ChevronDown, Search, Research, Queue, Image, Target, List, Users } from './icons';
 import { canonical, emptyDraft, type Attachment, type Command, type Draft, type Entity, type Snapshot } from '../../../packages/domain/contracts';
 import type { AssistantState, AssistantOperation, AssistantOutput, Conversation, ConversationMessage, PermissionMode } from '../../../packages/domain/assistant';
 import { Conflict, Dialog, Empty, formatSaved } from './ui';
@@ -88,8 +88,9 @@ import { useDraftProject } from './useDraftProject';
 import { useWorkspaceTabs } from './useWorkspaceTabs';
 import { filePreviewReturn, viewTitle, type WorkspaceView, type WorkspaceAction } from './workspace-tabs';
 import { AssistantSidePanel } from './AssistantSidePanel';
-import { AssistantRunHistory, focusConversationQuestion } from './AssistantRunHistory';
+import { AssistantRunHistory, focusConversationApproval, focusConversationQuestion } from './AssistantRunHistory';
 import { transcriptCacheKey, transcriptPositionKey } from './transcript-position';
+import { useReplyPreview } from './useReplyPreview';
 import { useTranscriptScroll } from './useTranscriptScroll';
 import { VoicePanel } from './VoicePanel';
 import { AssistantWelcome } from './AssistantWelcome';
@@ -107,6 +108,7 @@ import { useAssistantRail, useMediaQuery, type AssistantRailState } from './assi
 import { AssistantOrganizationRailFrame } from './dreamclaw/components/Chat/AssistantOrganizationRailFrame';
 import { ChatTabs } from './dreamclaw/components/Chat/ChatTabs';
 import './dreamclaw/assistant-rail.css';
+import './assistant-layout.css';
 
 export function resolveMessageActions(message: ConversationMessage, conversation: Conversation, history: ConversationHistory | undefined, operations: AssistantOperation[], pins: MessagePin[]) {
   const nativeId = message.source?.nativeId ?? conversation.nativeId;
@@ -202,14 +204,17 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   const [contextDialog, setContextDialog] = useState<{ kind: 'memory' | 'technical' } | null>(null);
   const [hasLiveView, setHasLiveView] = useState(false);
   const closePanel = () => setSidePanel(null);
-  const questionReturn = useRef<string | null>(null);
-  const returnToQuestion = (id: string) => { questionReturn.current = id; closePanel(); };
+  const requestReturn = useRef<{ id: string; kind: 'question' | 'approval' } | null>(null);
+  const returnToQuestion = (id: string) => { requestReturn.current = { id, kind: 'question' }; closePanel(); };
+  const returnToApproval = (id: string) => { requestReturn.current = { id, kind: 'approval' }; closePanel(); };
   useEffect(() => {
-    if (panelVisible || !questionReturn.current) return;
-    const id = questionReturn.current; questionReturn.current = null;
+    if (panelVisible || !requestReturn.current) return;
+    const { id, kind } = requestReturn.current; requestReturn.current = null;
     // Run after the workspace restores its opener, so this explicit return
-    // focuses the one existing question editor rather than a hidden History tab.
-    const frame = requestAnimationFrame(() => { focusConversationQuestion(id); });
+    // focuses the original request in the conversation.
+    const frame = requestAnimationFrame(() => {
+      if (kind === 'question') focusConversationQuestion(id); else focusConversationApproval(id);
+    });
     return () => cancelAnimationFrame(frame);
   }, [panelVisible]);
   const panelFocusFallback = () => [selectedView.kind === 'plan' ? document.querySelector<HTMLButtonElement>('[aria-label="Open plan in side panel"]') : null, document.querySelector<HTMLButtonElement>('[aria-label="Toggle side panel"]'), document.querySelector<HTMLButtonElement>('[aria-label="Conversation menu"]')].find(target => target?.getClientRects().length && !target.closest('[inert]')) ?? null;
@@ -332,6 +337,13 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   };
   useLayoutEffect(() => registerAssistantDraftNavigation(() => retainBeforeLeaving.current()), []);
   const draft = journal.value, conversation = controller.conversation;
+  useLayoutEffect(() => {
+    // Leave the retained draft, selection and all attachments exactly as they
+    // were. Only the original conversation may claim this one-shot focus.
+    if (voiceState.textReturn && !preview && !reading && textarea.current && voice.takeTextFocus(snapshot.epoch, conversation)) {
+      textarea.current.focus();
+    }
+  }, [voice, voiceState.textReturn, snapshot.epoch, conversation, preview, reading]);
   const direct = !!conversation?.directAgent;
   const directAgent = conversation?.directAgent && snapshot.records?.agent.find(row => row.id === conversation.directAgent!.recipient.agentId);
   const directAvailable = !direct || !!directAgent && !directAgent.value.archived && directAgent.revision >= conversation!.directAgent!.recipient.agentRevision;
@@ -795,9 +807,14 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   };
   const transcriptRows = withQuestionReceipts(groupWorkMessages(groupVoiceMessages(voiceMessages), { operations, conversationId: conversation?.id ?? '', nativeId: controller.history?.nativeId, active: controller.history?.hasNewer ? undefined : active }), { epoch: snapshot.epoch, conversationId: conversation?.id ?? '', operations, questions: controller.questions?.items, plans: controller.plans, history: controller.history });
   const activeInTranscript = !!active && transcriptRows.some(message => message.workOperation?.id === active.id);
-  const activeTextInTranscript = !!active && hasVisibleOperationText(voiceMessages, active, controller.history?.nativeId);
+  const painted = useReplyPreview(active, controller.visible && !reading && !groupTarget && !direct &&
+    controller.connection.state === 'ready' && controller.statusRead === 'ready' && !controller.history?.hasNewer &&
+    active?.epoch === snapshot.epoch && active.nativeId === conversation?.nativeId &&
+    active.connectionGeneration === controller.connection.generation, controller.checkConnection);
+  const activeTextInTranscript = !!painted && hasVisibleOperationText(voiceMessages, painted, controller.history?.nativeId);
   const renderTranscriptMessage = (message: TranscriptMessage) => message.workParts
-    ? <WorkTranscript message={message} renderMessage={renderMessage} checkStatus={() => void controller.checkStatus()}/>
+    ? <WorkTranscript message={painted && painted !== active && message.workOperation?.id === painted.id
+        ? { ...message, workOperation: { ...message.workOperation, text: painted.text } } : message} renderMessage={renderMessage} checkStatus={() => void controller.checkStatus()}/>
     : <><QuestionReceipts items={message.questionReceipts}/>{message.voiceParts || message.pendingVoice ? <VoiceMessage message={message} renderPart={part => renderMessage(part)}/> : renderMessage(message)}<QuestionReceipts items={message.questionReceiptsAfter}/></>;
   const recording = deviceVoice.listening || dictation.phase !== 'idle';
   const primaryAction = direct ? active ? 'stop' : 'send' : active ? hasFollowUp ? updatingResearch ? 'send' : 'queue' : 'stop' : hasFollowUp || filesPending || deviceVoice.spoken ? 'send' : 'voice';
@@ -828,9 +845,9 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
   const recipients = controller.space === 'chat' && openAgentChat && (
     <div className="recipient-picker">
       <button type="button" className="composer-control-button composer-labeled-button recipient-open"
-        aria-label="Agents & groups" aria-haspopup="dialog" onClick={() => setChoosing(true)}>
+        aria-label="Agents & groups" title="Agents & groups" aria-haspopup="dialog" onClick={() => setChoosing(true)}>
         <Users size={inWelcome ? 21 : 18}/>
-        <span className="composer-control-label"><span>Agents &amp; groups{inWelcome && <small>Choose a chat</small>}</span></span>
+        <span className="composer-control-label"><span>Agents &amp; Groups{inWelcome && <small>Choose a chat</small>}</span></span>
       </button>
     </div>
   );
@@ -852,8 +869,12 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         </div>;
       })}
       {controller.space === 'chat' && <section aria-label="Saved Groups">
-        <div className="section-heading organization-heading"><span>Groups</span><button className="icon-button" aria-label="New Group" disabled={!groups.readable} onClick={newGroup}><Plus size={16}/></button></div>
-        <button className="text-button" onClick={showGroupWriting}>Recover Group Writing</button>
+        <div className="section-heading organization-heading"><span>Groups</span>
+          <div className="button-row">
+            <button className="icon-button" aria-label="Recover Group Writing" title="Recover Group Writing" onClick={showGroupWriting}><History size={17}/></button>
+            <button className="icon-button" aria-label="New Group" title="New Group" disabled={!groups.readable} onClick={newGroup}><Plus size={17}/></button>
+          </div>
+        </div>
         {groups.list.groups.filter(group => folder === 'deleted' ? group.trashed : folder === 'archive' ? group.archived && !group.trashed : !group.archived && !group.trashed).map(group => <SidebarRow key={group.id} title={group.title} icon={<Users size={16}/>} selected={groupTarget?.groupId === group.id} secondary={`${group.activeMembershipIds.length} Members`} open={() => openGroup({ kind: 'group', groupId: group.id })}>{close => <button role="menuitem" onClick={() => { if (openGroup({ kind: 'group', groupId: group.id })) close(); }}>Open Group</button>}</SidebarRow>)}
         {(groups.error || groups.list.error) && <div className="group-rail-status" role="alert">{groups.error || groups.list.error}<button disabled={groups.list.busy} onClick={() => { groups.reopen(); void groups.refresh(); }}>Check Saved Groups</button></div>}
         {groups.list.next && <button className="text-button" disabled={groups.list.busy} onClick={() => void groups.refresh(true)}>Load More Groups</button>}
@@ -886,6 +907,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
               return controller.edit(conversation, { projectId });
             }}/>
         </div>
+        {!inWelcome && recipients}
         <ConversationHeaderTools connectionDetails={() => openSettings('assistant')}
           visibilityBlocked={hiding => !conversation || conversationVisibilityBlocked(conversation, controller.operations, controller.removals, busy || hiding && callingHere, hiding)} blocked={!!active || busy || callingHere || conversationWritePending(conversation) || conversation?.state !== 'ready' || !conversation?.nativeId} edit={changes => controller.edit(conversation!, changes)}
           projects={visibleProjects} openProjects={() => setProjectOpen(true)}
@@ -900,9 +922,8 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
           togglePanel={() => { if (sidePanel || activityOpen) closePanel(); else { workspace.dispatch({ type: 'visibility', visible: true }); rail.closeMobile(); } }}/>
       </div>
       </>}
-      {!inWelcome && recipients && <div className="direct-agent-recipient">
-        {recipients}
-        {conversation && !direct && openSourceTask && <TaskReturn key={conversation.id} snapshot={snapshot} conversationId={conversation.id} operations={operations} open={openSourceTask}/>}
+      {!inWelcome && recipients && (direct || conversation && openSourceTask) && <div className="direct-agent-recipient">
+        {direct ? recipients : conversation && openSourceTask && <TaskReturn key={conversation.id} snapshot={snapshot} conversationId={conversation.id} operations={operations} open={openSourceTask}/>}
       </div>}
 <div className="conversation-scroll-region"><div className="conversation-reading" ref={setReadingParent} tabIndex={0} aria-label="Conversation history">
 
@@ -918,7 +939,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
           {controller.history?.hasMore && <button className="quiet" disabled={controller.loading} onClick={() => { transcript.current?.keepReadingPosition(); void controller.loadHistory(conversation.id, { offset: controller.history?.nextOffset }); }}>Earlier messages</button>}
           {readingParent && controller.history && <VirtualTranscript ref={transcript} key={conversation.id} parent={readingParent} scroll={scroll} history={controller.history} cacheKey={transcriptCacheKey(snapshot.epoch, conversation)} positionKey={transcriptPositionKey(snapshot.epoch, snapshot.deviceId, conversation)} messages={transcriptRows} render={renderTranscriptMessage} footer={<>
 {controller.history && !voiceMessages.length && !controller.loading && !controller.historyError && !active && <Empty title={conversation.state === 'ready' ? 'A clear place to think.' : conversation.state === 'failed' ? 'Conversation setup was rejected.' : 'Waiting for OpenClaw confirmation.'}>{conversation.state === 'ready' ? 'Your first message will use this conversation and its selected Project.' : conversation.error ?? 'Use Check status to find the original native session. It will not be created again automatically.'}</Empty>}
-          {active && !activeInTranscript && !controller.history?.hasNewer && <WorkTranscript message={{ id: `active:${active.id}`, role: 'assistant', text: '', textHash: '', attachments: [], workParts: [], workOperation: { ...active, tools: unrepresentedWorkTools(transcriptRows, active) } }} hideStream={activeTextInTranscript} renderMessage={renderMessage} checkStatus={() => void controller.checkStatus()}/>}
+          {active && !activeInTranscript && !controller.history?.hasNewer && <WorkTranscript message={{ id: `active:${active.id}`, role: 'assistant', text: '', textHash: '', attachments: [], workParts: [], workOperation: { ...active, text: painted?.text ?? active.text, tools: unrepresentedWorkTools(transcriptRows, active) } }} hideStream={activeTextInTranscript} renderMessage={renderMessage} checkStatus={() => void controller.checkStatus()}/>}
           {planReview && !controller.history?.hasNewer && (planReview.kind === 'research' ? researchWorkflow : <PlanReviewCard key={planReview.id} review={planReviewController} onOpenPanel={planPanelWide ? () => setSidePanel({ kind: 'plan', planId: planReview.id }) : undefined}/>)}
           {latest && ['failed', 'cancelled'].includes(latest.state) && <div className="notice warning"><span>{latest.error ?? 'The run stopped. Its submitted input is kept.'}</span><button onClick={() => setSidePanel({ kind: 'history' })}>Review input</button></div>}
           {controller.history?.hasNewer && <button className="quiet transcript-newer" disabled={controller.loading || controller.history.offset === undefined} onClick={() => { transcript.current?.keepReadingPosition(); void controller.loadHistory(conversation.id, { newer: true, offset: Math.max(0, (controller.history?.offset ?? 0) - 50) }); }}>Newer messages</button>}
@@ -937,7 +958,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
       {(showLatest || controller.history?.hasNewer || controller.historyError) && conversation && <button className="jump-to-latest icon-button" aria-label="Latest messages" title="Latest messages" disabled={controller.loading} onClick={() => { scrollToLatest(); void controller.loadHistory(conversation.id, { latest: true }); }}><ArrowDown size={20}/></button>}</div>
       {!reading && !direct && <ModuleActionTray conversationId={conversation?.id} epoch={snapshot.epoch} deviceId={snapshot.deviceId} onOpenApp={onOpenApp} refreshWorkspace={async () => { await Promise.all([refreshWorkspace(), controller.refresh()]); }} working={!!active && active.state !== 'unknown'}/>}
       {conversation?.archived && deviceVoice.reviewing && <div className="composer-region">{deviceVoice.panel}</div>}
-      {conversation?.archived ? <div className="archive-footer"><Archive size={19}/><span>{conversation.deleted ? 'Deleted conversation. Your unsent draft is kept.' : 'This archive is read only. Your unsent draft is kept.'}</span><button onClick={() => void controller.edit(conversation, conversation.deleted ? { deleted: false } : { archived: false }).catch(keepError)}>{conversation.deleted ? 'Restore chat' : 'Restore conversation'}</button></div> : <div className="composer-region">{!reading && !direct && <ApprovalTray controller={controller} conversationId={conversation?.id} epoch={snapshot.epoch} working={!!active}/>} {!reading && !direct && <VoicePanel appIcon={appIcon} conversationId={conversation?.id} controller={voice} openConversation={id => { setReading(null); setPreview(null); controller.select(id); }}/> }
+      {conversation?.archived ? <div className="archive-footer"><Archive size={19}/><span>{conversation.deleted ? 'Deleted conversation. Your unsent draft is kept.' : 'This archive is read only. Your unsent draft is kept.'}</span><button onClick={() => void controller.edit(conversation, conversation.deleted ? { deleted: false } : { archived: false }).catch(keepError)}>{conversation.deleted ? 'Restore chat' : 'Restore conversation'}</button></div> : <div className="composer-region">{!reading && !direct && <ApprovalTray controller={controller} conversationId={conversation?.id} epoch={snapshot.epoch} working={!!active}/>} {!reading && !direct && <VoicePanel conversations={controller.conversations} epoch={snapshot.epoch} appIcon={appIcon} conversationId={conversation?.id} controller={voice} openConversation={id => { if (!setReading(null) || !controller.select(id)) return false; setPreview(null); return true; }}/> }
         {operations.some(op => op.steerTarget && !['completed', 'failed', 'cancelled'].includes(op.state)) && <div className="steering-status" role="status">{operations.some(op => op.steerTarget && op.state === 'unknown') ? 'Direction delivery is unconfirmed.' : 'Additional direction submitted.'}<button className="text-button" onClick={() => void controller.checkStatus()}>Check status</button></div>}
         {journal.conflict && <Conflict name="Draft" message={journal.conflict.message} current={journal.conflict.current?.value.text} reapplyLabel={journal.conflict.code === 'draft_removed' ? 'Keep as new draft' : undefined} reapply={journal.reapply} discard={journal.discard}/>}
         {!reading && <div className="composer-progress">{planOperation?.context.researchWorkflow !== 'chat-research-v1' && <StepsPill key={planOperation?.id} plan={currentPlan} operation={planOperation}/>}{!reading && !direct && conversation?.nativeId && goalSupported && <ChatGoalControl key={conversation.id} conversation={conversation} epoch={snapshot.epoch} refresh={controller.refresh} activityKey={latestGoal ? `${latestGoal.id}:${latestGoal.state}` : undefined}/>}</div>}
@@ -946,7 +967,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         {showPlanDecision && <PlanReviewDecision review={planReviewController}/>}
         <div className={`composer${showPlanDecision ? ' plan-decision-composer' : ''}`} onDragOver={event => { if (!showPlanDecision && event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (!showPlanDecision && event.dataTransfer.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat. Your existing sources are kept.'); else void attachments.add(event.dataTransfer.files); } }}>
           {((workMode !== 'chat') || active && hasFollowUp) && <div className="composer-mode-row">{workMode !== 'chat' && <button className="work-mode-chip" aria-label={`Turn off ${workMode} mode`} title="Return to Chat" onClick={() => { composerMode.select('chat'); textarea.current?.focus(); }}>{workModes.find(mode => mode.id === workMode)?.label}<X size={13}/></button>}{active && hasFollowUp && <button className="text-button stop-reply" disabled={!active.nativeRunId || !!active.cancelRequested} onClick={() => void cancel()}><Square size={15}/>{active.cancelRequested ? 'Stopping…' : 'Stop reply'}</button>}{updatingResearch && <button className="text-button" onClick={() => setResearchUpdateId(undefined)}>Cancel update</button>}{!direct && active && !updatingResearch && draft.text.trim() && <button className="text-button steer-reply" disabled={dictation.phase !== 'idle' || !!dictation.preview || workMode === 'goal' || busy || conversationWritePending(conversation) || steerBlocked || !!draft.attachments.length || filesPending || active.cancelRequested || !active.nativeRunId} onClick={() => void dispatchDraft('steer')}>Steer current reply</button>}</div>}
-          <label className="sr-only" htmlFor="assistant-draft">Message draft</label><textarea rows={1} id="assistant-draft" ref={textarea} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat.'); else void attachments.add(event.clipboardData.files); } }} value={draft.text} maxLength={100000} placeholder={draft.refineSource ? 'What would you like to change in this output?' : deviceVoice.listening ? 'Finish speaking to review your draft…' : controller.space === 'work' ? 'Describe what you want to get done…' : 'Write what’s on your mind…'} onCompositionStart={deviceVoice.typing} onChange={e => {
+          <label className="sr-only" htmlFor="assistant-draft">Message draft</label><textarea rows={1} id="assistant-draft" ref={textarea} onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); if (direct) setNotice('File sources are not enabled for this direct chat.'); else void attachments.add(event.clipboardData.files); } }} value={draft.text} maxLength={100000} placeholder={draft.refineSource ? 'What would you like to change in this output?' : deviceVoice.listening ? 'Finish speaking to review your draft…' : controller.space === 'work' ? 'Describe what you want to get done…' : direct ? 'Write a message…' : 'Message Nova…'} onCompositionStart={deviceVoice.typing} onChange={e => {
             deviceVoice.typing();
             editDraft(e.target.value);
           }} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); const button = textarea.current?.closest('.composer')?.querySelector<HTMLButtonElement>('.send-button'); if (button && !button.disabled && (primaryAction === 'send' || primaryAction === 'queue')) button.click(); } }}/>
@@ -975,7 +996,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
 
             </ComposerMenu><ComposerMenu label="Access / permissions" description={`${actualAccess ? accessLabels[actualAccess] : 'Access not confirmed'}${conversation?.pendingSettings?.permissionMode ? '; change awaiting confirmation' : ''}`} icon={<Shield size={20}/>} text={actualAccess ? accessLabels[actualAccess] : 'Access'} className="access-control">{() => <AccessDetails conversation={conversation} preference={accessPreference} blocked={!!active || busy || callingHere || conversationWritePending(conversation)} save={async mode => { if (conversation) return controller.edit(conversation, { permissionMode: mode }); if (!saveLocal(accessKey, mode)) throw Error('The access preference could not be saved.'); setAccessPreference(mode); }}/>}</ComposerMenu></div><div className="composer-tools-right">
             {conversation && !compactComposer && <ComposerMenu label="ChatGPT Account" icon={<UserRound size={20}/>} align="right">{close => <ConversationAccountPanel {...accountControl} openAccounts={() => { close(); openSettings('accounts'); }}/>}</ComposerMenu>}
-            <ComposerMenu label="Response settings" description={`${responseName}; ${effortLabel(response.thinking)} reasoning; ${response.fastMode === true ? 'Fast speed' : response.fastMode === false ? 'Standard speed' : response.fastMode === 'auto' ? 'Automatic speed' : 'Default speed'}${conversation?.pendingSettings ? '; change awaiting confirmation' : ''}`} icon={null} text={<><span className="response-model-name">{compactComposer && !response.model ? 'Default' : responseName}</span>{response.thinking && <em>{effortLabel(response.thinking)}</em>}<ChevronDown size={15}/></>} className="response-control" align="right">{() => <><ResponseControls models={controller.models} modelStatus={controller.modelStatus} retryModels={controller.retryModels} value={response} blocked={!!active || callingHere || conversationWritePending(conversation)} save={async next => { if (conversation) return controller.edit(conversation, next); if (!saveLocal(preferencesKey, next)) throw Error('The preferences could not be saved.'); setPreferences(next); }}/>{conversation && compactComposer && <ConversationAccountPanel {...accountControl}/>}</>}</ComposerMenu>
+            <ComposerMenu label="Response settings" description={`${responseName}; ${effortLabel(response.thinking)} reasoning; ${response.fastMode === true ? 'Fast speed' : response.fastMode === false ? 'Standard speed' : response.fastMode === 'auto' ? 'Automatic speed' : 'Default speed'}${conversation?.pendingSettings ? '; change awaiting confirmation' : ''}`} icon={null} text={<><span className="response-model-name">{responseName}</span>{response.thinking && <em>{effortLabel(response.thinking)}</em>}<ChevronDown size={15}/></>} className="response-control" align="right">{() => <><ResponseControls models={controller.models} modelStatus={controller.modelStatus} retryModels={controller.retryModels} catalogSource={controller.catalogSource} existing={!!conversation} value={response} blocked={!!active || busy || callingHere || conversationWritePending(conversation)} save={async next => { if (conversation) return controller.edit(conversation, next); if (!saveLocal(preferencesKey, next)) throw Error('The preferences could not be saved.'); setPreferences(next); }}/>{conversation && compactComposer && <ConversationAccountPanel {...accountControl}/>}</>}</ComposerMenu>
             {!deviceVoice.open && <button
               className={`composer-control-button ${recording ? 'dictation-active' : ''}`}
               aria-label={dictationLabel}
@@ -988,7 +1009,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
               {recording ? <Square size={20}/> : <Mic size={20}/>}
             </button>}
             <button
-              className="primary send-button"
+              className="primary send-button" data-action={primaryAction}
               aria-describedby={primaryAction !== 'voice' && attachmentIssue ? 'assistant-source-issue' : undefined}
               aria-label={primaryLabel}
               title={callingHere ? 'End the voice call to continue' : primaryLabel}
@@ -1008,7 +1029,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
           check={() => Promise.all([controller.checkConnection(), accountControl.refresh()])}/>
       </div>}
     </div>
-    {(reading || conversation?.archived) && <VoicePanel appIcon={appIcon} floating controller={voice} openConversation={id => { setReading(null); controller.select(id); }}/> }
+    {(reading || conversation?.archived) && <VoicePanel conversations={controller.conversations} epoch={snapshot.epoch} appIcon={appIcon} floating controller={voice} openConversation={id => { if (!setReading(null) || !controller.select(id)) return false; setPreview(null); return true; }}/> }
     {memorySeed && <Suspense fallback={<LoadingRing label="Opening memory…"/>}><MemoryEditor key={`${snapshot.epoch}:${memorySeed.source.messageId}`} snapshot={snapshot} seed={memorySeed} refresh={controller.refresh} close={() => setMemorySeed(null)}/></Suspense>}
     {continueSaved && conversation && <Suspense fallback={<LoadingRing label="Opening saved transcript…"/>}><ContinueSavedConversation conversationId={conversation.id} snapshot={snapshot} controller={controller} refreshWorkspace={refreshWorkspace} close={() => setContinueSaved(false)}/></Suspense>}
     {!reading && <AssistantActivityPanel key={conversation?.id ?? controller.space} operation={planOperation} open={visibleWorkspace && activityOpen} container={activityContainer} available={setHasLiveView} show={() => setSidePanel({ kind: 'live' })} close={closePanel} stop={() => cancel(true)}/>}
@@ -1018,7 +1039,7 @@ function Editor({ taskSource, taskInsertion, setTaskInsertion, taskLinkError, cl
         {view.kind === 'home' && <div className="assistant-workspace-launcher"><button onClick={() => manageProjects()}><Folder size={20}/>Projects</button><button onClick={openTeam}><Folder size={20}/>Team work</button><button onClick={()=>setSidePanel({kind:"browser"})}><Device size={20}/>Browser</button>{openChanges && <button onClick={openChanges}><List size={20}/>Review</button>}{hasLiveView && <button onClick={() => setSidePanel({ kind: 'live' })}><Device size={20}/>Live tool view</button>}<button onClick={openFiles}><Folder size={20}/>Files</button></div>}
         {view.kind === 'sources' && <ConversationSources operationId={view.operationId} openFile={file => openFile(file, undefined, tab.id)} memory={controller.memory} operations={operations} conversation={conversation} snapshot={snapshot} draft={draft} editProject={editProject}/>}
         {view.kind === 'cleanup' && <Suspense fallback={<LoadingRing label="Opening Conversation Cleanup…"/>}><ConversationCleanupPanel epoch={snapshot.epoch} deviceId={snapshot.deviceId} conversations={controller.conversations} currentScope={{ space: controller.space, folder: folder === 'archive' ? 'archived' : folder, query: '' }} active={visibleWorkspace && workspace.active === tab.id} refresh={() => controller.refresh()}/></Suspense>}
-        {view.kind === 'history' && <AssistantRunHistory operations={operations} controller={controller} conversation={conversation} epoch={snapshot.epoch} openSources={operationId => setSidePanel({ kind: 'sources', operationId })} returnToQuestion={returnToQuestion}/>}
+        {view.kind === 'history' && <AssistantRunHistory operations={operations} controller={controller} conversation={conversation} epoch={snapshot.epoch} openSources={operationId => setSidePanel({ kind: 'sources', operationId })} returnToQuestion={returnToQuestion} returnToApproval={direct || reading ? undefined : returnToApproval}/>}
         {view.kind === 'files' && <ConversationFiles outputs={conversationFiles} sourceFiles={sourceFiles} openFile={(file, output) => openFile(file, output, tab.id)} addFiles={addFiles}/>}
         {view.kind === 'plan' && (() => { const item = controller.plans?.find(item => item.id === view.planId && item.conversationId === conversation?.id && item.epoch === snapshot.epoch); return item ? <PlanReviewDocument key={`${item.id}:${item.version}`} item={item}/> : <Empty title="Plan unavailable">Return to the conversation to review the latest saved plan.</Empty>; })()}
         {view.kind === "team" && <Suspense fallback={<LoadingRing label="Opening team work…"/>}><TeamWorkPanel openProjects={newProject} snapshot={snapshot} projectId={project?.value.space === 'work' && project.value.workspace?.environment === 'local' ? project.id : undefined} openConversation={id=>controller.select(id,"work")} active={visibleWorkspace && workspace.active===tab.id}/></Suspense>}

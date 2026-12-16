@@ -73,11 +73,13 @@ export function WorkTranscript({ message, renderMessage, match, onMatch, checkSt
       {streamed && <ReplyText text={operation!.text} role="assistant" streaming={operation?.state !== 'unknown'}/>}
       {operation?.error && <p className="metadata">{operation.error}</p>}
       {operation?.state === 'unknown' && checkStatus && <button className="text-button" onClick={checkStatus}>Check status</button>}
-      {!entries.length && !streamed && <p className="metadata">{active ? 'Preparing your reply…' : 'No activity details were saved for this reply.'}</p>}
+      {!entries.length && !streamed && !active && <p className="metadata">No activity details were saved for this reply.</p>}
     </div>
   </>;
   return <div className="work-transcript">
-    {fragment ? <>{activity(true)}<QuestionReceipts items={message.questionReceipts}/></> : <WorkPhase operation={operation} active={active} forceOpen={containsMatch} revealKey={revealKey} summary={summary} initiallyCollapsed={operation?.context?.researchWorkflow === 'chat-research-v1'}>
+    {fragment ? <>{activity(true)}<QuestionReceipts items={message.questionReceipts}/></> : <WorkPhase operation={operation} active={active}
+      waiting={!entries.length && !streamed && !persistentAnswers && !operation?.error && !parts.length}
+      forceOpen={containsMatch} revealKey={revealKey} summary={summary} initiallyCollapsed={operation?.context?.researchWorkflow === 'chat-research-v1'}>
       {persistentAnswers ? content : content(true)}
     </WorkPhase>}
     {outputs.map(part => <div key={`output:${part.novaId ?? part.id}`} tabIndex={matches(part) ? -1 : undefined} ref={matches(part) ? onMatch : undefined} className={matches(part) ? 'matched-message' : undefined}><QuestionReceipts items={part.questionReceipts}/>{renderMessage(part)}<QuestionReceipts items={part.questionReceiptsAfter}/></div>)}

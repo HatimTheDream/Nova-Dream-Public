@@ -33,7 +33,7 @@ test('operator entry requires fresh exact idle identity and durable authority be
 });
 test('a persisted entry followed by fsync failure blocks installation until durable authority is reloaded',async()=>{
   const f=fixture();f.beat();f.saved.fail('after-write');assert.throws(f.enter,/after rename/);assert.equal(f.saved.value().phase,'entered');assert.equal(f.operator.active,true);assert.throws(()=>f.operator.status(),/uncertain/);assert.throws(()=>f.operator.cancel({leaseId}),/uncertain/);assert.throws(f.beat,/uncertain/);
-  const supervisor=new UpdateSupervisor({status:()=>({availability:'unavailable'})} as any,{current:()=>undefined,find:()=>undefined,save:()=>assert.fail('Uncertain operator authority cannot create an install job')},{} as any,()=>candidateId,Date.now,f.operator);
+  const supervisor=new UpdateSupervisor({status:()=>({availability:'unavailable'})} as any,{current:()=>undefined,find:()=>undefined,save:()=>assert.fail('Uncertain operator authority cannot create an install job')},{} as any,()=>({candidateId,novaVersion:'2.3.0',schemaVersion:55,protocolVersion:4,platform:'linux',arch:'x64',nodeMajor:24}),Date.now,f.operator);
   assert.equal(supervisor.view().installation.supported,false);await assert.rejects(supervisor.request({}),/operator maintenance/);f.saved.fail(false);f.restart();assert.equal(f.operator.holdFor,leaseId);assert.equal(f.operator.status().freshHeartbeat,false);f.beat(leaseId,true);assert.equal(f.saved.value().phase,'held');
 });
 test('workload or native acknowledgement mismatch cannot authorize a service stop',()=>{
@@ -77,19 +77,19 @@ test('an old app heartbeat cannot release maintenance after the selected candida
   const f=fixture();f.checking();f.operator.release({leaseId});f.current('e'.repeat(64));f.beat(null,false,{candidateId});assert.equal(f.saved.value().phase,'failed');assert.equal(f.operator.active,true);assert.equal(f.operator.holdFor,leaseId);
 });
 test('restart refuses simultaneous active installation and operator authorities',()=>{
-  const f=fixture();f.held();assert.throws(()=>new UpdateSupervisor({} as any,{current:()=>({id:randomUUID(),state:'failed',hold:true}) as any,find:()=>undefined,save:()=>{}},{} as any,()=>candidateId,Date.now,f.operator),/existing installation/);
+  const f=fixture();f.held();assert.throws(()=>new UpdateSupervisor({} as any,{current:()=>({id:randomUUID(),state:'failed',hold:true}) as any,find:()=>undefined,save:()=>{}},{} as any,()=>({candidateId,novaVersion:'2.3.0',schemaVersion:55,protocolVersion:4,platform:'linux',arch:'x64',nodeMajor:24}),Date.now,f.operator),/existing installation/);
 });
 test('an active installation and an operator lease mutually exclude each other without fake jobs',async()=>{
   const saved=memory();let supervisor:UpdateSupervisor;const operator=new OperatorMaintenance(saved.store,()=>candidateId,()=>supervisor.assertOperatorAdmission());let journalValue:any;
   const journal:UpdateJournal={current:()=>journalValue,find:()=>undefined,save:value=>{journalValue=value;}};
-  supervisor=new UpdateSupervisor({status:()=>({availability:'unavailable'}),check:async()=>({availability:'unavailable'}),verifiedRelease:()=>undefined},journal,{} as any,()=>candidateId,Date.now,operator);
+  supervisor=new UpdateSupervisor({status:()=>({availability:'unavailable'}),check:async()=>({availability:'unavailable'}),verifiedRelease:()=>undefined},journal,{} as any,()=>({candidateId,novaVersion:'2.3.0',schemaVersion:55,protocolVersion:4,platform:'linux',arch:'x64',nodeMajor:24}),Date.now,operator);
   supervisor.beat({candidateId,epoch:workspaceEpoch,heldFor:null,nativeSuspended:false,blockers:[]});operator.enter({leaseId,candidateId,workspaceEpoch});assert.equal(supervisor.view().holdFor,leaseId);assert.equal(supervisor.view().job,undefined);assert.equal(supervisor.view().installation.supported,false);await assert.rejects(supervisor.request({}),/operator maintenance/);assert.equal(journalValue,undefined);
   const conflicted=fixture();conflicted.beat();conflicted.conflict(true);assert.throws(conflicted.enter,/conflict/);assert.equal(conflicted.operator.holdFor,null);
 });
 test('existing app bridge reconciles a late prepare before acknowledging operator cancellation',async()=>{
   const saved=memory();let supervisor:UpdateSupervisor,heldFor:string|null=null,nativeHeld=false,prepareDone:()=>void=()=>{},resumeCount=0;
   const waiting=new Promise<void>(resolve=>prepareDone=resolve),operator=new OperatorMaintenance(saved.store,()=>candidateId,()=>supervisor.assertOperatorAdmission());
-  supervisor=new UpdateSupervisor({status:()=>({availability:'unavailable'}),check:async()=>({availability:'unavailable'}),verifiedRelease:()=>undefined},{current:()=>undefined,find:()=>undefined,save:()=>assert.fail('No installation job allowed')},{} as any,()=>candidateId,Date.now,operator);
+  supervisor=new UpdateSupervisor({status:()=>({availability:'unavailable'}),check:async()=>({availability:'unavailable'}),verifiedRelease:()=>undefined},{current:()=>undefined,find:()=>undefined,save:()=>assert.fail('No installation job allowed')},{} as any,()=>({candidateId,novaVersion:'2.3.0',schemaVersion:55,protocolVersion:4,platform:'linux',arch:'x64',nodeMajor:24}),Date.now,operator);
   const workspace:UpdateWorkspace={epoch:()=>workspaceEpoch,installed:()=>({novaVersion:'2.0.2',candidateId,agent:{} as any}),hold:id=>{heldFor=id;},heldFor:()=>heldFor,blockers:()=>[],native:{acquire:async()=>{await waiting;nativeHeld=true;return [];},release:async()=>{nativeHeld=false;resumeCount++;return [];},snapshot:()=>({nativeSuspended:nativeHeld}),pendingJobIds:()=>nativeHeld?[leaseId]:[]}};
   const bridge=new SoftwareUpdates(workspace,{call:async(action,value)=>{assert.equal(action,'heartbeat');return supervisor.beat(value as any) as any;}});
   await bridge.refresh();operator.enter({leaseId,candidateId,workspaceEpoch});const preparing=bridge.refresh();await new Promise(resolve=>setImmediate(resolve));operator.cancel({leaseId});prepareDone();await preparing;assert.equal(operator.active,true);assert.equal(nativeHeld,true);await bridge.refresh();assert.equal(resumeCount,1);assert.equal(heldFor,null);assert.equal(operator.active,true);await bridge.refresh();assert.equal(operator.active,false);assert.equal(saved.value().phase,'cancelled');bridge.close();
