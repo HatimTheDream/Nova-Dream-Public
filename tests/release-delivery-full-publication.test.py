@@ -25,7 +25,7 @@ class DependencyUploadTests(unittest.TestCase):
   for suffix,budget in [('app-dependencies.tgz',300),('app.tgz',120),('operator-bundle.json',120),('stable.json',120),('other-app-dependencies.tgz',120)]:
    with self.subTest(suffix=suffix),tempfile.TemporaryDirectory() as directory:
     root=P(directory).resolve()
-    name='nova-2.42.0-'+suffix
+    name='nova-2.42.1-'+suffix
     path=root/name
     path.write_bytes(data)
     def upload():

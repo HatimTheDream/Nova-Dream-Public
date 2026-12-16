@@ -18,7 +18,7 @@ const successor = (sources, version, buildVersion, previousVersion, previousBuil
 // installed predecessor. Keep these independent of the production policies.
 export const serviceUpgrade = {
   prior:{version:'2.36.5',buildVersion:'1.0.446'},
-  version:'2.42.0',buildVersion:'1.0.480',previousVersion:'2.41.10',previousBuild:'1.0.479',
+  version:'2.42.1',buildVersion:'1.0.481',previousVersion:'2.42.0',previousBuild:'1.0.480',
   sources:startup.retainedServiceUpgrade.sources,
 };
 export const retainedReleases = [

@@ -1,3 +1,9 @@
+## [2.42.1] - 2026-12-15 · Nova Dream 4.1 — Smoother Chat And Safer Updates
+
+- Keep the chat, Settings, Today and Agent Hub improvements from 4.1 together in the update from 4.0.
+- Protect saved sign-ins during offline update tests. Check that the app starts, restarts and returns to the previous version without rewriting expired sign-ins in the test copy.
+- Require separate checks of the running app and a saved Assistant reply before reporting an update as complete.
+
 ## [2.42.0] - 2026-12-15 · Nova Dream 4.1 — Chat At Your Pace
 
 - Start a chat with a suggestion, adjust it before sending or undo it to recover your original draft. Reach Agents and Groups from the conversation header.

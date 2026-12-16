@@ -258,12 +258,12 @@ export const RETAINED_2_36_5_STARTUP_SOURCES=Object.freeze({
 // four-file map belongs in this source after its original bytes are checked.
 // Never infer it from the predecessor, a receipt supplied at runtime or a test.
 export const retainedServiceUpgrade = Object.freeze({
-  prior:'2.36.5',priorBuild:'1.0.446',version:'2.42.0',build:'1.0.480',
+  prior:'2.36.5',priorBuild:'1.0.446',version:'2.42.1',build:'1.0.481',
   sources:Object.freeze({
-    'contracts.py':'143fc429bf27eb4545103d0a48294ebc1856d38b5b31a7ccbbafd3a5eb50239a',
+    'contracts.py':'6ccf17a825aca89f22f1e48902cfc30dbd017f46eb90c98ee8ff8bea121776fb',
     'produce-startup-inputs.py':'4a3c58ab811f86e1b8c78d71052bc2a6c531501036fc402674ee9a16f0ab15ea',
     'qualified-parent.py':'87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
-    'qualified-startup.py':'90e866ffb38d7b1faf6dbaa80021aadf5c7239a6be9a8b43e5cca0a9437e61a2',
+    'qualified-startup.py':'af96c8a61910bf7dda298f3105cb8712f20b0b95e8cebe96534e29a7911121e8',
   }),
 });
 export function checkRetainedServicePair(prior,targets){

@@ -519,7 +519,7 @@ for (const {sources, prior:{version:prior}, version, buildVersion} of retainedRe
     ]) {
       const crossed = structuredClone(proof);
       change(crossed.qualificationBinding);
-      const wrongFamily=version!=='2.42.0' && Object.values(crossed.qualificationBinding.targets).some(t=>t.version==='2.42.0');
+      const wrongFamily=version!=='2.42.1' && Object.values(crossed.qualificationBinding.targets).some(t=>t.version==='2.42.1');
       assert.throws(() => verifyStartupRetainedProjection(crossed, crossed.request), wrongFamily
         ? /reviewed-retained-service-producer-required/ : /retained-target-release-binding-changed/);
     }
@@ -531,14 +531,14 @@ test('4.1 rejects a relabelled donor even if its original sources were reviewed'
   const {proof}=startupCommandFixture(t,{sources:serviceDonor,sameSchema60:true});
   proof.qualificationBinding.prior.version='2.36.5';
   for(const target of Object.values(proof.qualificationBinding.targets))
-    Object.assign(target,{version:'2.42.0',buildVersion:'1.0.480'});
+    Object.assign(target,{version:'2.42.1',buildVersion:'1.0.481'});
   const prior={version:'2.36.5',buildVersion:'1.0.446'}, targets=proof.qualificationBinding.targets;
   checkRetainedServicePair(prior,targets);
   assert.throws(()=>verifyStartupRetainedProjection(proof,proof.request),/reviewed-retained-service-producer-required/);
   for(const wrong of [{version:'2.36.3',buildVersion:'1.0.444'},{version:'2.36.4',buildVersion:'1.0.445'},{...prior,version:'2.29.0'},{...prior,buildVersion:'1.0.443'},{version:prior.version}]){
     assert.throws(()=>checkRetainedServicePair(wrong,targets),/retained-service-version-or-build-changed/);
   }
-  for(const side of ['private','public'])for(const change of [{version:'2.41.10'},{buildVersion:'1.0.479'}]){
+  for(const side of ['private','public'])for(const change of [{version:'2.42.0',buildVersion:'1.0.480'},{version:'2.41.10'},{buildVersion:'1.0.479'}]){
     const mixed=structuredClone(targets);
     Object.assign(mixed[side],change);
     assert.throws(()=>checkRetainedServicePair(prior,mixed),/retained-service-version-or-build-changed/);

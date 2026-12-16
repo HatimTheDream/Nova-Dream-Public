@@ -29,7 +29,9 @@ node --test --test-concurrency=1 tests/retained-transitions.test.mjs tests/relea
 
 ### Check The 4.1 Startup Sources
 
-The provisional full transition requires the accepted **service** 2.36.5 build 1.0.446 and both target editions at 2.42.0 build 1.0.480. Reconcile any different service or target before using this route. Matching version rules alone leave the diagnostic red until both consumers know the same reviewed producer.
+The full 4.1 transition requires the accepted **service** 2.36.5 build 1.0.446 and both target editions at 2.42.1 build 1.0.481. The earlier 2.42.0 source release cannot serve as the installed predecessor. Both consumers must recognize the same independently reviewed startup producer.
+
+An offline copy cannot renew a provider sign-in. For each of the three held starts, the test protects the copy’s existing empty renewal lock folder and proves the installed SDK can acquire a lock in separate writable storage. The app must settle, stop and preserve the complete saved and native state. The test cannot establish live authentication. Check the live expiry window before maintenance and confirm a real, saved Assistant reply after resuming.
 
 From a private operator workspace, compare the original four files with a separate technical review using its previously verified SHA-256. Supply absolute paths. Keep the review, sources and output outside the repository.
 

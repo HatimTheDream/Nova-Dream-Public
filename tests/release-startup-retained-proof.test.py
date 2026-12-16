@@ -20,6 +20,77 @@ fixture_module = load('startup_fixture', ROOT / 'support/startup-retained-fixtur
 fixture = fixture_module.fixture
 
 
+class OfflineRenewalProtection(unittest.TestCase):
+    def test_complete_chain_and_refusals(self):
+        op = '11111111-1111-4111-8111-111111111111'
+        name = 'recovered-workspaces/22222222-2222-4222-8222-222222222222'
+        source = '/fixtures/' + op
+        target = '/var/lib/nova/workspace/' + name + '/openclaw-runtime/state/locks/oauth-refresh'
+        outer = {n: n + ':[12]' for n in ('net', 'mnt', 'pid')}
+        inner = {n: n + ':[13]' for n in outer}
+        node = '1' * 64
+        review = dict(operationId=op, serviceUid=120, serviceGid=121, runtime={'agentNodeSha256': node})
+        plan = dict(operationId=op, selectedRelative=name, parentNamespaces=outer,
+                    fixtureDirectory='/storage/test-scope' + source, baselineRootIdentity=[2064, 750],
+                    fixtureStorageAuthority=dict(device=2064, anchorIdentity=[2064, 2],
+                        dataMount={'root': '/', 'target': '/storage', 'device': '8:16'}))
+        source = '/test-scope' + source
+        base = [11, 10, '8:16', source + '/var-lib', '/var/lib', ['nodev', 'nosuid', 'rw']]
+        stages = ('onBind', 'afterProbe', 'beforeExec', 'ready', 'beforeStop', 'onStop', 'released')
+        last = None
+        for i in (1, 2, 3):
+            row = [2064, 510 if i == 3 else 410, 0o40700, 120, 121, 2, 4096, 100, 101, 102]
+            parent = [2064, row[1] - 1, 0o40700, 120, 121, 3, 4096, 96, 97]
+            others = [[2064, 210], [2064, 310]] + ([[2064, 410]] if i == 3 else [])
+            mount = [12 + i, 11, '8:16', base[3] + target[8:], target,
+                     ['noatime', 'nodev', 'noexec', 'nosuid', 'ro']]
+            candidate = ('7' if i == 3 else '9') * 64
+            digests = dict(started=str(i) * 64, ready='4' * 64, closed='5' * 64)
+            proof = dict(format=1, operation=op, attempt=i, target=target, uid=120, gid=121, inner=inner, outer=outer,
+                         folder=row, parent=parent, base=base, bound=mount, otherFolders=others, candidate=candidate,
+                         documents=digests, stop=dict(gracefulSignal='SIGTERM', graceSeconds=30, forced=False, returnedCode=0),
+                         probe=dict(sdk='91d98eec91156e1a96e0e160ff8b70e2d0c50cb6eeb381e90effe005431da993',
+                                    sources='f9e5af31eae42ae6964ce0ae0b21e7bf14fb2cde2c3d8fe2226a85d11d0240d1',
+                                    node=node, result=dict(positive=1, entered=0, denial='EROFS')),
+                         **{key: list(row) for key in stages})
+            args = review, plan, i, inner, candidate, digests, last
+            subject.validate_offline_renewal(proof, *args)
+
+            def crossed_device(p):
+                for item in [p['folder'], p['parent'], *p['otherFolders'], *(p[key] for key in stages)]:
+                    item[0] = 2065
+                p['bound'][2] = p['base'][2] = '8:17'
+
+            def wrong_root(p):
+                for k in ['base', 'bound']:
+                    p[k][3] = p[k][3].removeprefix('/test-scope')
+
+            for change in (
+                crossed_device, wrong_root, lambda p: p['otherFolders'][0].__setitem__(0, 2065),
+                lambda p: p.clear(), lambda p: p.update(attempt=9), lambda p: p.update(candidate='8' * 64),
+                lambda p: p['inner'].update(net=outer['net']), lambda p: p.update(target='/unrelated'),
+                lambda p: p['base'][5].remove('rw'), lambda p: p['bound'][5].append('rw'),
+                lambda p: p['bound'][5].remove('ro'), lambda p: p['bound'].__setitem__(1, 55),
+                lambda p: p['bound'].__setitem__(3, '/foreign'), lambda p: p['bound'].__setitem__(2, '8:17'),
+                lambda p: p['otherFolders'].__setitem__(-1, row[:2]), lambda p: p['otherFolders'].pop(),
+                lambda p: p['documents'].update(closed='e' * 64), lambda p: p['stop'].update(forced=True),
+                lambda p: p['stop'].update(returnedCode=1), lambda p: p['probe'].update(node='f' * 64),
+                lambda p: p['probe']['result'].update(entered=1), lambda p: p['probe']['result'].update(positive=True),
+                lambda p: p['probe']['result'].update(denial='EACCES'),
+                *(lambda p, k=key: p[k].__setitem__(8, 500) for key in stages),
+            ):
+                changed = copy.deepcopy(proof)
+                change(changed)
+                with self.assertRaisesRegex(RuntimeError, 'incomplete-offline-renewal-protection'):
+                    subject.validate_offline_renewal(changed, *args)
+            if i != 1:
+                wrong = copy.deepcopy(last)
+                wrong['folder'][1] = 741
+                with self.assertRaisesRegex(RuntimeError, 'incomplete-offline-renewal-protection'):
+                    subject.validate_offline_renewal(proof, *args[:-1], wrong)
+            last = proof
+
+
 class RetainedTargetBinding(unittest.TestCase):
     def test_retained_233_requires_exact_child_and_parent_timeouts(self):
         # Register only the synthetic fixture inside this test. Stop before reading HOME.
@@ -120,7 +191,7 @@ class RetainedTargetBinding(unittest.TestCase):
 
     def test_service_pair_requires_the_actual_previous_release_and_its_closed_parent(self):
         prior = {'version': '2.36.5', 'buildVersion': '1.0.446'}
-        target = {'version': '2.42.0', 'buildVersion': '1.0.480'}
+        target = {'version': '2.42.1', 'buildVersion': '1.0.481'}
         targets = {side: dict(target) for side in ('private', 'public')}
         donor = {'adapterSha256': subject.RETAINED_2_36_5_SOURCES['qualified-startup.py'],
                  'purpose': 'qualified-retained-target-release-2.36.5'}
@@ -133,6 +204,7 @@ class RetainedTargetBinding(unittest.TestCase):
             lambda p,t,d: p.update(buildVersion='1.0.443'),
             lambda p,t,d: p.pop('version'),
             lambda p,t,d: t.pop('public'),
+            lambda p,t,d: t['public'].update(version='2.42.0', buildVersion='1.0.480'),
             lambda p,t,d: t['private'].update(version='2.41.10'),
             lambda p,t,d: t['public'].update(buildVersion='1.0.479'),
             lambda p,t,d: d.update(adapterSha256=subject.RETAINED_TARGET_PRODUCER),
@@ -384,6 +456,10 @@ class Checks(unittest.TestCase):
         for role, change in cases:
             with self.subTest(role=role), self.assertRaises(RuntimeError):
                 self.consume_same_schema({role:change})
+
+    def test_historical_producer_cannot_claim_offline_renewal_protection(self):
+        with self.assertRaisesRegex(RuntimeError, 'unexpected-offline-renewal-receipt'):
+            self.consume_same_schema({'target-first-start/preservation': lambda v: v.update(offlineRenewal={})})
 
     def test_same_schema_no_staging_rejects_rehashed_changes_and_mixed_branches(self):
         def both(value): value.update(captureRetirement={})

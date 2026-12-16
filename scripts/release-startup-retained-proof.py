@@ -100,12 +100,12 @@ RETAINED_TARGET_RELEASES = {
 # Keep these requirements independent of the JavaScript selector. Only the
 # original four reviewed digests in this source can activate the new producer.
 RETAINED_SERVICE_UPGRADE = {
-    'prior': '2.36.5', 'priorBuild': '1.0.446', 'version': '2.42.0', 'build': '1.0.480',
+    'prior': '2.36.5', 'priorBuild': '1.0.446', 'version': '2.42.1', 'build': '1.0.481',
     'sources': {
-        'contracts.py': '143fc429bf27eb4545103d0a48294ebc1856d38b5b31a7ccbbafd3a5eb50239a',
+        'contracts.py': '6ccf17a825aca89f22f1e48902cfc30dbd017f46eb90c98ee8ff8bea121776fb',
         'produce-startup-inputs.py': '4a3c58ab811f86e1b8c78d71052bc2a6c531501036fc402674ee9a16f0ab15ea',
         'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
-        'qualified-startup.py': '90e866ffb38d7b1faf6dbaa80021aadf5c7239a6be9a8b43e5cca0a9437e61a2',
+        'qualified-startup.py': 'af96c8a61910bf7dda298f3105cb8712f20b0b95e8cebe96534e29a7911121e8',
     },
 }
 
@@ -715,6 +715,7 @@ def consume(request, read, sources, same_schema_helpers=None):
             elif complete_capture:
                 warm_receipt = consume_warm_origin(parent,plan,review,fixture,document,worker,parked_history)
                 deferred_history=warm_receipt['history']
+    previous_renewal = None
     for index, item in enumerate(parent['scenarios'], 1):
         scenario = item['scenario']; folder = fixture / 'evidence' / ('attempt-' + str(index))
         need(set(item) == {'scenario', 'started', 'process', 'ready', 'closed', 'preservation', 'bootstrap', 'clock-attribution'}, 'startup-proof-scenario-fields')
@@ -746,6 +747,13 @@ def consume(request, read, sources, same_schema_helpers=None):
              and started['startedAtSeconds'] <= ready['readyAtSeconds'] <= closed['closedAtSeconds']
              and closed['closedAtSeconds'] - started['startedAtSeconds'] <= 3600
              and (not summaries or started['startedAtSeconds'] >= summaries[-1]['closedAtSeconds'] - 1), 'startup-proof-scenario-time-order')
+        if runner_sha == RETAINED_SERVICE_UPGRADE.get('sources', {}).get('qualified-startup.py'):
+            validate_offline_renewal(preserved.get('offlineRenewal'), review, plan, index, namespaces,
+                app['candidateId'], {k: refs[scenario + '/' + k]['sha256'] for k in ('started', 'ready', 'closed')},
+                previous_renewal)
+            previous_renewal = preserved['offlineRenewal']
+        else:
+            need('offlineRenewal' not in preserved, 'unexpected-offline-renewal-receipt')
         ordinary_window = [started['startedAtSeconds'], closed['closedAtSeconds']]
         first_window = ordinary_window if index != 2 else [summaries[0]['startedAtSeconds'], summaries[0]['closedAtSeconds']]
         need(values[scenario + '/clock-attribution'] == {'ordinaryNativeWindow': ordinary_window, 'eventHistoryWindow': first_window,
@@ -1948,6 +1956,95 @@ EARLIER_STARTUP_RUNNERS = frozenset({
     '993ec3498edbadeb6f730012f709bb63638b607aeb82b2145da0683384d98e18',
 })
 register_service_upgrade(RETAINED_SERVICE_UPGRADE, RETAINED_TARGET_RELEASES)
+
+
+def validate_renewal_storage(proof, plan):
+    """Match the actual /var/lib bind to the attested volume, including its root."""
+    from pathlib import PurePosixPath
+    fail = 'incomplete-offline-renewal-protection'
+    authority = plan['fixtureStorageAuthority']
+    mount = authority['dataMount']
+    disk = authority['device']
+    fixture = PurePosixPath(plan['fixtureDirectory'])
+    target = PurePosixPath(mount['target'])
+    need(type(disk) is int and disk > 0 and disk == authority['anchorIdentity'][0] == plan['baselineRootIdentity'][0]
+         and all(role[0] == disk for role in [proof['folder'], proof['parent'], *proof['otherFolders']])
+         and mount['root'] == '/' and target.is_absolute() and target != PurePosixPath('/')
+         and str(target) == mount['target'] and '..' not in target.parts and str(fixture) == plan['fixtureDirectory']
+         and '..' not in fixture.parts and fixture.is_relative_to(target)
+         and fixture.parts[-2:] == ('fixtures', plan['operationId']), fail)
+    source = PurePosixPath(mount['root']) / fixture.relative_to(target) / 'var-lib'
+    need(proof['base'][3] == str(source) and proof['bound'][2] == proof['base'][2] == mount['device'], fail)
+
+
+def validate_offline_renewal(proof, review, plan, index, namespace, candidate, digests, previous):
+    """A read-only renewal directory is allowed only in the offline, held child."""
+    from pathlib import PurePosixPath
+    fail = 'incomplete-offline-renewal-protection'
+    fields = {'format', 'operation', 'attempt', 'target', 'uid', 'gid', 'outer', 'inner', 'folder',
+              'parent', 'base', 'otherFolders', 'bound', 'onBind', 'probe', 'afterProbe', 'beforeExec',
+              'ready', 'beforeStop', 'onStop', 'released', 'candidate', 'documents', 'stop'}
+    need(type(proof) is dict and set(proof) == fields and type(proof['format']) is int and proof['format'] == 1
+         and type(proof['attempt']) is int and proof['attempt'] == index and index in (1, 2, 3), fail)
+    operation = plan['operationId']
+    selected = plan['selectedRelative']
+    need(proof['operation'] == review['operationId'] == operation
+         and re.fullmatch('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', operation)
+         and re.fullmatch('recovered-workspaces/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', selected)
+         and proof['candidate'] == candidate and proof['outer'] == plan['parentNamespaces']
+         and proof['inner'] == namespace and set(namespace) == set(proof['outer']) == {'pid', 'net', 'mnt'}
+         and all(namespace[n] != proof['outer'][n] for n in namespace)
+         and proof['documents'] == digests and set(digests) == {'started', 'ready', 'closed'}
+         and all(re.fullmatch('[a-f0-9]{64}', v) for v in digests.values()), fail)
+    target = '/var/lib/nova/workspace/' + selected + '/openclaw-runtime/state/locks/oauth-refresh'
+    uid, gid = proof['uid'], proof['gid']
+    need(proof['target'] == target and type(uid) is type(gid) is int and uid == review['serviceUid'] > 0
+         and gid == review['serviceGid'] > 0, fail)
+    folder, parent = proof['folder'], proof['parent']
+    for seen, count in ((folder, 10), (parent, 9)):
+        need(type(seen) is list and len(seen) == count and all(type(i) is int and i >= 0 for i in seen)
+             and seen[0] == folder[0] > 0 and seen[1] > 0 and stat.S_ISDIR(seen[2])
+             and not seen[2] & 0o022 and seen[3:5] == [uid, gid] and seen[5] > 0, fail)
+    need(parent[:2] != folder[:2] and all(encoded(proof[k]) == encoded(folder) for k in
+         ('onBind', 'afterProbe', 'beforeExec', 'ready', 'beforeStop', 'onStop', 'released')), fail)
+    others = proof['otherFolders']
+    need(type(others) is list and len(others) == (3 if index == 3 else 2)
+         and all(type(i) is list and len(i) == 2 and all(type(v) is int and v > 0 for v in i) for i in others)
+         and len(set(map(tuple, [folder[:2], *others]))) == len(others) + 1, fail)
+    if index == 1:
+        need(previous is None, fail)
+    else:
+        need(type(previous) is dict and previous['attempt'] == index - 1
+             and previous['operation'] == operation and previous['inner'] == namespace
+             and previous['base'] == proof['base'] and others[:2] == previous['otherFolders'][:2], fail)
+        if index == 2:
+            need(previous['folder'][:9] == folder[:9] and previous['candidate'] == candidate, fail)
+        else:
+            need(previous['folder'][:2] == others[2] and previous['candidate'] != candidate, fail)
+    base, bound = proof['base'], proof['bound']
+    for row in (base, bound):
+        need(type(row) is list and len(row) == 6 and all(type(k) is int and k > 0 for k in row[:2])
+             and all(type(k) is str for k in row[2:5]) and type(row[5]) is list
+             and all(type(v) is str for v in row[5]) and row[5] == sorted(set(row[5])), fail)
+    # Linux encodes dev_t with an eight-bit low minor and a twelve-bit major.
+    device = str((folder[0] >> 8) & 4095) + ':' + str((folder[0] & 255) | ((folder[0] >> 12) & 0xfffff00))
+    need(base[2] == bound[2] == device and base[4] == '/var/lib' and base[0] == bound[1] != bound[0]
+         and base[3].startswith('/') and '..' not in PurePosixPath(base[3]).parts
+         and base[3].endswith('/fixtures/' + operation + '/var-lib')
+         and (plan['fixtureDirectory'] + '/var-lib').endswith(base[3])
+         and bound[3] == base[3] + target[len('/var/lib'):] and bound[4] == target
+         and {'rw', 'nodev', 'nosuid'} <= set(base[5]) and 'ro' not in base[5]
+         and {'ro', 'noatime', 'nodev', 'nosuid', 'noexec'} <= set(bound[5]) and 'rw' not in bound[5], fail)
+    validate_renewal_storage(proof, plan)
+    expected = {'sdk': '91d98eec91156e1a96e0e160ff8b70e2d0c50cb6eeb381e90effe005431da993',
+                'sources': 'f9e5af31eae42ae6964ce0ae0b21e7bf14fb2cde2c3d8fe2226a85d11d0240d1',
+                'node': review['runtime']['agentNodeSha256'],
+                'result': {'positive': 1, 'entered': 0, 'denial': 'EROFS'}}
+    need(encoded(proof['probe']) == encoded(expected), fail)
+    stop = proof['stop']
+    need(type(stop) is dict and set(stop) == {'gracefulSignal', 'graceSeconds', 'forced', 'returnedCode'}
+         and stop['gracefulSignal'] == 'SIGTERM' and type(stop['graceSeconds']) is int and stop['graceSeconds'] == 30
+         and stop['forced'] is False and type(stop['returnedCode']) is int and stop['returnedCode'] in (0, -15, 143), fail)
 
 
 def validate_replica_observation_receipt(proof, plan, startup_start):

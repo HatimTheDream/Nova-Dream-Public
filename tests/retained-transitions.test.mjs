@@ -64,12 +64,12 @@ test('4.1 registration rejects reused runners even with different companion file
 test('4.1 has a distinct installed service pair and never infers producer authority from it',()=>{
   const {prior,version,buildVersion,sources}=serviceUpgrade;
   assert.deepEqual(prior,{version:'2.36.5',buildVersion:'1.0.446'});
-  assert.equal(version,'2.42.0');
-  assert.equal(buildVersion,'1.0.480');
-  const missing='Reviewed startup producer files still required for 2.42.0';
+  assert.equal(version,'2.42.1');
+  assert.equal(buildVersion,'1.0.481');
+  const missing='Reviewed startup producer files still required for 2.42.1';
   assert.deepEqual(transitionGaps(serviceUpgrade,prior),sources?[]:[missing]);
   assert.deepEqual(transitionGaps(serviceUpgrade,prior,[{...serviceUpgrade,sources:undefined}]),[missing]);
-  for(const wrong of [{version:'2.36.3',buildVersion:'1.0.444'},{version:'2.36.4',buildVersion:'1.0.445'},{version:'2.29.0',buildVersion:'1.0.424'},{version:'2.41.10',buildVersion:'1.0.479'},{...prior,buildVersion:'1.0.443'}]){
+  for(const wrong of [{version:'2.42.0',buildVersion:'1.0.480'},{version:'2.36.3',buildVersion:'1.0.444'},{version:'2.36.4',buildVersion:'1.0.445'},{version:'2.29.0',buildVersion:'1.0.424'},{version:'2.41.10',buildVersion:'1.0.479'},{...prior,buildVersion:'1.0.443'}]){
     const gaps=transitionGaps(serviceUpgrade,wrong);
     assert.ok(gaps.some(g=>g.startsWith('Browser policy rejects')));
     assert.ok(gaps.some(g=>g.startsWith('Startup case expects predecessor')));
