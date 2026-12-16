@@ -10,6 +10,7 @@ import { sha256 } from '../scripts/release-plan.mjs';
 import { assistantAcceptanceInput, createAssistantAcceptanceAdapter } from '../scripts/release-delivery-assistant.mjs';
 import { createDeliveryRegistry, deliveryPhaseIntegrationGaps, deliveryTargetSchema, deliveryAdapterIdentity } from '../scripts/release-delivery-adapters.mjs';
 import { frontendExecutionRequest } from '../scripts/release-delivery-frontend-executor.mjs';
+import {observeOneReply} from '../scripts/release-delivery-first-session.mjs';
 
 const canonical = value => JSON.stringify(value, (_k, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
@@ -79,6 +80,51 @@ function fixture(t, configure = () => {}) {
     changeDraft: () => { draft.revision++; draft.value.text = 'User writing must survive.'; }, tombstone: () => { tombstone = true; },
     producer: (actual = transport) => createAssistantAcceptanceAdapter({ transport: actual, storeReceipt, clock: () => time }) };
 }
+
+test('a lost submit result and a lost subsequent status read still verify one saved reply',async t=>{
+  const f=fixture(t),{descriptor,intent,journal}=f.context,id=descriptor.operation.id;
+  const path=join(f.root,'read-lost.json'),data=JSON.stringify({kind:'private-full-assistant-transport-failure',
+    operationId:id,parentKey:intent.key,mode:'ready',transport:{uncertain:true,stdout:'',exitCode:null}});
+  writeFileSync(path,data,{flag:'wx'});
+  const read=f.transport.readReady;
+  let lost=0,now=f.now;
+  f.setLoss('submit','after');
+  f.transport.readReady=async c=>{
+    if(f.counts.submit===1&&!lost++){
+      throw Object.assign(Error('assistant-original-host-response-unavailable'),{
+        readyReadLost:true,privateDiagnostic:{path,sha256:sha256(data)}});
+    }
+    return read(c);
+  };
+  const row=await observeOneReply(f.context,f.producer(),now+300000,{clock:()=>now,
+    pause:async ms=>f.setTime(now+=ms)});
+  assert.equal(row.state,'completed');
+  assert.equal(row.current.output.savedReplyAccepted,true);
+  assert.equal(row.current.output.submitRequestId,journal.deliveryPhase(id,'assistant/submit').key);
+  assert.equal(f.counts.post.length,3);
+  assert.equal(f.counts.submit,1);
+  assert.equal(now,f.now+8000);
+});
+
+test('no retries before submit or after a conflicting read or an expired clock',async t=>{
+  for(const fault of ['no-submit','invalid-status','deadline']){
+    const f=fixture(t), read=f.transport.readReady;
+    let now=f.now;
+    if(fault==='no-submit')f.setLoss('draft','after');
+    else f.setLoss('submit',fault==='deadline'?'before':'after');
+    f.transport.readReady=async c=>{
+      if(fault==='invalid-status'&&f.counts.submit)throw Error('assistant-epoch-changed');
+      return read(c);
+    };
+    const run=()=>observeOneReply(f.context,f.producer(),now+(fault==='invalid-status'?8000:4000),{clock:()=>now,pause:async ms=>f.setTime(now+=ms)});
+    if(fault==='invalid-status')await assert.rejects(run(),/epoch-changed/);
+    else assert.equal((await run()).state,'uncertain');
+    assert.equal(f.counts.submit,fault==='invalid-status'?1:0);
+    assert.equal(f.counts.post.filter(row=>row.name==='submit').length,fault==='no-submit'?0:1);
+    assert.equal(f.counts.post.length,fault==='no-submit'?2:3);
+    assert.equal(now,f.now+(fault==='no-submit'?0:4000));
+  }
+});
 
 test('real coordinator context supplies retained input at every host validation boundary', async t => {
   const f = fixture(t); delete f.context.input; let validations = 0;

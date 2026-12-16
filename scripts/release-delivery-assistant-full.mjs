@@ -5,6 +5,7 @@ import {isDeepStrictEqual as equal} from 'node:util';
 import {readEvidenceFile,sha256} from './release-plan.mjs';
 import {releaseTransportSchema,releaseInstallSpecSchema,runInstallTransport} from './release-adapters.mjs';
 import {assistantAcceptanceInput} from './release-delivery-assistant.mjs';
+import {sessionWindow} from './release-first-session-policy.mjs';
 const need=(v,r)=>{if(!v)throw Error(r);};
 const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
 const encoded=v=>Buffer.from(canonical(v)+'\n');
@@ -47,7 +48,7 @@ export function fullAssistantBinding(context,startupReview,hostConfig){
  need(identity.readOnly===true&&identity.savedReplyAccepted===false&&identity.browserUiVerified===false&&equal(identity.health,input.installedHealth),'actual-full-identity-observation-required');
  need(identity.operationId===descriptor.operation.id&&request.operation.operationId===descriptor.operation.id&&identity.candidateId===request.operation.candidateId&&identity.jobId===request.jobId&&identity.jobId===prior.installation.jobId&&identity.idempotencyKey===request.operation.idempotencyKey&&identity.idempotencyKey===prior.installation.idempotencyKey&&prior.installation.coordinatorOperationId===descriptor.operation.id,'original-full-installation-identity-changed');
  need(equal(request.runtime,{startupReview,hostConfig}),'original-full-runtime-evidence-changed');
- return {format:1,operationId:descriptor.operation.id,parentKey:intent.key,inputSha256:intent.inputSha256,input,deadlineAtMs:parent.createdAtMs+300000,fullRequest:request,fullIdentity:identity,runtime:request.runtime,implementationSha256:fullAssistantTransportIdentity()};
+ return {format:1,operationId:descriptor.operation.id,parentKey:intent.key,inputSha256:intent.inputSha256,input,deadlineAtMs:sessionWindow(journal,descriptor.operation.id,parent).deadlineAtMs,fullRequest:request,fullIdentity:identity,runtime:request.runtime,implementationSha256:fullAssistantTransportIdentity()};
 }
 export function createFullAssistantHostTransport({transport,startupReview,hostConfig,storeReceipt,run=runInstallTransport}){
  const contexts=new Map();
@@ -62,7 +63,11 @@ export function createFullAssistantHostTransport({transport,startupReview,hostCo
   const raw=await run(target,program({mode,binding,common}),{captureDiagnostics:true});let value;try{value=JSON.parse(raw.stdout);}catch{}
   if(raw.uncertain||raw.exitCode!==0||value?.ok!==true||!Object.hasOwn(value,'value')){
    const diagnostic={format:1,kind:'private-full-assistant-transport-failure',operationId:binding.operationId,parentKey:binding.parentKey,mode,transport:{uncertain:raw.uncertain===true,exitCode:raw.exitCode??null,stdout:String(raw.stdout??'').slice(0,131072),stderr:String(raw.stderr??'').slice(0,131072)}};
-   const receipt=storeReceipt(context.journal,context.intent.key,`assistant-full-failure-${sha256(encoded(diagnostic))}.json`,encoded(diagnostic));const e=Error('assistant-original-host-response-unavailable');e.privateDiagnostic=receipt;if(typeof value?.code==='string')e.code=value.code;if(Number.isInteger(value?.status))e.status=value.status;throw e;
+   const receipt=storeReceipt(context.journal,context.intent.key,`assistant-full-failure-${sha256(encoded(diagnostic))}.json`,encoded(diagnostic));const e=Error('assistant-original-host-response-unavailable');e.privateDiagnostic=receipt;if(typeof value?.code==='string')e.code=value.code;if(Number.isInteger(value?.status))e.status=value.status;
+   // Only a missing reply to a read on an interrupted transport is transient.
+   // A structured refusal or invalid payload is never classified this way.
+   e.readyReadLost=mode==='ready'&&!raw.stdout&&!raw.diagnosticsTruncated&&(raw.uncertain===true||raw.exitCode===255);
+   throw e;
   }
   return value.value;
  };

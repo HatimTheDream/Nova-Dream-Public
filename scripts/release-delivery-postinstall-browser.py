@@ -52,10 +52,51 @@ def inventory(profile,owner):
         finally:os.close(fd)
     walk(profile,'');need(meta(profile.lstat())==meta(root),'postinstall-profile-root-changed')
     return {'path':str(profile),'inventorySha256':sha(enc(rows)),'logicalBytes':logical,'allocatedBytes':allocated,'entryCount':len(rows),'rows':rows}
+def verify_idle_profile(profile, uid, worker):
+    # Compare device/inode numbers only. Never return names or unrelated data.
+    need(type(worker) is int and worker > 1 and not P('/proc', str(worker)).exists(),
+         'postinstall-old-worker-still-present')
+    before = inventory(profile, uid)
+    root = profile.lstat()
+    ids = {(root.st_dev, root.st_ino)}
+    ids.update(tuple(row['metadata'][:2]) for row in before['rows'] if row['kind'] != 'singleton-link')
+    for proc in P('/proc').iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            refs = [proc / 'cwd', proc / 'root', proc / 'exe', *(proc / 'fd').iterdir()]
+            for ref in refs:
+                try:
+                    info = ref.stat()
+                    need((info.st_dev, info.st_ino) not in ids, 'postinstall-profile-referenced')
+                except (FileNotFoundError, ProcessLookupError):
+                    pass
+            with (proc / 'maps').open('rb') as mappings:
+                for line in mappings:
+                    cols = line.split(None, 5)
+                    if len(cols) < 5 or cols[4] == b'0':
+                        continue
+                    major, minor = (int(v, 16) for v in cols[3].split(b':'))
+                    need((os.makedev(major, minor), int(cols[4])) not in ids,
+                         'postinstall-profile-mapped')
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+    need(inventory(profile, uid) == before and meta(profile.lstat()) == meta(root),
+         'postinstall-profile-changed-while-checking-references')
+    return before
+
+
 def old_status(data):
     helper=base64.b64decode(data['legacyHelper']['base64']);need(sha(helper)==data['legacyHelper']['sha256'],'postinstall-status-source-changed');ns={'__name__':'postinstall_original_status'};exec(compile(helper,'frozen-browser-status','exec'),ns)
     def existing(p,uid,gid,mode):
         s=p.lstat();need(stat.S_ISDIR(s.st_mode) and not stat.S_ISLNK(s.st_mode) and s.st_uid==uid and s.st_gid==gid and stat.S_IMODE(s.st_mode)==mode,'postinstall-original-directory-changed')
+        if data.get('expiredOriginal', {}).get('unstartedFirstSession') is True:
+            for name in ('accept-request.json', 'acceptance.json', 'close-request.json', 'cleanup.json'):
+                try:
+                    (p / name).lstat()
+                except FileNotFoundError:
+                    continue
+                raise RuntimeError('first-session-original-disposition-present')
     ns['directory']=existing
     def deny(*args,**kwargs):raise RuntimeError('postinstall-status-write-forbidden')
     ns['exact']=deny;status=ns['main'](data['legacy'])
@@ -173,12 +214,17 @@ def unit_status(unit):
             except (FileNotFoundError,ProcessLookupError):pass
     return {'unitState':result.stdout,'ownedPids':owned}
 def plan(data):
-    old_status(data)
+    original_status=old_status(data)
     binding=data['legacy']['original']['binding']
     original_session=binding.get('sessionId',binding['operationId'])
     need(original_session!=binding['operationId'] or ('sessionId' not in binding and 'expiredOriginal' in data),'postinstall-original-session-changed')
     options=binding['options'];who=pwd.getpwnam(options['user']);profile=P(options['directoryRoot'])/original_session/'profile'
-    info=inventory(profile,who.pw_uid);liveState=live(data);v=os.statvfs(profile);free=v.f_bavail*v.f_frsize
+    if data.get('expiredOriginal',{}).get('unstartedFirstSession') is True:
+        info=verify_idle_profile(profile,who.pw_uid,original_status['files']['worker-identity']['pid'])
+        need(info['inventorySha256']==data['expiredOriginal']['profileSha256'],'postinstall-first-session-profile-changed')
+    else:
+        info=inventory(profile,who.pw_uid)
+    liveState=live(data);v=os.statvfs(profile);free=v.f_bavail*v.f_frsize
     for ref,limit in ((options['node'],134217728),(options['executable'],536870912)):verified(ref,limit)
     closure=base64.b64decode(data['legacy']['closure']);need(sha(closure)==options['playwright']['sha256'],'postinstall-playwright-closure-changed');manifest=json.loads(closure)
     need(manifest['format']==1 and 10<len(manifest['files'])<5000 and any(r['path']==manifest['entry'] for r in manifest['files']),'postinstall-playwright-closure-invalid')

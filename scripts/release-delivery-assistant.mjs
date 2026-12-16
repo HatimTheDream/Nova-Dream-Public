@@ -3,6 +3,7 @@
  * Create/draft POST continuation is explicitly effect-capable and idempotent.
  * A dispatched submit is observed only, even if no response was received. */
 import { isDeepStrictEqual } from 'node:util';
+import { sessionWindow, sessionTimes } from './release-first-session-policy.mjs';
 import { readEvidenceFile, sha256 } from './release-plan.mjs';
 import {existingAssistantReplySchema,existingReplyOriginal,existingReplyOutput} from './release-delivery-existing-reply.mjs';
 
@@ -140,7 +141,7 @@ export function createAssistantAcceptanceAdapter({ transport = null, storeReceip
       && isDeepStrictEqual(p.input, expected(context)), 'assistant-parent-intent-changed');
     need(Number.isSafeInteger(p.createdAtMs), 'assistant-original-clock-required'); return p;
   };
-  const deadline = context => parent(context).createdAtMs + 300000;
+  const deadline = context => sessionWindow(context.journal,context.descriptor.operation.id,parent(context)).deadlineAtMs;
   const within = context => need(clock() >= parent(context).createdAtMs && clock() < deadline(context), 'assistant-original-deadline-exhausted');
   const record = (context, row, state, reason, output = null) => {
     const receipt = output ? storeReceipt(context.journal, row.key, `assistant-${sha256(canonical(output))}.json`, Buffer.from(canonical(output) + '\n')) : null;
@@ -292,7 +293,8 @@ export function createAssistantAcceptanceAdapter({ transport = null, storeReceip
     const proof = verifySavedAssistantReply(accepted.evidence, { input, session: prior.session, conversation: prior.create.conversation,
       submission: prior.submit.requestBody, expectedReply, originalOperationId: prior.submit.operationId });
     const output = { format: 1, kind: 'nova-delivery-saved-assistant-reply', operationId: context.descriptor.operation.id,
-      key: context.intent.key, inputSha256: context.intent.inputSha256, originalDeadlineAtMs: deadline(context), ...proof };
+      key: context.intent.key, inputSha256: context.intent.inputSha256,
+      ...sessionTimes(context.journal,context.descriptor.operation.id,parent(context)), ...proof };
     const receipt = storeReceipt(context.journal, context.intent.key, 'assistant-acceptance.json', Buffer.from(canonical(output) + '\n'));
     return result('completed', 'assistant-saved-reply-accepted', context, output, receipt);
   };

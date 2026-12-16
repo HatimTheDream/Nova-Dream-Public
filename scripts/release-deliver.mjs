@@ -233,11 +233,17 @@ export async function deliveryMain(args) {
     return previewDelivery(args[1], { private: args[2], public: args[3] });
   }
   const [mode, directory, value, extra] = args;
-  need(['start', 'resume', 'status', 'checkpoint', 'reconcile-failure','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-bundle-prewrite','plan-browser-recovery','reconcile-browser-recovery'].includes(mode) && (['checkpoint','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-bundle-prewrite','plan-browser-recovery','reconcile-browser-recovery'].includes(mode) ? args.length === 4 : args.length === 3), 'invalid-delivery-command');
-  const journal = new ReleaseJournal(directory, { create: mode === 'start', readOnly: mode === 'status' || mode === 'plan-bundle-prewrite' || mode === 'plan-publication-continuation' || mode === 'plan-browser-recovery' });
+  need(['start', 'resume', 'status', 'checkpoint', 'reconcile-failure','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-bundle-prewrite','plan-browser-recovery','reconcile-browser-recovery','plan-first-session','reconcile-first-session'].includes(mode) && (['checkpoint','reconcile-capability','reconcile-prepackage','reconcile-publication','plan-publication-continuation','plan-bundle-prewrite','plan-browser-recovery','reconcile-browser-recovery','plan-first-session','reconcile-first-session'].includes(mode) ? args.length === 4 : args.length === 3), 'invalid-delivery-command');
+  const journal = new ReleaseJournal(directory, { create: mode === 'start', readOnly: mode === 'status' || mode === 'plan-bundle-prewrite' || mode === 'plan-publication-continuation' || mode === 'plan-browser-recovery' || mode === 'plan-first-session' });
   try {
     if (mode === 'status') return journal.deliveryStatus(value);
     if (mode === 'plan-bundle-prewrite') { const path=resolve(extra),bytes=readReleaseInputFile(path); return await planBundlePrewrite(journal,value,{path,sha256:sha256(bytes)}); }
+    if (['plan-first-session','reconcile-first-session'].includes(mode)){
+      const {reconcileFirstSession}=await import('./release-delivery-first-session.mjs');
+      const path=resolve(extra),bytes=readReleaseInputFile(path);
+      return await reconcileFirstSession(journal,value,{path,sha256:sha256(bytes)},
+        {planOnly:mode==='plan-first-session',permit:storage.firstSessionPermit});
+    }
     if (['plan-browser-recovery','reconcile-browser-recovery'].includes(mode)) { const path=resolve(extra),bytes=readReleaseInputFile(path);return await reconcilePostinstallBrowser(journal,value,{path,sha256:sha256(bytes)},{planOnly:mode==='plan-browser-recovery'}); }
     if (mode === 'checkpoint') return journal.checkpointDelivery(value, JSON.parse(readReleaseInputFile(resolve(extra))));
     if (mode === 'reconcile-capability') { const path=resolve(extra),bytes=readReleaseInputFile(path); return await reconcileCapabilityGap(journal,value,{path,sha256:sha256(bytes)}); }
@@ -263,6 +269,7 @@ export async function deliveryMain(args) {
   } finally { journal.close(); }
 }
 export function deliveryExitCode(mode, result) {
+  if(mode==='reconcile-first-session')return (result.release??result).firstSessionAccepted===true?0:2;
   return ['start', 'resume','reconcile-browser-recovery'].includes(mode) && !result.complete ? 2 : 0;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

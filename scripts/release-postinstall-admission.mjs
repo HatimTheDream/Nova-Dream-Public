@@ -15,6 +15,13 @@ export function verifyPostinstallAdmission(request,plan,snapshot,operator,now){
  const review=json(admission.review),intent=json(admission.intent);
  need(review.kind==='nova-postinstall-browser-plan-review'&&review.status==='passed'&&review.independentReview===true&&same(review.plan,admission.plan)
   &&review.operationId===request.operationId&&review.operatorAdapterIdentity===operator.adapterIdentity,'postinstall-independent-plan-review-required');
+ if(request.firstSession)need(plan.operationId===request.operationId&&same(review.readiness,plan.browserReadiness)
+   &&review.originalTransitionCoverage==='unverified'&&review.eventHighWaterMark===snapshot.eventHighWaterMark
+   &&review.historySha256===snapshot.historySha256&&same(review.firstSession,request.firstSession)
+   &&Number.isSafeInteger(review.reviewedAtMs)&&review.reviewedAtMs>=plan.plannedAtMs
+   &&review.reviewedAtMs<=intent.issuedAtMs&&intent.installationPermitted===false
+   &&intent.assistantDispatchPermitted===false&&intent.mailActivityPolicy==='blocked',
+   'postinstall-first-session-review-required');
  need(intent.kind==='nova-postinstall-browser-execution-intent'&&intent.operationId===request.operationId&&same(intent.plan,admission.plan)&&same(intent.review,admission.review)
   &&intent.sessionId===request.sessionId&&intent.browserOnly===true&&intent.automaticReplayPermitted===false&&Number.isSafeInteger(intent.issuedAtMs)&&intent.issuedAtMs>=plan.plannedAtMs
   &&intent.issuedAtMs<=now&&Number.isSafeInteger(intent.expiresAtMs)&&now<intent.expiresAtMs&&intent.expiresAtMs-intent.issuedAtMs<=900000,'postinstall-finite-execution-intent-required');

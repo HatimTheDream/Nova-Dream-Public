@@ -178,6 +178,15 @@ export function requirePrewriteOwner(launcherRef,sessionRef) {
   need(process.platform==='win32' && process.ppid===launcher.worker.pid,'bundle-prewrite-live-runner-required');
   const dir=resolve(session.observationIntent.path,'..');
   absent(join(dir,'exit.json'));absent(join(dir,'default-child-result.json'));
+  requireLiveRunnerPair(launcher);
+}
+
+// Both guarded consumers operate under the original verified Windows waiter.
+// Only numeric process IDs can reach the fixed inspection command.
+export function requireLiveRunnerPair(launcher) {
+  need(process.platform==='win32'&&process.ppid===launcher.worker.pid&&launcher.worker.parentPid===launcher.owner.pid
+    &&[launcher.owner,launcher.worker].every(p=>Number.isSafeInteger(p.pid)&&p.pid>0
+      &&hash.safeParse(p.commandLineSha256).success),'reviewed-live-runner-required');
   const script="$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$h=[Security.Cryptography.SHA256]::Create();"+
     "$rows=foreach($p in Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId="+launcher.worker.pid+" OR ProcessId="+launcher.owner.pid+"'){"+
     "@{pid=[int]$p.ProcessId;parentPid=[int]$p.ParentProcessId;created=$p.CreationDate;executable=$p.ExecutablePath;"+
