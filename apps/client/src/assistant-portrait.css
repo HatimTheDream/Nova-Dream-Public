@@ -1,0 +1,9 @@
+.nova-assistant-mark { display: inline-grid; place-items: center; flex: none; aspect-ratio: 1; }
+.nova-assistant-mark > .square-lynx {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit;
+  background: transparent;
+}
+.device-voice .voice-indicator .nova-assistant-mark { width: 38px; border-radius: 28%; }
+.identity-user .transcript-identity-avatar:has(.square-lynx) { border: none; background: transparent; }

@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isConversationVisibilityChange, type Conversation, type ConversationChanges } from '../../../packages/domain/assistant';
 import { Archive, ArrowLeft, Copy, ContentIcon, Pin, Folder, Trash2, ArrowRight } from './icons';
 
-export function ConversationQuickActions({ conversation, blocked, visibilityBlocked, edit, copyMessages, close, projects, openProjects, children }: { conversation: Conversation; blocked: boolean; visibilityBlocked: (hiding: boolean) => boolean; edit: (changes: ConversationChanges) => Promise<unknown>; copyMessages?: () => Promise<void>; close: () => void; projects: Snapshot['projects']; openProjects?: () => void; children?: ReactNode }) {
+export function ConversationQuickActions({ conversation, askDelete, blocked, visibilityBlocked, edit, copyMessages, close, projects, openProjects, children }: { conversation: Conversation; askDelete: (chat: Conversation) => void; blocked: boolean; visibilityBlocked: (hiding: boolean) => boolean; edit: (changes: ConversationChanges) => Promise<unknown>; copyMessages?: () => Promise<void>; close: () => void; projects: Snapshot['projects']; openProjects?: () => void; children?: ReactNode }) {
   const [copyPicker, setCopyPicker] = useState(false);
   const chat = assistantSpace(conversation) === 'chat';
   const [renaming, setRenaming] = useState(false), [name, setName] = useState(conversation.title), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
@@ -23,6 +23,6 @@ export function ConversationQuickActions({ conversation, blocked, visibilityBloc
     {children}
     {children && <hr/>}
     <button disabled={busy || visibilityBlocked(!conversation.deleted && !conversation.archived)} onClick={() => void save(conversation.deleted ? { deleted: false } : { archived: !conversation.archived })}><Archive size={17}/>{conversation.deleted || conversation.archived ? 'Restore chat' : 'Archive'}</button>
-    {chat && !conversation.deleted && <button className="chat-delete-action" disabled={busy || visibilityBlocked(true)} onClick={() => void save({ deleted: true })}><Trash2 size={17}/>Delete chat</button>}
+    {chat && !conversation.deleted && <button className="chat-delete-action" disabled={busy || visibilityBlocked(true)} aria-haspopup="dialog" onClick={() => { close(); askDelete(conversation); }}><Trash2 size={17}/>Delete chat</button>}
   </>}{notice && <p className="metadata" role="status">{notice}</p>}</div>;
 }

@@ -26,7 +26,7 @@ import { reminderItems, type WorkspaceReminder } from './reminder-items';
 import { matchingReminderReturn, preparedReminderReturnMatches, readReminderView, reminderSourceNotice, reminderViewKey, retainReminderReturn, type PreparedReminderReturn, type ReminderActionController, type ReminderReturn } from './reminder-workspace';
 import { keepCalendarTarget } from './calendar-target';
 import { calendarWindowIdentity } from './calendar-window';
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { lazy } from './preload-lazy';
 import { visited, warmFrequentView } from './workspace-warmup';
 import { prepareInitialViews } from './prepared-views';
@@ -57,8 +57,9 @@ const SettingsPage = lazy(() => import('./SettingsPage').then(module => ({ defau
 const GeneralSettings = lazy(() => import('./GeneralSettings').then(module => ({ default: module.GeneralSettings })));
 const PhonePairingScreen = lazy(() => import('./Phone').then(module => ({ default: module.PhonePairingScreen })));
 import { VoiceController } from './voice-controller';
-import { VoicePanel } from './VoicePanel';
+const VoicePanel = lazy(() => import('./VoicePanel').then(module => ({ default: module.VoicePanel })));
 import { useAssistant } from './useAssistant';
+import { AssistantPeople, assistantLead, mainChatTarget } from './assistant-people';
 const Tasks = lazy(() => import('./Tasks').then(module => ({ default: module.Tasks })));
 const Reminders = lazy(() => import('./Reminders').then(module => ({ default: module.Reminders })));
 import { useReminders } from './useReminders';
@@ -194,9 +195,11 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
   const [directNavigation] = useState(() => new DirectChatNavigation(directChatStorage, `e3:direct-chat-view:${snapshot.epoch}:${snapshot.deviceId}:${retainedWindowId}`, directScope));
   const [directTarget, setDirectTarget] = useState<DirectChatTarget | undefined>(() => directNavigation.value);
   const [directError, setDirectError] = useState(directNavigation.error);
+  const [leadRequest, setLeadRequest] = useState<string>();
   const directCurrent = useRef({ snapshot, route, selectedId: assistant.selectedId, space: assistant.space }); directCurrent.current = { snapshot, route, selectedId: assistant.selectedId, space: assistant.space };
   const directFocus = useRef<HTMLElement | null>(null);
   const [voice] = useState(() => new VoiceController(snapshot.deviceId));
+  const hasCall = useSyncExternalStore(voice.subscribe, () => voice.getSnapshot().phase !== 'idle', () => false);
   useEffect(() => { const release = () => voice.dispose(); window.addEventListener('pagehide', release); return () => { window.removeEventListener('pagehide', release); release(); }; }, [voice]);
   const connectionOrigin = setupJourney?.origin;
   const [settingsDraft, setSettingsDraft] = useState<SettingsDraftSummary>();
@@ -300,6 +303,22 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
     if (directCurrent.current.route !== origin) return false;
     const agent = directCurrent.current.snapshot.records?.agent.find(row => row.id === agentId && row.revision === revision && !row.value.archived);
     if (!agent || !canOpen('assistant', () => openAgentChat(agentId, revision, origin))) return false;
+    if (assistantLead(directCurrent.current.snapshot)?.id === agentId) {
+      const previous = directNavigation.value;
+      const selected = mainChatTarget(assistant.conversations, assistant.selectedId, previous?.previousSelection.id);
+      if (previous) {
+        const view = directNavigation.prepare(undefined, retainDirect, previous.token);
+        if (!view || !assistant.selectRetained(selected, 'chat', view)) {
+          setDirectError(directNavigation.error || 'Keep the current draft before opening your Assistant.');
+          return false;
+        }
+      } else if (!retainDirect() || !assistant.select(selected, 'chat')) return false;
+      setDirectError(''); setDirectTarget(undefined); setSourceRequest(null); setPreviewRequest(null);
+      setSearchQuery(undefined); setSearchPreview(undefined);
+      setLeadRequest(crypto.randomUUID());
+      applyRoute('assistant');
+      return true;
+    }
     const target: DirectChatTarget = { format: 1, scope: directScope, recipient: { agentId, agentRevision: revision }, token: crypto.randomUUID(), origin,
       previousSelection: { space: directCurrent.current.space, id: directCurrent.current.selectedId } };
     if (!directNavigation.set(target, retainDirect)) { setDirectError(directNavigation.error); return false; }
@@ -621,6 +640,7 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
     <NavigationRail modules={modules} nav={nav} current={searchVisible ? null : route}
       visible={navigationVisible} close={closeNavigation} open={openDestination}
       menu={navMenu} setMenu={setNavMenu} updateAvailable={!!snapshot.softwareUpdate}/>
+    <AssistantPeople.Provider value={snapshot}>
     <TeamChartNavigation.Provider value={{ ...chartNavigation, addProjectTask: projectId => { if (mayLeaveAssistantDraft()) newTask({ projectId }); }, openTask: item => { if (mayLeaveAssistantDraft()) editTask(item); }, evidence: { memory: assistant.memory, conversations: assistant.conversations, operations: assistant.operations } }}>
     <LibraryWorkRoutes.Provider value={{ openWork: openLibraryAssignment, openDraft: openLibraryAssignment, openLibrary: returnToWorkLibrary }}><div className="workspace" id="nova-workspace" role="region" aria-label={title} tabIndex={-1} data-route={searchVisible ? 'search' : route}>
       {!searchVisible && search.view?.open && !taskWorkspace.state?.active && <div className="global-search-return"><span>Search is kept</span><button onClick={() => returnSearch(searchReturn(search.view!))}>Back To Search</button></div>}
@@ -641,7 +661,7 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
           }}>Back to Chat</button>
         </div>}
       {route === 'assistant' && directTarget && !directTarget.conversationId && <Suspense fallback={<ModuleLoading module="Assistant"/>}><DirectAgentChooser key={directTarget.token} target={directTarget} snapshot={snapshot} controller={assistant} current={() => exactDirect(directTarget.token)} open={conversation => openDirect(conversation.id, directTarget.token)} close={() => { closeDirect(directTarget.token); }}/></Suspense>}
-      {renderRoute('assistant') && <div className="global-search-origin" hidden={searchVisible || route !== 'assistant'} inert={searchVisible || route !== 'assistant'} onFocusCapture={event => { const node = event.target; if (node instanceof HTMLElement && ['TEXTAREA', 'INPUT'].includes(node.tagName)) setupWritingFocus.current = node; }}><Suspense fallback={<ModuleLoading module="Assistant"/>}>{searchPreview?.standalone ? <main className="page-scroll search-saved-draft" aria-label="Saved Assistant Draft">{savedSearchDraft ? <SavedDraftArticle draft={savedSearchDraft}/> : <Empty title="This saved draft changed or is unavailable.">Its exact Search reference is kept.</Empty>}<p className="metadata">This is the host-saved original. Opening the Assistant workspace keeps its current conversation and draft separately.</p><button onClick={() => { if (retainSearchOwners()) setSearchPreview(undefined); }}>Open Assistant Workspace</button></main> : <Assistant taskSource={chatTask} taskInsertion={taskInsertion} setTaskInsertion={setTaskInsertion} taskLinkError={setDirectError} claimTask={source => {
+      {renderRoute('assistant') && <div className="global-search-origin" hidden={searchVisible || route !== 'assistant'} inert={searchVisible || route !== 'assistant'} onFocusCapture={event => { const node = event.target; if (node instanceof HTMLElement && ['TEXTAREA', 'INPUT'].includes(node.tagName)) setupWritingFocus.current = node; }}><Suspense fallback={<ModuleLoading module="Assistant"/>}>{searchPreview?.standalone ? <main className="page-scroll search-saved-draft" aria-label="Saved Assistant Draft">{savedSearchDraft ? <SavedDraftArticle draft={savedSearchDraft}/> : <Empty title="This saved draft changed or is unavailable.">Its exact Search reference is kept.</Empty>}<p className="metadata">This is the host-saved original. Opening the Assistant workspace keeps its current conversation and draft separately.</p><button onClick={() => { if (retainSearchOwners()) setSearchPreview(undefined); }}>Open Assistant Workspace</button></main> : <Assistant leadRequest={leadRequest} handledLead={token => setLeadRequest(value => value === token ? undefined : value)} taskSource={chatTask} taskInsertion={taskInsertion} setTaskInsertion={setTaskInsertion} taskLinkError={setDirectError} claimTask={source => {
           if (arrivingTask.current !== source) return false;
           arrivingTask.current = undefined;
           return true;
@@ -652,10 +672,14 @@ export function Workspace({ snapshot, online, error, refresh, reconnect, access,
       {renderRoute('tasks') && <div className="global-search-origin" hidden={searchVisible || route !== 'tasks'}><Suspense fallback={<ModuleLoading module="Tasks"/>}><Tasks askNova={askNova} openCalendar={() => open('calendar')} routineTarget={routineTarget} clearRoutineTarget={() => setRoutineTarget(null)} snapshot={snapshot} newTask={newTask} editTask={editTask} changeStatus={changeTaskStatus} actions={taskActions} refresh={refresh}/></Suspense></div>}
       {renderRoute('settings') && <div className="global-search-origin" hidden={searchVisible || route !== 'settings'}><Suspense fallback={<ModuleLoading module="Settings"/>}><SettingsPage key={`${snapshot.epoch}:${snapshot.deviceId}`} appIcon={appIcon} selected={settingsTab} select={selectSettings} draft={settingsDraft} catalog={assistant} snapshot={snapshot} online={online} access={access} openAssistant={() => { if (connectionOrigin === 'assistant') returnFromSettings(); else open('assistant'); }} returnTo={connectionOrigin ? { label: modules[connectionOrigin].label, open: returnFromSettings } : undefined} general={<>{layout.pending && <div className="notice warning" role="status"><span>The original layout save is awaiting confirmation.</span><button disabled={layout.saving} onClick={() => void layout.flush()}>Reconcile Save</button></div>}<GeneralSettings reveal={() => setSettingsTab('general')} onDraftState={setSettingsDraft} currentLayout={currentLayout} appIcon={appIcon} snapshot={snapshot} online={online} pending={layout.saving || !!layout.pending} status={layout.status} error={layout.conflict?.message} saveShared={saveGeneralSettings} resetNavigation={() => { setUndoLayout(captureLayoutReset(currentLayout, 'navigation')); layout.change(value => ({ ...value, nav: [...moduleIds] })); }} hasUndoReset={!!undoLayout} undoReset={() => { if (!undoLayout) return; layout.change(value => undoLayoutReset(value, undoLayout)); setUndoLayout(null); }}/></>}/></Suspense></div>}
       {(['contacts', 'content', 'agents', 'profile'] as const).map(page => renderRoute(page) && <div key={page} className="global-search-origin" hidden={searchVisible || route !== page}><RenderingFallback fallback={<main className="page-scroll"><Empty title="This module could not load" action={<button onClick={() => location.reload()}>Reload workspace</button>}>Your saved records and kept writing remain available.</Empty></main>}><Suspense fallback={<ModuleLoading module={modules[page].label}/>}>{page === 'contacts' ? <Contacts openSettings={() => openSettings('accounts', 'contacts')} key={`${snapshot.epoch}:${snapshot.deviceId}`} snapshot={snapshot} refresh={refresh} editTask={editTask} target={recordTarget} openEmail={openEmail} openCalendar={() => open('calendar')}/> : <RecordsPage announced={taskCredit.announced} openAgentChat={(id, revision) => openAgentChat(id, revision)} openAssistantSettings={() => openSettings('assistant', page)} openWork={id=>{assistant.select(id,'work');open('assistant');}} openEmail={openEmail} outputs={assistant.outputs} openContent={openContent} openSource={openContentSource} page={page} snapshot={snapshot} refresh={refresh} editTask={editTask} target={recordTarget}/>}</Suspense></RenderingFallback></div>)}
-      {!searchVisible && route !== 'assistant' && <VoicePanel conversations={assistant.conversations} epoch={snapshot.epoch} appIcon={appIcon} floating controller={voice} openConversation={id => assistant.select(id) && open('assistant')}/> }
+      {hasCall && !searchVisible && route !== 'assistant' &&
+      <Suspense fallback={<button className="voice-floating" onClick={() => void voice.end()}>End Voice Call</button>}>
+        <VoicePanel conversations={assistant.conversations} epoch={snapshot.epoch} appIcon={appIcon} floating controller={voice} openConversation={id => assistant.select(id) && open('assistant')}/>
+      </Suspense>}
       {searchVisible && <SearchWorkspace search={search} snapshot={snapshot} open={target => openSearchTarget(target, search.view!.token)} close={() => closeSearch(search.view!.token)} queryIn={destination => queryFromSearch(destination, search.view!.token)}/>}
     </div></LibraryWorkRoutes.Provider>
     </TeamChartNavigation.Provider>
+    </AssistantPeople.Provider>
     <BottomNavigation reorder={dock} items={destinations} route={searchVisible ? null : route}
       open={openDestination} updateAvailable={!!snapshot.softwareUpdate} returnToWideNavigation={focusNavigation}/>
     <span className="sr-only" role="status">{nav.announcement}</span>

@@ -7,7 +7,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Parser } from 'htmlparser2';
 import type { AppIconChoice } from '../packages/domain/contracts';
 import type { VoiceController, VoiceView } from '../apps/client/src/voice-controller';
-import { appIconAssets } from '../apps/client/src/app-icon';
 
 const reactUrl = pathToFileURL(createRequire(import.meta.url).resolve('react')).href;
 const hooks = registerHooks({
@@ -16,6 +15,7 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
   load(url, context, next) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
     if (url === 'nova-test:voice-panel-react') return { format: 'module', shortCircuit: true, source: `
       export * from ${JSON.stringify(reactUrl)};
       import React from ${JSON.stringify(reactUrl)};
@@ -43,21 +43,21 @@ function renderPanel(appIcon: AppIconChoice, patch: Partial<VoiceView>, floating
   }).end(markup);
   const withClass = (className: string) => elements.find(element => element.attributes.class?.split(' ').includes(className));
   return {
-    elements, images: elements.filter(element => element.name === 'img'),
+    elements, portrait: withClass('voice-assistant-mark'), art: withClass('square-lynx-art'),
     summary: withClass('voice-summary'), pulse: withClass('voice-connection-pulse'), listeningCue: withClass('voice-listening-cue'),
     status: elements.find(element => element.attributes.role === 'status'),
     button: (label: string) => elements.find(element => element.name === 'button' && element.attributes['aria-label'] === label),
   };
 }
-const expressionSource = (choice: AppIconChoice, expression: 'listening' | 'speaking') => '/icons/nova-assistant-' + choice + '-' + expression + '-256-v1.webp';
+
 
 test('inline and floating voice use the selected artwork while the ready microphone waits for speech', () => {
   for (const choice of ['red', 'cream'] as const) for (const floating of [false, true]) {
     for (const listening of [false, true]) {
       const panel = renderPanel(choice, { listening }, floating);
-      assert.equal(panel.images[0].attributes.src, expressionSource(choice, 'listening'));
-      assert.equal(panel.images[0].attributes.width, '104');
-      assert.equal(panel.images[0].attributes.height, '104');
+      assert.equal(panel.portrait?.attributes['data-expression'], 'listening');
+      assert.ok(panel.art);
+      assert.equal(panel.elements.some(node => node.name === 'img'), false, 'the logo is separate from the voice character');
       assert.ok(panel.listeningCue, 'a ready microphone has a distinct listening cue even before detected speech');
       assert.equal(panel.status?.text, 'Listening');
       assert.equal(panel.pulse, undefined);
@@ -85,19 +85,19 @@ test('artwork reacts to the audible side of the call and rests outside listening
 test('processing and mute show rest, actual playback takes priority, and readiness restores listening', () => {
   for (const choice of ['red', 'cream'] as const) {
     const voice: Partial<VoiceView> = {};
-    const transition = (patch: Partial<VoiceView>, source: string, status: string) => {
+    const transition = (patch: Partial<VoiceView>, expression: 'idle' | 'listening' | 'speaking', status: string) => {
       Object.assign(voice, patch);
       const panel = renderPanel(choice, voice);
-      assert.equal(panel.images[0].attributes.src, source);
+      assert.equal(panel.portrait?.attributes['data-expression'], expression);
       assert.equal(panel.status?.text, status);
     };
-    transition({ processing: true }, appIconAssets(choice).brand, 'Thinking');
-    transition({ speaking: true }, expressionSource(choice, 'speaking'), 'Speaking');
-    transition({ muted: true }, expressionSource(choice, 'speaking'), 'Speaking');
-    transition({ speaking: false, processing: false, listening: true }, appIconAssets(choice).brand, 'Muted');
-    transition({ muted: false, listening: false }, expressionSource(choice, 'listening'), 'Listening');
-    transition({ processing: true }, appIconAssets(choice).brand, 'Thinking');
-    transition({ processing: false }, expressionSource(choice, 'listening'), 'Listening');
+    transition({ processing: true }, 'idle', 'Thinking');
+    transition({ speaking: true }, 'speaking', 'Speaking');
+    transition({ muted: true }, 'speaking', 'Speaking');
+    transition({ speaking: false, processing: false, listening: true }, 'idle', 'Muted');
+    transition({ muted: false, listening: false }, 'listening', 'Listening');
+    transition({ processing: true }, 'idle', 'Thinking');
+    transition({ processing: false }, 'listening', 'Listening');
   }
 });
 
@@ -105,7 +105,7 @@ test('connection stages replace stale activity artwork with a pulse and retain t
   for (const choice of ['red', 'cream'] as const) for (const floating of [false, true]) {
     for (const phase of ['permission', 'preparing', 'connecting'] as const) {
       const panel = renderPanel(choice, { phase, speaking: true, listening: true, processing: true, muted: true }, floating);
-      assert.equal(panel.images.length, 0);
+      assert.equal(panel.portrait, undefined);
       assert.ok(panel.pulse);
       assert.equal(panel.pulse.attributes['aria-hidden'], 'true');
       assert.equal(panel.status?.text, 'Connecting');
@@ -118,7 +118,7 @@ test('connection stages replace stale activity artwork with a pulse and retain t
 test('stopped calls use resting art and retain caption recovery without showing stale activity', () => {
   for (const phase of ['ending', 'ended', 'error'] as const) {
     const panel = renderPanel('cream', { phase, speaking: true, listening: true, processing: true });
-    assert.equal(panel.images[0].attributes.src, appIconAssets('cream').brand);
+    assert.equal(panel.portrait?.attributes['data-expression'], 'idle');
     assert.equal(panel.pulse, undefined);
     assert.equal(panel.status?.text, 'Audio is off');
     if (phase !== 'ending') {
@@ -137,7 +137,7 @@ test('the compact details control is art-only while call status and original con
   for (const floating of [false, true]) for (const phase of ['connected', 'connecting', 'ended'] as const) {
     const panel = renderPanel('red', { phase, attempt }, floating);
     assert.ok(panel.summary);
-    assert.equal(panel.summary.text, '', 'the tile has no visible state or conversation subtitle');
+    assert.equal(panel.summary.text.trim(), '', 'the tile has no visible state or conversation subtitle');
     assert.equal(panel.summary.children.length, 1, 'the tile contains artwork or the connection pulse only');
     assert.equal(panel.summary.attributes['aria-label'], 'Voice call details');
     assert.equal(panel.summary.attributes['aria-expanded'], 'false');

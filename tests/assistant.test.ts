@@ -10,6 +10,10 @@ import type { AssistantConnection, Conversation } from '../packages/domain/assis
 import type { AssistantTransport } from '../apps/service/gateway.js';
 import { Fault, Store } from '../apps/service/store.js';
 import { AssistantService } from '../apps/service/assistant.js';
+import { readTeamRoles, saveTeamRoles } from '../apps/service/team-roles.js';
+import { captureOrchestrator } from '../apps/service/assistant-orchestrator.js';
+import { blankRecord, type AgentDesign } from '../packages/domain/workspace-records.js';
+import { voiceCallContext } from '../apps/service/voice-sources.js';
 import { computerControlGuidance } from '../packages/domain/computer-control.js';
 import { workModeInstructions } from '../packages/domain/work-mode.js';
 import { canonical, emptyDraft } from '../packages/domain/contracts.js';
@@ -89,6 +93,132 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 const queueDraft = (f: Parameters<Parameters<typeof fixture>[0]>[0]) => f.service.enqueue(f.device, { requestId: randomUUID(), epoch: f.store.epoch, conversationId: f.conversation.id, conversationRevision: f.conversation.revision, draftId: `draft:${f.device}`, draftRevision: f.draftRevision, projectRevision: 1 });
+
+test('saved chat refreshes its current allowance for context without reusing foreign history', () => fixture(async f => {
+  const { gateway, service, conversation: c } = f;
+  gateway.messages = [{ id: 'remembered', role: 'assistant', content: 'An answer' }];
+  gateway.sessionInfo = { sessionId: c.nativeId, key: c.nativeKey, totalTokens: 40, contextTokens: 800, totalTokensFresh: true };
+  await service.historyForReading(c.id);
+  await tick();
+  const page = await service.historyForReading(c.id);
+  assert.ok(page.transcript);
+  assert.equal(page.contextUsage?.usedTokens, 40);
+  await tick();
+  gateway.sessionInfo.totalTokensFresh = false;
+  await service.historyForReading(c.id);
+  await tick();
+  assert.deepEqual((await service.historyForReading(c.id)).contextUsage, { contextTokens: 800 });
+  await tick();
+  gateway.replaceSession = true;
+  await service.historyForReading(c.id);
+  await tick();
+  const retained = await service.historyForReading(c.id);
+  assert.equal(retained.contextUsage, undefined);
+  assert.equal(retained.messages[0].text, 'An answer');
+}));
+
+test('opting out during asynchronous preparation keeps the message and sends no prior instructions', () => fixture(async f => {
+  const { store, service, device, gateway } = f;
+  const lead = store.mutate(device, { kind: 'agent', epoch: store.epoch, entityId: 'agent:' + randomUUID(), requestId: randomUUID(),
+    expectedRevision: 0, payload: { ...blankRecord('agent', 'UTC'), name: 'Arrow', position: 'Chief' } });
+  const input = { epoch: store.epoch, requestId: randomUUID(), expectedRevision: 0, useAsAssistant: true, matches: { nova: { id: lead.id, revision: 1 } } };
+  saveTeamRoles(store, device, input);
+  store.mutate(device, { kind: 'agent', epoch: store.epoch, entityId: lead.id, requestId: randomUUID(), expectedRevision: 1, payload: lead.value });
+  assert.equal(readTeamRoles(store).matches.nova?.revision, 2);
+  const waiting = deferred();
+  gateway.holdHistory = waiting.promise;
+  const body = submission(f), op = service.submit(device, body);
+  assert.equal(op.context.orchestrator?.name, 'Arrow');
+  await tick();
+  assert.ok(gateway.calls.some(call => call.method === 'chat.history'));
+  saveTeamRoles(store, device, { epoch: store.epoch, requestId: randomUUID(), expectedRevision: 2, matches: {} });
+  waiting.resolve();
+  await tick();
+  const after = service.submit(device, body);
+  assert.equal(after.id, op.id);
+  assert.equal(after.state, 'failed');
+  assert.match(after.error!, /chief of staff changed/);
+  assert.equal(after.input, 'Use the selected context.');
+  assert.equal(gateway.calls.filter(c => c.method === 'chat.send').length, 0);
+}));
+
+test('latest matching context usage survives ordinary history without stale or foreign counts', () => fixture(async f => {
+  const { id, nativeId, nativeKey } = f.conversation;
+  const info = { sessionId: nativeId, key: nativeKey, totalTokens: 123, totalTokensFresh: true, contextTokens: 1024 };
+  f.gateway.sessionInfo = info;
+  assert.deepEqual((await f.service.history(id)).contextUsage, { contextTokens: 1024, usedTokens: 123 });
+  for (const extra of [{ totalTokensFresh: false }, { totalTokens: -1 }, { totalTokens: 0.5 }, { totalTokens: '999' }]) {
+    f.gateway.sessionInfo = { ...info, ...extra };
+    assert.deepEqual((await f.service.history(id)).contextUsage, { contextTokens: 1024 });
+  }
+  for (const extra of [{ key: 'unrelated' }, { sessionId: randomUUID() }, { contextTokens: 0 }, { contextTokens: null }]) {
+    f.gateway.sessionInfo = { ...info, ...extra };
+    assert.equal((await f.service.history(id)).contextUsage, undefined);
+  }
+}));
+
+test('only an opted-in current chief guides ordinary chat and voice without inheriting privileges', () => fixture(async f => {
+  const { store, service, device, conversation } = f;
+  const save = (name: string, position: string) => store.mutate(device, {
+    requestId: randomUUID(), kind: 'agent', epoch: store.epoch, entityId: 'agent:' + randomUUID(), expectedRevision: 0,
+    payload: { ...blankRecord('agent', 'UTC'), name, position, instructions: 'Guide ' + name, knowledge: 'Private notes', access: { inbox: 'edit' } },
+  });
+  const lead = save('Sol', 'Chief'), peer = save('River', 'Planner');
+  const matches = { nova: { id: lead.id, revision: 1 }, planner: { id: peer.id, revision: 1 } };
+  const input = { epoch: store.epoch, expectedRevision: 0, matches, requestId: randomUUID() };
+  saveTeamRoles(store, device, input);
+  const voice = () => service.captureVoiceTarget(conversation.id, conversation.revision, 1);
+  assert.equal(voice().orchestrator, undefined);
+  assert.throws(() => saveTeamRoles(store, device, { ...input, expectedRevision: 1, requestId: randomUUID(), matches: {}, useAsAssistant: true }));
+  saveTeamRoles(store, device, { ...input, expectedRevision: 1, requestId: randomUUID(), useAsAssistant: true });
+  const first = voice();
+  assert.deepEqual(store.internalRead('workspace:team-roles'), { epoch: store.epoch, revision: 2, matches });
+  assert.equal(first.orchestrator?.agentId, lead.id);
+  assert.match(voiceCallContext(first, []), /Guide Sol/);
+  assert.doesNotMatch(voiceCallContext(first, []), /Guide River|Private notes|inbox/);
+  const queued = queueDraft(f);
+  assert.deepEqual(queued.context.orchestrator, first.orchestrator);
+  const portrait = store.mutate(device, { requestId: randomUUID(), kind: 'agent', epoch: store.epoch, entityId: lead.id,
+    expectedRevision: 1, payload: { ...(lead.value as AgentDesign), appearance: { color: 'lime' } } });
+  assert.equal(voice().orchestrator?.revision, 2);
+  assert.equal(readTeamRoles(store).revision, 3);
+  assert.deepEqual(readTeamRoles(store).matches.planner, matches.planner);
+  const op = service.runQueued(device, { requestId: randomUUID(), epoch: store.epoch, queueId: queued.id, expectedRevision: queued.revision });
+  await tick();
+  const sent = f.gateway.calls.filter(c => c.method === 'chat.send');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].params.sessionKey, conversation.nativeKey);
+  assert.match(sent[0].params.message, /Guide Sol/);
+  assert.match(sent[0].params.message, /River/);
+  assert.doesNotMatch(sent[0].params.message, /Private notes|Guide River/);
+  assert.equal(op.context.orchestrator?.revision, 1);
+  store.mutate(device, { requestId: randomUUID(), kind: 'agent', epoch: store.epoch, entityId: lead.id, expectedRevision: 2,
+    payload: { ...(portrait.value as AgentDesign), instructions: 'Edited instructions' } });
+  assert.equal(readTeamRoles(store).matches.nova?.revision, 2);
+  assert.equal(captureOrchestrator(store, conversation), undefined);
+  assert.equal(op.context.orchestrator?.guidance, first.orchestrator?.guidance);
+  // Simulate a previous application rewriting just the chart. Even keeping the
+  // same lead cannot carry approval onto an unreviewed team revision.
+  store.internalWrite('workspace:team-roles', { epoch: store.epoch, revision: 4, matches: readTeamRoles(store).matches });
+  assert.equal(readTeamRoles(store).useAsAssistant, undefined);
+}));
+
+test('changing an approved lead keeps the prior queue paused and team sessions isolated', () => fixture(async f => {
+  const { store, service, device, conversation } = f;
+  const lead = store.mutate(device, { kind: 'agent', epoch: store.epoch, entityId: 'agent:' + randomUUID(), requestId: randomUUID(),
+    expectedRevision: 0, payload: { ...blankRecord('agent', 'UTC'), name: 'Sky', position: 'Chief' } });
+  const input = { epoch: store.epoch, requestId: randomUUID(), expectedRevision: 0, useAsAssistant: true, matches: { nova: { id: lead.id, revision: 1 } } };
+  saveTeamRoles(store, device, input);
+  assert.ok(captureOrchestrator(store, conversation));
+  const isolated = { ...conversation, id: randomUUID() };
+  store.internalWrite('team:conversation:' + isolated.id, { teamId: randomUUID() });
+  assert.equal(captureOrchestrator(store, isolated), undefined);
+  const queued = queueDraft(f);
+  saveTeamRoles(store, device, { ...input, requestId: randomUUID(), expectedRevision: 1, useAsAssistant: undefined });
+  assert.throws(() => service.runQueued(device, { requestId: randomUUID(), epoch: store.epoch, queueId: queued.id, expectedRevision: 1 }), /chief of staff changed/);
+  assert.deepEqual(service.queue(), [queued]);
+  assert.equal(f.gateway.calls.filter(c => c.method === 'chat.send').length, 0);
+}));
 
 test('moving a Project to Deleted preserves queued context, voice targets, saved history and continued conversations', () => fixture(async f => {
   const queued = queueDraft(f), project = f.store.readEntity('project', f.projectId)!;

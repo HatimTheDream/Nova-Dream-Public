@@ -10,7 +10,7 @@ import { PinnedMessageList } from './PinnedMessages';
 import { Link2, MoreHorizontal, ViewList, PanelRight, Settings2, ArrowLeft, ArrowRight, Download, History, Pin, File, UserRound, Queue } from './icons';
 import { ConversationSummary, type ConversationSummaryProps } from './ConversationSummary';
 
-type Props = { openProjects?: () => void; connectionDetails?: () => void; blocked: boolean; visibilityBlocked: (hiding: boolean) => boolean; edit: (changes: ConversationChanges) => Promise<unknown>; copyMessages?: () => Promise<void>; projects: Snapshot['projects']; conversation?: Conversation; conversations: Conversation[]; pins: MessagePin[]; openVersion: (c: Conversation) => void; openPin: (pin: MessagePin) => void; removePin: (pin: MessagePin) => Promise<void>; settings: () => void; sources?: () => void; memory: () => void; runs?: () => void; technical?: () => void; exportDraft: () => void; queue?: () => void; summary: ConversationSummaryProps; panelOpen: boolean; togglePanel: () => void };
+type Props = { askDelete: (chat: Conversation) => void; openProjects?: () => void; connectionDetails?: () => void; blocked: boolean; visibilityBlocked: (hiding: boolean) => boolean; edit: (changes: ConversationChanges) => Promise<unknown>; copyMessages?: () => Promise<void>; projects: Snapshot['projects']; conversation?: Conversation; conversations: Conversation[]; pins: MessagePin[]; openVersion: (c: Conversation) => void; openPin: (pin: MessagePin) => void; removePin: (pin: MessagePin) => Promise<void>; settings: () => void; sources?: () => void; memory: () => void; runs?: () => void; technical?: () => void; exportDraft: () => void; queue?: () => void; summary: ConversationSummaryProps; panelOpen: boolean; togglePanel: () => void };
 function ConversationMenuContent({ close, compact, ...props }: Props & { close: () => void; compact: boolean }) {
   const { conversation, conversations, pins, openVersion, openPin, removePin, settings, sources, memory, runs, technical, exportDraft, queue } = props;
   const [page, setPage] = useState<'actions' | 'settings' | 'branches' | 'pins' | 'summary'>('actions');
@@ -37,7 +37,7 @@ function ConversationMenuContent({ close, compact, ...props }: Props & { close: 
     const index = buttons.indexOf(event.target); if (index < 0) return;
     event.preventDefault(); buttons[(index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length]?.focus();
   }}>
-    {page === 'actions' ? conversation ? <ConversationQuickActions conversation={conversation} blocked={props.blocked} visibilityBlocked={props.visibilityBlocked} edit={props.edit} copyMessages={props.copyMessages} projects={props.projects} openProjects={props.openProjects} close={close}>
+    {page === 'actions' ? conversation ? <ConversationQuickActions askDelete={props.askDelete} conversation={conversation} blocked={props.blocked} visibilityBlocked={props.visibilityBlocked} edit={props.edit} copyMessages={props.copyMessages} projects={props.projects} openProjects={props.openProjects} close={close}>
         <hr/>{branches}{compactTools}{shortcuts}{connectionDetails}
         <button onClick={() => setPage('settings')}><Settings2 size={17}/>Tools &amp; Settings<ArrowRight className="menu-row-arrow" size={15}/></button>
       </ConversationQuickActions> : <>{compactTools}{shortcuts}{connectionDetails}{utilities}</>

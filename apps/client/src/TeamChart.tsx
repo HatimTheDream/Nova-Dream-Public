@@ -5,6 +5,7 @@ import type { HubAgent, HubMember } from '../../../packages/domain/agent-hub';
 import type { Snapshot } from '../../../packages/domain/contracts';
 import { CalendarDays, Check, ContentIcon, Folder, Home, Link2, MailOpen, Research, Settings2, Sparkles, Target, UserRound } from './icons';
 import { SquareLynx } from './nova/square-lynx/SquareLynx';
+import { ownerProfile } from './assistant-people';
 import { Dialog } from './ui';
 import { TeamChartNavigation } from './TeamChartNavigation';
 import { chartStatus, chartWork, matchedMember, roles, suggestRoles, validMatches, type Matches, type RoleId, type TeamChartView } from './team-chart';
@@ -26,6 +27,7 @@ type Props = {
   profile: (member: HubMember, button: HTMLButtonElement) => void;
   openPlan: (id: string, attemptId: string) => void;
   openTeam?: (id: string) => void;
+  chat?: (agentId: string, revision: number) => void;
   openMeeting: (id: string) => void;
   list: () => void;
 };
@@ -39,6 +41,8 @@ function MatchRoles({ roster, stale, matches, close, saved, onSaved }: Pick<Prop
 }) {
   const [pending, setPending] = useState(() => matches ?? suggestRoles(roster));
   const [original, setOriginal] = useState(saved);
+  const [linkAssistant, setLinkAssistant] = useState(!!saved?.useAsAssistant);
+  const lead = matchedMember(roster, pending.nova);
   const [fault, report] = useState(''), [busy, setBusy] = useState(false);
   const command = useRef<SaveRoles | undefined>(undefined);
   const changed = original?.revision !== saved?.revision || original?.epoch !== saved?.epoch;
@@ -46,6 +50,7 @@ function MatchRoles({ roster, stale, matches, close, saved, onSaved }: Pick<Prop
     if (!saved || changed || !valid || busy || stale) return;
     const input = command.current ??= {
       epoch: saved.epoch, requestId: crypto.randomUUID(), expectedRevision: saved.revision, matches: pending,
+      ...(linkAssistant && lead ? { useAsAssistant: true } : {}),
     };
     setBusy(true);
     report('');
@@ -82,6 +87,7 @@ function MatchRoles({ roster, stale, matches, close, saved, onSaved }: Pick<Prop
           <select disabled={busy || changed} value={member?.id ?? (original ? 'missing' : '')} onChange={event => {
             command.current = undefined; report('');
             const chosen = roster.find(person => person.id === event.target.value);
+            if (role.id === 'nova') setLinkAssistant(false);
             const next = { ...pending };
             if (chosen) next[role.id] = { id: chosen.id, revision: chosen.revision };
             else delete next[role.id];
@@ -96,10 +102,16 @@ function MatchRoles({ roster, stale, matches, close, saved, onSaved }: Pick<Prop
           </select>
         </label>;
       })}
+      {lead && !lead.archived && <div className="chart-assistant-option">
+        <label><input type="checkbox" checked={linkAssistant} disabled={changed || busy} onChange={event => {
+          command.current = undefined; report(''); setLinkAssistant(event.target.checked);
+        }}/><strong>Use {lead.name} As Assistant</strong></label>
+        <p>Chat and voice will use this profile’s purpose, instructions and limits, plus each matched specialist’s name and role. Your chats and permissions stay the same.</p>
+      </div>}
       {!valid && <p role="alert">A profile changed. Check the affected role before continuing.</p>}
       {!saved && <p role="status">Waiting for saved roles. Reconnect to edit.</p>}
       {changed && saved && <p role="alert">Matches changed on another screen. <button disabled={busy} onClick={() => {
-        setOriginal(saved); setPending(saved.matches); command.current = undefined; report('');
+        setOriginal(saved); setPending(saved.matches); setLinkAssistant(!!saved.useAsAssistant); command.current = undefined; report('');
       }}>Review Latest</button></p>}
       {!!fault && !changed && <p role="alert">{fault}</p>}
       <div className="button-row"><button disabled={busy} onClick={close}>Cancel</button>
@@ -109,7 +121,7 @@ function MatchRoles({ roster, stale, matches, close, saved, onSaved }: Pick<Prop
   </Dialog>;
 }
 
-export function TeamChart({ saved, onSaved, links, meetings, roster, agents, snapshot, stale, view, change, profile, openPlan, openTeam, openMeeting, list }: Props) {
+export function TeamChart({ saved, onSaved, links, meetings, roster, agents, snapshot, stale, view, change, profile, chat, openPlan, openTeam, openMeeting, list }: Props) {
   const navigation = useContext(TeamChartNavigation);
   const [matching, setMatching] = useState(false);
   const [expanded, expand] = useState<RoleId>();
@@ -197,6 +209,15 @@ export function TeamChart({ saved, onSaved, links, meetings, roster, agents, sna
     {work.meetingId ? 'Open meeting' : work.kind === 'review' ? 'Review work' : work.kind === 'active' ? 'Open work' : 'View attempt'}
   </button>
     : conversation && openTeam ? <button className="primary" onClick={() => openTeam(conversation)}>Open conversation</button> : null;
+  const ownerLook = ownerProfile(snapshot)?.appearance;
+  const chief = first.member;
+  const assistantReady = !stale && !!chief && !chief.archived && currentRoles?.useAsAssistant &&
+    snapshot.teamRoles?.revision === currentRoles.revision &&
+    snapshot.records?.agent.some(row => row.id === chief.id && row.revision === chief.revision && !row.value.archived);
+  const isLead = !!member && selected.role.id === 'nova' && !!currentRoles?.useAsAssistant;
+  const message = member && chat && !member.archived && <button className={primary ? undefined : 'primary'}
+    disabled={stale || !design || isLead && snapshot.teamRoles?.revision !== currentRoles?.revision}
+    onClick={() => chat(member.id, member.revision)}>{isLead ? 'Open Assistant' : 'Chat'}</button>;
   const inspect = member && <button disabled={stale || !design} onClick={event => profile(member, event.currentTarget)}>Profile</button>;
   return <div className="team-chart" ref={chart} role="region" aria-label="Team chart">
     <div className="chart-tools">
@@ -215,9 +236,13 @@ export function TeamChart({ saved, onSaved, links, meetings, roster, agents, sna
     {exchange?.focus && <HubExchange conversation={exchange} openTeam={openTeam} openMeeting={openMeeting}
       select={id => { const seat = seats[indexOf(id)]; if (seat) { select(seat.role.id); chart.current?.querySelector<HTMLElement>('[data-seat="' + seat.role.id + '"]')?.focus(); } }}/>}
     <div className="chart-tree">
-      <span className="chart-owner"><UserRound size={16}/>You</span>
+      <span className="chart-owner">{ownerLook
+          ? <SquareLynx size="icon" appearance={ownerLook} accessibility={{ mode: 'decorative' }}/>
+          : <UserRound size={16}/>}You</span>
       <div className="chart-chief">
         {seat(first)}
+        {!review && assistantReady && chief && chat && <button type="button" className="primary chart-review"
+          aria-label={'Chat With ' + chief.name} onClick={() => chat(chief.id, chief.revision)}>Chat</button>}
         {review && <button className="primary chart-review" onClick={() => openSeatWork(review)}
           aria-label={'Open review · ' + review.role.label + ' · ' + review.work?.title}>Open review</button>}
       </div>
@@ -237,7 +262,7 @@ export function TeamChart({ saved, onSaved, links, meetings, roster, agents, sna
         {seats.slice(1).map(item => <div className="chart-branch" key={item.role.id}>
           {seat(item)}
           {expanded === item.role.id && selected === item && item.member &&
-            <div className="chart-actions chart-inline">{inspect}{primary}</div>}
+            <div className="chart-actions chart-inline">{inspect}{message}{primary}</div>}
         </div>)}
       </div>
     </div>
@@ -256,6 +281,7 @@ export function TeamChart({ saved, onSaved, links, meetings, roster, agents, sna
       </div>
       <div className="chart-actions">
         {inspect}
+        {message}
         {primary}
         {!member && <button onClick={list}>View list</button>}
       </div>

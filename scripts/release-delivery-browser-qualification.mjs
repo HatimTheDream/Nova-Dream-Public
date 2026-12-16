@@ -63,7 +63,7 @@ export function ordinaryWindowQualification(descriptor,target,route) {
   // tested transition. Unknown builds cannot use the legacy unreviewed path.
   if (route?.route === 'full' && !ref && target.bases?.private?.manifest) {
     const prior = read(target.bases.private.manifest, 2*1024**2);
-    need(!['2.36.4', '2.36.5'].includes(prior.version) && !['1.0.445', '1.0.446'].includes(prior.buildVersion),
+    need(!['2.36.4', '2.36.5', '2.42.1'].includes(prior.version) && !['1.0.445', '1.0.446', '1.0.481'].includes(prior.buildVersion),
       'browser-ordinary-window-qualification-required');
   }
   if(!ref&&(expectedBuild===undefined||route?.route!=='full'))return null;

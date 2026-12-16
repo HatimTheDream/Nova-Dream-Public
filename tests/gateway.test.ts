@@ -276,8 +276,9 @@ test('response controls use a separate temporary authority limited to captured s
 
 test('model display names use the real product label, not internal codenames', async () => {
   const { modelDisplayName } = await import('../apps/service/gateway.js');
-  assert.equal(modelDisplayName('openai/gpt-5.6-sol'), 'GPT-5.6');
-  assert.equal(modelDisplayName('openai/gpt-5.6-sol', 'Sol'), 'GPT-5.6');
+  assert.equal(modelDisplayName('openai/gpt-5.6-sol'), 'GPT-5.6 Sol');
+  assert.equal(modelDisplayName('openai/gpt-6.1-sol'), 'GPT-6.1 Sol');
+  assert.equal(modelDisplayName('openai/gpt-5.6-sol', 'Sol'), 'GPT-5.6 Sol');
   assert.equal(modelDisplayName('unknown/model-id'), 'unknown/model-id');
   assert.equal(modelDisplayName('other/model', 'Friendly Name'), 'Friendly Name');
 });

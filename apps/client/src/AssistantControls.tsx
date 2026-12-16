@@ -61,7 +61,7 @@ export function ResponseControls({ value, models, modelStatus, retryModels, cata
         <button type="button" aria-label="Reset response settings" title="Reset effort and speed" disabled={locked}
           onClick={() => void change({ thinking: 'auto', fastMode: null })}><Reset size={17}/>Reset</button></div>
       <button type="button" ref={trigger} className="response-model-choice" aria-label="Choose model" onClick={()=>showList(true)}>
-        <span><small>{value.model ? 'Model' : 'Host default'}</small><strong>{model?.name ?? value.model ?? 'OpenClaw'}</strong></span>
+        <span><small>{value.model ? 'Model' : 'OpenClaw Default'}</small><strong>{model?.name ?? value.model ?? 'OpenClaw'}</strong></span>
         <ChevronDown size={17}/></button>
       {missing && <p role="status" className="catalog-help">Saved model unavailable. Select another or refresh the list.</p>}
       {modelStatus !== 'ready' && <p className="catalog-help" role="status">{modelStatus==='loading' ? 'Checking models…'

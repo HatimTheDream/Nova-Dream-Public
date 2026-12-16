@@ -573,7 +573,7 @@ export async function startServer(options: { directory: string; port: number; pr
         if (url.pathname === '/api/snapshot' && request.method === 'GET') {
           const connection = gateway.status();
           const update=softwareUpdates.status();
-          return json(200, { ...store.snapshot(device), ...(update.availability==='available'&&update.release?{softwareUpdate:{candidateId:update.release.candidateId}}:{}), calendarReminders: calendar.reminders.state(), version: options.version, capabilities: { assistant: connection.state === 'ready' && connection.modelAuthReady && connection.grantedScopes.includes('operator.write'), voice: connection.state === 'ready' && connection.methods.includes('talk.client.create'), reason: connection.message } });
+          return json(200, { ...store.snapshot(device), teamRoles: readTeamRoles(store), ...(update.availability==='available'&&update.release?{softwareUpdate:{candidateId:update.release.candidateId}}:{}), calendarReminders: calendar.reminders.state(), version: options.version, capabilities: { assistant: connection.state === 'ready' && connection.modelAuthReady && connection.grantedScopes.includes('operator.write'), voice: connection.state === 'ready' && connection.methods.includes('talk.client.create'), reason: connection.message } });
         }
         if (url.pathname === '/api/calendar/state' && request.method === 'GET') return json(200, calendar.state(device, { from: url.searchParams.get('from'), to: url.searchParams.get('to'), timezone: url.searchParams.get('timezone') }));
         if (url.pathname === '/api/calendar/sources' && request.method === 'POST') return json(202, calendar.discover(device, await commandBody(request)));

@@ -38,6 +38,8 @@
 .chart-project[data-filtered=true] select { background-color:var(--soft-gold); border-color:var(--action); }
 .chart-tree { display:flex; flex-direction:column; align-items:center; margin:16px auto 22px; }
 .chart-owner { position:relative; padding:5px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface); margin-bottom:18px; }
+.chart-owner:has(.square-lynx) { padding-block:3px; padding-left:5px; }
+.chart-owner .square-lynx { width:28px; height:28px; border-radius:8px; }
 .chart-owner::after { content:''; position:absolute; top:100%; height:19px; left:50%; border-left:2px solid var(--action); }
 .chart-leads { width:100%; display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); }
 .chart-branch { min-width:0; }
@@ -114,6 +116,14 @@
 }
 .chart-matches .match-face > .square-lynx { width:100%; height:100%; }
 .chart-matches > .button-row { padding-top:7px; }
+.chart-matches .chart-assistant-option {
+  border-radius: 14px; background: var(--soft-violet); padding: 4px 13px 12px; margin-top: 6px;
+}
+.chart-matches .chart-assistant-option label {
+  display: flex; flex-direction: row; align-items: center; justify-content: flex-start; min-height: 44px; gap: 10px; cursor: pointer;
+}
+.chart-matches .chart-assistant-option input[type=checkbox] { min-width: 20px; min-height: 20px; margin: 0; width: 20px; height: 20px; accent-color: var(--violet); flex: none; }
+.chart-matches .chart-assistant-option p { line-height: 1.5; color: var(--text); }
 .chart-matches p[role=alert] { display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:inherit; }
 .chart-matches p[role=alert] button { margin-left:auto; }
 @media(max-width:355px) {

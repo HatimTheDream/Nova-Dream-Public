@@ -30,18 +30,18 @@ export function ChatGptAccountList({ status, disabled, reconnect, reorder }: { s
   })}</div>;
 }
 
-export function ChatGptAccountAllowances({ status, stale = false }: { status: ChatGptAccountStatus; stale?: boolean }) {
-  return <>{accountOrder(status).map(id => {
+export function ChatGptAccountAllowances({ status, stale = false, numbered }: { status: ChatGptAccountStatus; stale?: boolean; numbered?: boolean }) {
+  return <>{accountOrder(status).map((id, index) => {
     const account = status.accounts!.find(value => value.profileId === id)!, usage = account.usage;
     const time = accountTime(usage.reportedAt ?? usage.checkedAt);
-    return <section className="usage-provider" key={id} aria-label={`${account.label} Allowance`}>
-      <div className="section-heading"><h3>{account.label}</h3>{status.preferredProfileId === id && <span className="status-pill done">Preferred</span>}</div>
+    return <section className="usage-provider" key={id} data-stale={stale || usage.state === 'stale'} aria-label={`${account.label} Allowance`}>
+      <div className="section-heading"><h3>{numbered && <span className="meter-index">{index + 1}</span>}{account.label}</h3>{status.preferredProfileId === id && <span className="status-pill done">Preferred</span>}</div>
       <p className="metadata">{accountHealth(account.health)}{usage.plan ? ` · ${usage.plan}` : ''}</p>
+      <p className="settings-footnote">{stale || usage.state === 'stale' ? 'Last Known · ' : ''}{time ? `${usage.reportedAt ? 'Reported' : 'Checked'} ${time}` : 'No Account Usage Timestamp Reported'}</p>
       {account.duplicateOf ? <p className="metadata">Shares An Existing Account Allowance</p> : usage.state === 'unavailable' ? <p className="metadata">Allowance Unavailable</p> : <>
         {usage.windows.length ? <AllowanceWindows windows={usage.windows} label={account.label}/> : <p className="metadata">No Allowance Windows Reported</p>}
         {usage.credits !== null && <p className="metadata">{new Intl.NumberFormat().format(usage.credits)} Credits Available</p>}
       </>}
-      <p className="settings-footnote">{stale || usage.state === 'stale' ? 'Last Known · ' : ''}{time ? `${usage.reportedAt ? 'Reported' : 'Checked'} ${time}` : 'No Account Usage Timestamp Reported'}</p>
     </section>;
   })}</>;
 }

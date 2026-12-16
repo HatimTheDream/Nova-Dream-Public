@@ -28,8 +28,11 @@ export function useDictation(epoch: string, draftId: string, update: (text: stri
   const acquiring = useRef<(() => void) | undefined>(undefined), pendingStart = useRef<Promise<DictationAttempt> | undefined>(undefined), starting = useRef(false);
   const current = (expectedTicket: number) => alive.current && expectedTicket === ticket.current;
   const release = () => { acquiring.current?.(); browser.current?.close(); processor.current?.disconnect(); processor.current = undefined; media.current?.getTracks().forEach(t => t.stop()); media.current = undefined; void audio.current?.close().catch(() => undefined); audio.current = undefined; clearInterval(timer.current); };
+  const acknowledge = (id: string) => {
+    if (readLocal<{ requestId: string }>(`${key}:start`)?.requestId === id) localStorage.removeItem(`${key}:start`);
+  };
   const retire = (a: DictationAttempt) => {
-    if (['ended', 'failed'].includes(a.state) && readLocal<{ requestId: string }>(`${key}:start`)?.requestId === a.requestId) localStorage.removeItem(`${key}:start`);
+    if (['ended', 'failed'].includes(a.state)) acknowledge(a.requestId);
   };
   const publish = (text: string, id: string, retry = false) => {
     latest.current = text; identity.current = id;
@@ -91,11 +94,24 @@ export function useDictation(epoch: string, draftId: string, update: (text: stri
       }).catch(e => fail(e, capturedTicket)).finally(() => { reading = false; });
     }, a.route === 'browser' ? 2000 : 650);
   };
-  const start = async () => {
+  const start = async (expectedRoute?: string, ensureEditor?: () => void) => {
     if (phase !== 'idle' || starting.current || stopping.current || recovery.current.trim()) return;
     const capturedTicket = ++ticket.current; failed.current = false; draining.current = undefined; starting.current = true;
     setPhase('connecting'); setError(''); latest.current = ''; delivered.current = undefined; projectionError.current = undefined; canInsertRecovery.current = true; setPreview(''); attempt.current = undefined; sequence.current = 0; queued.current = 0; chain.current = Promise.resolve();
     try {
+      ensureEditor?.();
+      const intentKey = `${key}:start`;
+      const retained = readLocal<{ requestId: string; epoch: string; draftId: string; expectedRoute?: string }>(intentKey);
+      if (retained && (retained.epoch !== epoch || retained.draftId !== draftId)) throw Error('Check the previous dictation in its original chat.');
+      if (retained && retained.expectedRoute !== expectedRoute) {
+        const prior = request<DictationAttempt>('assistant/dictation/start', { ...retained, recoverOnly: true });
+        pendingStart.current = prior;
+        let previous: DictationAttempt;
+        try { previous = await prior; } finally { if (pendingStart.current === prior) pendingStart.current = undefined; }
+        if (!current(capturedTicket) || stopping.current) return;
+        keep(previous, capturedTicket);
+        throw Error('Your previous dictation was checked. Choose dictation again to start with this service.');
+      }
       if (!navigator.mediaDevices?.getUserMedia) throw Error('Microphone access is unavailable in this browser.');
       const stream = await new Promise<MediaStream>((resolve, reject) => {
         let settled = false;
@@ -108,7 +124,9 @@ export function useDictation(epoch: string, draftId: string, update: (text: stri
         }, reason => finish(Error(reason?.name === 'NotAllowedError' || reason?.name === 'SecurityError' ? 'Allow microphone access in your browser, then try again.' : reason?.name === 'NotFoundError' ? 'No microphone was found. Connect one and try again.' : reason?.name === 'NotReadableError' || reason?.name === 'AbortError' ? 'The microphone is unavailable. Check whether another app is using it, then try again.' : reason instanceof Error ? reason.message : 'Microphone access was not allowed.')));
       });
       if (!current(capturedTicket) || stopping.current) { stream.getTracks().forEach(t => t.stop()); return; } media.current = stream;
-      const intentKey = `${key}:start`, input = readLocal<object>(intentKey) ?? { requestId: crypto.randomUUID(), epoch, draftId };
+      ensureEditor?.();
+      if (readLocal<{ requestId: string }>(intentKey)?.requestId !== retained?.requestId) throw Error('A different dictation is already in progress.');
+      const input = retained ?? { requestId: crypto.randomUUID(), epoch, draftId, expectedRoute };
       if (!saveLocal(intentKey, input)) throw Error('Free browser storage before dictating.');
       const preparing = request<DictationAttempt>('assistant/dictation/start', input); pendingStart.current = preparing;
       let a: DictationAttempt;
@@ -117,19 +135,21 @@ export function useDictation(epoch: string, draftId: string, update: (text: stri
       for (let n = 0; a.state === 'preparing' && current(capturedTicket) && !stopping.current && n < 40; n++) { await new Promise(r => setTimeout(r, 250)); if (!current(capturedTicket) || stopping.current) break; a = await request<DictationAttempt>(`assistant/dictation/${a.id}`); keep(a, capturedTicket); }
       if (!current(capturedTicket) || stopping.current) { if (!stopping.current) { const endingTicket = ticket.current; if (!alive.current) keep(a, endingTicket); const result = await end(a); if (!alive.current) keep(result, endingTicket); } return; }
       if (a.state === 'listening' && a.route === 'browser') {
-        localStorage.removeItem(intentKey);
+        acknowledge(a.requestId);
         watch(a, capturedTicket);
         const { BrowserDictation } = await import('./browser-dictation');
         if (!current(capturedTicket) || stopping.current) return;
+        ensureEditor?.();
         const live = new BrowserDictation(epoch, a, text => { if (capturedTicket === ticket.current) publish(text, a.id); }, e => fail(e, capturedTicket)); browser.current = live;
         await live.start(stream);
         if (!current(capturedTicket) || stopping.current) return;
         starting.current = false; setPhase('listening'); return;
       }
       if (a.state !== 'listening' || !a.sampleRate || !a.encoding) throw Error(a.error ?? 'Dictation did not become ready.');
-      localStorage.removeItem(intentKey);
+      acknowledge(a.requestId);
       const context = new AudioContext({ sampleRate: a.sampleRate }); audio.current = context; await context.resume();
       if (!current(capturedTicket) || stopping.current) return;
+      ensureEditor?.();
       if (context.sampleRate !== a.sampleRate) throw Error('The microphone sample rate is unsupported.');
       const source = context.createMediaStreamSource(stream), node = context.createScriptProcessor(4096, 1, 1); processor.current = node;
       node.onaudioprocess = e => {

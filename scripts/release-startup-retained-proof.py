@@ -108,6 +108,22 @@ RETAINED_SERVICE_UPGRADE = {
         'qualified-startup.py': 'af96c8a61910bf7dda298f3105cb8712f20b0b95e8cebe96534e29a7911121e8',
     },
 }
+RETAINED_ASSISTANT_UPGRADE = {
+    'prior': '2.42.1', 'priorBuild': '1.0.481', 'version': '2.42.2', 'build': '1.0.482',
+    'sources': {
+        'contracts.py': '526264860dc4853fcb460f5292c467fa67ebc1d463cedc472211562249fd97ff',
+        'produce-startup-inputs.py': '9b928fd77a10a6ad946ccf858b5c48bed69b4f13dfaa5d54f66ca716be6d6e26',
+        'qualified-parent.py': '87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
+        'qualified-startup.py': '2b68d7dbc05b4813ec43d8fd5863ba9550a26601aab28e1864135a08ee0a6371',
+    },
+}
+
+
+def service_upgrade_for(version):
+    for rule in (RETAINED_SERVICE_UPGRADE, RETAINED_ASSISTANT_UPGRADE):
+        if version == rule['version']:
+            return rule
+    return None
 
 
 def register_service_upgrade(rule, releases):
@@ -572,11 +588,12 @@ def consume(request, read, sources, same_schema_helpers=None):
          and technical.get('callContractsReviewed') is True and technical.get('isolationReviewed') is True
          and technical.get('heldBootstrapReviewed') is True, 'startup-proof-independent-review-required')
     binding = review.get('qualificationBinding')
-    if (isinstance(binding, dict) and isinstance(binding.get('targets'), dict)
-            and any(isinstance(t, dict) and t.get('version') == RETAINED_SERVICE_UPGRADE['version']
-                    for t in binding['targets'].values())):
-        need(retained_target and RETAINED_SERVICE_UPGRADE.get('sources') == sources,
-             'reviewed-retained-service-producer-required')
+    if isinstance(binding, dict) and isinstance(binding.get('targets'), dict):
+        for target in binding['targets'].values():
+            required = service_upgrade_for(target.get('version')) if isinstance(target, dict) else None
+            if required:
+                need(retained_target and required.get('sources') == sources,
+                     'reviewed-retained-service-producer-required')
     same_schema = same_schema_helpers is not None
     marker = binding.get('sameSchemaQualification') if isinstance(binding, dict) else None
     need((marker is not None) == same_schema, 'startup-proof-same-schema-producer-required')
@@ -747,7 +764,8 @@ def consume(request, read, sources, same_schema_helpers=None):
              and started['startedAtSeconds'] <= ready['readyAtSeconds'] <= closed['closedAtSeconds']
              and closed['closedAtSeconds'] - started['startedAtSeconds'] <= 3600
              and (not summaries or started['startedAtSeconds'] >= summaries[-1]['closedAtSeconds'] - 1), 'startup-proof-scenario-time-order')
-        if runner_sha == RETAINED_SERVICE_UPGRADE.get('sources', {}).get('qualified-startup.py'):
+        if any(runner_sha == rule.get('sources', {}).get('qualified-startup.py')
+               for rule in (RETAINED_SERVICE_UPGRADE, RETAINED_ASSISTANT_UPGRADE)):
             validate_offline_renewal(preserved.get('offlineRenewal'), review, plan, index, namespaces,
                 app['candidateId'], {k: refs[scenario + '/' + k]['sha256'] for k in ('started', 'ready', 'closed')},
                 previous_renewal)
@@ -1533,11 +1551,12 @@ def capture_native_digest(value):
 
 def check_retained_service_pair(prior_manifest, targets, donor):
     """Changing service predecessors changes both the build and the closed parent."""
-    rule = RETAINED_SERVICE_UPGRADE
-    need(prior_manifest.get('version') == rule['prior'] and prior_manifest.get('buildVersion') == rule['priorBuild']
+    rule = service_upgrade_for(targets.get('private', {}).get('version'))
+    parent = RETAINED_SERVICE_UPGRADE['sources'] if rule is RETAINED_ASSISTANT_UPGRADE else RETAINED_2_36_5_SOURCES
+    need(rule is not None and prior_manifest.get('version') == rule['prior'] and prior_manifest.get('buildVersion') == rule['priorBuild']
          and set(targets) == {'private', 'public'}
          and all(t.get('version') == rule['version'] and t.get('buildVersion') == rule['build'] for t in targets.values())
-         and donor.get('adapterSha256') == RETAINED_2_36_5_SOURCES['qualified-startup.py']
+         and donor.get('adapterSha256') == parent['qualified-startup.py']
          and donor.get('purpose') == 'qualified-retained-target-release-' + rule['prior'],
          'retained-service-version-build-or-donor-changed')
 
@@ -1550,8 +1569,9 @@ def retained_target_release(sources, binding, prior_manifest, donor):
     prior, target, build = RETAINED_TARGET_RELEASES[runner]
     need(binding['prior']['version'] == prior and set(binding['targets']) == {'private', 'public'}
          and all(t['version'] == target and t['buildVersion'] == build for t in binding['targets'].values()), fail)
-    if target == RETAINED_SERVICE_UPGRADE['version']:
-        need(sources == RETAINED_SERVICE_UPGRADE.get('sources'), fail)
+    rule = service_upgrade_for(target)
+    if rule:
+        need(sources == rule.get('sources'), fail)
         check_retained_service_pair(prior_manifest, binding['targets'], donor)
     elif runner == RETAINED_2_36_5_SOURCES['qualified-startup.py']:
         need(sources == RETAINED_2_36_5_SOURCES
@@ -1956,6 +1976,7 @@ EARLIER_STARTUP_RUNNERS = frozenset({
     '993ec3498edbadeb6f730012f709bb63638b607aeb82b2145da0683384d98e18',
 })
 register_service_upgrade(RETAINED_SERVICE_UPGRADE, RETAINED_TARGET_RELEASES)
+register_service_upgrade(RETAINED_ASSISTANT_UPGRADE, RETAINED_TARGET_RELEASES)
 
 
 def validate_renewal_storage(proof, plan):

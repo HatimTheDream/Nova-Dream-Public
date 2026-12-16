@@ -44,7 +44,7 @@ export function mergeHistoryPage(current: ConversationHistory | undefined, page:
   if (current.messages.length && incoming.length && !overlaps && !adjoining && (!older || current.totalMessages !== undefined && page.totalMessages !== undefined)) {
     // Keep the reading window. The latest result may update settings and run state,
     // but its messages belong beyond a gap that has not been loaded yet.
-    return { ...current, ...(current.transcript && page.transcript ? { nativeId: page.nativeId, transcript: page.transcript, retained: page.retained } : {}), nativeSettings: page.nativeSettings, activeRunIds: page.activeRunIds, inFlightRun: page.inFlightRun, totalMessages: page.totalMessages ?? current.totalMessages, offset, nextOffset, hasNewer: current.hasNewer || !older || page.offset !== undefined && offset !== undefined && page.offset < offset };
+    return { ...current, ...(current.transcript && page.transcript ? { nativeId: page.nativeId, transcript: page.transcript, retained: page.retained } : {}), contextUsage: page.contextUsage, nativeSettings: page.nativeSettings, activeRunIds: page.activeRunIds, inFlightRun: page.inFlightRun, totalMessages: page.totalMessages ?? current.totalMessages, offset, nextOffset, hasNewer: current.hasNewer || !older || page.offset !== undefined && offset !== undefined && page.offset < offset };
   }
   const messages = new Map((older ? [...incoming, ...retained] : [...retained, ...incoming]).map(m => [identity(m), m]));
   // Older windows may overlap rows already on screen. Keep their position, but
@@ -57,6 +57,7 @@ export function mergeHistoryPage(current: ConversationHistory | undefined, page:
   // backwards cursor by the number of newly observed messages.
   if (!older && current.totalMessages === undefined && pagination.nextOffset !== undefined) pagination.nextOffset = Math.max(0, (current.nextOffset ?? 0) + added - retired);
   const merged = { ...current, ...page, ...pagination, messages: all };
+  if (!page.contextUsage) delete merged.contextUsage;
   if (all.length === current.messages.length && all.every((m, i) => m === current.messages[i]) && JSON.stringify({ ...merged, messages: [] }) === JSON.stringify({ ...current, messages: [] })) return current;
   return merged;
 }

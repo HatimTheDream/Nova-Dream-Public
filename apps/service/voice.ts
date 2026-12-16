@@ -6,6 +6,29 @@ const choices = z.array(z.string().min(1).max(256)).max(500).default([]);
 const provider = z.object({ id: z.string().min(1).max(100), label: z.string().min(1).max(200), configured: z.boolean(), models: choices, voices: choices, voicesByModel: z.record(z.string().max(256), choices).default({}), modes: choices, transports: choices, brains: choices, supportsBrowserSession: z.boolean().optional() });
 const catalog = z.object({ realtime: z.object({ ready: z.boolean().optional(), providers: z.array(provider).max(100) }) });
 
+const dictationCatalog = z.object({
+  realtime: z.object({ providers: z.array(z.object({
+    id: z.string(), configured: z.boolean().optional(), supportsBrowserSession: z.boolean().optional(),
+    transports: choices, models: choices,
+  })).max(100) }).optional(),
+  transcription: z.object({ activeProvider: z.string().nullish(), providers: z.array(z.object({
+    id: z.string(), configured: z.boolean().optional()
+  })).max(100) }).optional(),
+});
+
+// Expose just the service that would receive speech. Check again when a
+// session starts, so a disconnected account can't redirect a reviewed choice.
+export function dictationRoute(raw: unknown): string | undefined {
+  const result = dictationCatalog.safeParse(raw);
+  if (!result.success) return;
+  const { realtime, transcription } = result.data;
+  const browser = realtime?.providers.find(p => p.id === 'openai' && p.configured && p.supportsBrowserSession && p.transports.includes('webrtc'));
+  if (browser) return browser.models.some(m => /^gpt-realtime-2(?:\.1(?:-mini)?)?$/.test(m)) ? 'browser:openai' : undefined;
+  const providers = transcription?.providers.filter(p => p.configured);
+  const relay = providers?.find(p => p.id === transcription?.activeProvider) ?? providers?.[0];
+  if (relay && /^[a-z0-9_.-]{1,100}$/i.test(relay.id)) return 'relay:' + relay.id;
+}
+
 /** Advertised provider readiness is distinct from a successfully measured call. */
 export function projectVoiceCatalog(raw: unknown): VoiceCatalog {
   const result = catalog.safeParse(raw);
@@ -35,7 +58,7 @@ export class VoiceSetup {
         const raw = await this.gateway.request('talk.catalog', {});
         const current = this.gateway.status();
         if (current.generation !== connection.generation || current.state !== 'ready') return { state: 'disconnected' as const, message: 'The Assistant connection changed. Check voice access again.', providers: [] };
-        const value = projectVoiceCatalog(raw);
+        const value = { ...projectVoiceCatalog(raw), dictationRoute: dictationRoute(raw) };
         this.cached = { generation: connection.generation, expiresAt: Date.now() + 5000, value };
         return value;
       } catch {

@@ -23,11 +23,22 @@ const matches = z.preprocess(value => {
   return new Set(ids).size === ids.length;
 }, 'Choose a different profile for each role.'));
 
-export const teamRolesSchema = z.object({
+export const teamRolesKey = 'workspace:team-roles';
+
+export type OrchestratorBrief = {
+  agentId: string; revision: number; teamRevision: number; name: string; guidance: string;
+};
+
+// Keep the stored chart readable by older builds. Assistant consent is separate.
+export const storedRolesSchema = z.object({
   epoch: z.uuid(), revision: z.number().int().nonnegative(), matches,
+}).strict();
+export const teamRolesSchema = storedRolesSchema.extend({
+  // Explicitly approved guidance for ordinary Assistant turns. No change to authority.
+  useAsAssistant: z.literal(true).optional(),
 }).strict();
 export const saveRolesSchema = teamRolesSchema.omit({ revision: true }).extend({
   requestId: z.uuid(), expectedRevision: z.number().int().nonnegative(),
-});
+}).refine(value => !value.useAsAssistant || !!value.matches.nova, 'Choose a chief of staff first.');
 export type TeamRoles = z.infer<typeof teamRolesSchema>;
 export type SaveRoles = z.infer<typeof saveRolesSchema>;

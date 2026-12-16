@@ -98,6 +98,7 @@ export type ContextManifest = {
   resumeDigest?: string;
   space?: AssistantSpace;
   memory?: import('./memory.js').MemorySnapshot;
+  orchestrator?: import('./team-roles.js').OrchestratorBrief;
   workMode?: WorkMode; messageVersion?: 2; brandVersion?: 1; planning?: true; goalReporting?: true;
   computerControlGuidance?: string;
   teamHandoffs?: { teamId: string; ids: string[] };
@@ -154,6 +155,8 @@ export type AssistantOutput = {
   artifactId?: string; artifactReference?: MessageAttachment; mimeType?: string; contentSha256?: string;
 };
 export type ConversationHistory = {
+  /** Last fresh prompt size, never a lifetime token count or remaining plan allowance. */
+  contextUsage?: { contextTokens: number; usedTokens?: number };
   conversationId: string; nativeId: string; messages: ConversationMessage[]; hasMore: boolean;
   retained?: { capturedAt?: string; complete: boolean };
   transcript?: { revision: number; savedMessages: number; complete: boolean; conflicts: number; unavailableAttachments: number; synchronizedAt?: string; bindingUnavailable?: boolean; bindings: { id: string; nativeId: string; complete: boolean; nextOffset?: number; status: 'partial' | 'capturing' | 'complete' | 'conflict'; observedAt: string }[] };

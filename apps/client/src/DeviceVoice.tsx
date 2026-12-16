@@ -278,7 +278,7 @@ export function useDeviceVoice({
       setSupported(false);
       setListenAfter(false);
       setPhase('idle');
-      setMessage('Offline dictation is unavailable. Type instead.');
+      setMessage('On-device speech isn’t available. End this session to choose another voice option.');
       return;
     }
     active.mic = input;

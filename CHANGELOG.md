@@ -1,3 +1,11 @@
+## [2.42.2] - 2026-12-16 · Nova Dream 4.1 — One Assistant Across Chat And Voice
+
+- Link a reviewed chief of staff in Agents → Match Roles. The same profile can guide Assistant chats and live calls. Character edits follow the person across conversations and voice while the app icon stays separate.
+- See reported context use and ChatGPT allowances above the draft. Open them to inspect project files, saved memory, account limits and reset times.
+- Choose dictation or a live call directly from the composer. See where speech goes before starting. The model picker groups earlier versions and shows what the connected service actually offers.
+- Delete an individual chat from its row or menu and restore it with its drafts from Deleted. Interrupted bulk requests have a separate read-only result view.
+- Keep the team chart and roster together. Find the optional headquarters view in Team Options.
+
 ## [2.42.1] - 2026-12-15 · Nova Dream 4.1 — Smoother Chat And Safer Updates
 
 - Keep the chat, Settings, Today and Agent Hub improvements from 4.1 together in the update from 4.0.

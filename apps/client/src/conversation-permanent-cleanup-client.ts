@@ -43,6 +43,7 @@ const savedSchema = z.object({
 }).strict();
 type Pending = z.infer<typeof pendingSchema>;
 export type PermanentCleanupSelection = z.infer<typeof savedSchema>;
+export const readSavedChatRemoval = (raw: unknown) => savedSchema.parse(raw);
 type History = { items: PermanentConversationCleanupSummary[]; total: number; nextOffset: number | null };
 type View = { saved: PermanentCleanupSelection; batch?: PermanentConversationCleanupBatch; observed: boolean; busy: boolean; invalid: boolean; error: string; missingPrepareId?: string; history: History; historyBusy: boolean };
 export type PermanentCleanupIO = {
@@ -80,6 +81,19 @@ export function readPermanentCleanupBatch(raw: unknown): PermanentConversationCl
     || value.running !== (value.state === 'applying')
     || value.remainder.verified && (counts.unconfirmed > 0 || value.remainder.matchingCount === undefined || value.remainder.newMatchingCount === undefined)) throw unsupported();
   return value;
+}
+
+export function checkedRemoval(raw: unknown, id: string, prior?: PermanentCleanupSelection['anchor'], pending?: Pending, previous?: PermanentConversationCleanupBatch) {
+  const batch = readPermanentCleanupBatch(raw);
+  if (batch.id !== id || prior && (!same(anchor(batch), prior) || previous && batch.revision < previous.revision)
+    || pending && (batch.epoch !== pending.command.epoch
+      || pending.kind === 'decide' && batch.digest !== pending.command.digest)) throw Error('The original review identity changed. Its exact request is kept.');
+  if (pending?.kind === 'prepare') {
+    const command = pending.command;
+    if (!same(batch.scope, command.scope) || batch.mode !== (command.targets ? 'selected' : 'matching')
+      || command.targets && !same([...command.targets].sort((a, b) => a.id.localeCompare(b.id)), batch.targets.map(t => ({ id: t.id, revision: t.revision })))) throw unsupported();
+  }
+  return batch;
 }
 
 /** One retained owner. Nothing is sent by construction, reload or a status read. */
@@ -127,20 +141,8 @@ export class PermanentConversationCleanupClient {
     if (!this.active || this.view.busy || this.view.saved.batchId || this.view.saved.pending) return;
     try { this.save({ ...this.view.saved, ...change }); this.update({ error: '' }); } catch (error) { this.fail(error); }
   }
-  private validate(raw: unknown, id: string, pending?: Pending) {
-    const batch = readPermanentCleanupBatch(raw), prior = this.view.saved.anchor;
-    if (batch.id !== id || prior && (!same(anchor(batch), prior) || this.view.batch && batch.revision < this.view.batch.revision)
-      || pending && (batch.epoch !== pending.command.epoch
-        || pending.kind === 'decide' && batch.digest !== pending.command.digest)) throw Error('The original review identity changed. Its exact request is kept.');
-    if (pending?.kind === 'prepare') {
-      const command = pending.command;
-      if (!same(batch.scope, command.scope) || batch.mode !== (command.targets ? 'selected' : 'matching')
-        || command.targets && !same([...command.targets].sort((a, b) => a.id.localeCompare(b.id)), batch.targets.map(t => ({ id: t.id, revision: t.revision })))) throw unsupported();
-    }
-    return batch;
-  }
   private received(raw: unknown, id: string, pending?: Pending, direct = false) {
-    const batch = this.validate(raw, id, pending);
+    const batch = checkedRemoval(raw, id, this.view.saved.anchor, pending, this.view.batch);
     if (batch.epoch !== this.owner.epoch) { this.update({ batch, observed: true }); return; }
     const acknowledged = !pending || pending.kind === 'prepare' || (pending.command.decision === 'cancel'
       ? direct && batch.state === 'cancelled' && batch.revision > pending.command.expectedRevision

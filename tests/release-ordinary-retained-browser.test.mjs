@@ -32,6 +32,7 @@ function fixture(t, version='2.28.46', buildVersion='1.0.419') {
   const predecessor = {
     ...Object.fromEntries(retainedReleases.map(({version,prior}) => [version, [prior.version,prior.buildVersion]])),
     '2.42.1': ['2.36.5','1.0.446'],
+    '2.42.2': ['2.42.1','1.0.481'],
     '2.30.0': ['2.29.0','1.0.424'],
     '2.30.1': ['2.29.0','1.0.424'],
     '2.30.2': ['2.29.0','1.0.424'],
@@ -159,6 +160,10 @@ for (const [target, build, version, buildVersion] of [
   ['2.36.2', '1.0.443', '2.36.1', '1.0.442'],
   ['2.36.2', '1.0.443', '2.36.0', '1.0.441'],
   ['2.36.2', '1.0.443', '2.29.0', '1.0.423'],
+  ['2.42.2', '1.0.482', '2.36.5', '1.0.446'],
+  ['2.42.2', '1.0.482', '2.42.0', '1.0.480'],
+  ['2.42.2', '1.0.482', '2.42.1', '1.0.480'],
+  ['2.42.2', '1.0.482', '2.42.0', '1.0.481'],
   ['2.42.1', '1.0.481', '2.42.0', '1.0.480'],
   ['2.42.1', '1.0.481', '2.41.10', '1.0.479'],
   ['2.42.1', '1.0.481', '2.29.0', '1.0.424'],
@@ -315,7 +320,7 @@ test('a late launch stops before writing intent, and cannot renew a retained clo
   assert.deepEqual(JSON.parse(readFileSync(path)),kept.record);
 });
 
-for (const [version, buildVersion] of [['2.36.4','1.0.445'],['2.36.5','1.0.446']]) {
+for (const [version, buildVersion] of [['2.36.4','1.0.445'],['2.36.5','1.0.446'],['2.42.1','1.0.481']]) {
   test(`an unregistered full update from ${version} requires a new reviewed proof`,async t=>{
     const f=fixture(t);
     const prior={candidateId:f.descriptor.operation.priorCandidateId,version,buildVersion};
@@ -331,8 +336,9 @@ for (const [version, buildVersion] of [['2.36.4','1.0.445'],['2.36.5','1.0.446']
 
 
 
-test('4.1 requires an independently closed browser review even when a local draft survived',async t=>{
-  const f=fixture(t,'2.42.1','1.0.481');
+for (const [version, build] of [['2.42.1','1.0.481'],['2.42.2','1.0.482']])
+test(`${version} requires an independently closed browser review even when a local draft survived`,async t=>{
+  const f=fixture(t,version,build);
   const registry=createDeliveryRegistry();
   const binding=f.bind();
   assert.equal(verifyRetainedWindowPolicy(binding.windowPolicy,binding),true);

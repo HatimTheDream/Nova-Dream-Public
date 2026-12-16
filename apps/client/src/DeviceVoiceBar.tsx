@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { AudioLines, Check, Mic, MicOff, X } from './icons';
+import { NovaAssistantMark } from './NovaAssistantMark';
 import './device-voice.css';
 
 type Props = {
@@ -36,7 +37,8 @@ export function DeviceVoiceBar({
   return <div ref={panel} className="device-voice" data-recording={recording || undefined}
     role="group" aria-label="Device voice">
     {(!recovery && playback) || <div className="voice-indicator">
-      <span className="voice-symbol" aria-hidden="true"><Icon size={19} /></span>
+      {spoken && !recovery ? <NovaAssistantMark expression={listening ? 'listening' : 'idle'}/>
+        : <span className="voice-symbol" aria-hidden="true"><Icon size={19} /></span>}
       <div>
         <strong>{recovery ? 'Interrupted speech' : spoken ? 'Replies aloud' : 'Dictation'}</strong>
         <span role="status">{copyOnly ? 'Select and copy any words you want to keep before discarding.' : message}</span>

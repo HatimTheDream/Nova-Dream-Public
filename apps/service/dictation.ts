@@ -1,3 +1,4 @@
+import { dictationRoute } from './voice.js';
 import { BrowserDictation } from './browser-dictation.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
@@ -35,17 +36,23 @@ export class DictationService {
   private connected(a?: DictationAttempt) { const s = this.gateway.status(); if (this.closed || s.state !== 'ready' || !s.grantedScopes.includes('operator.write') || a && (a.epoch !== this.store.epoch || a.generation !== s.generation)) throw new Fault(409, 'dictation_disconnected', 'Dictation lost its original connection. Available text is kept.'); return s; }
   start(device: string, raw: unknown) {
     this.store.assertUpdateAdmission();
-    const input = dictationStartSchema.parse(raw), connection = this.connected();
+    const { recoverOnly, ...input } = dictationStartSchema.parse(raw), connection = this.connected();
     const receipt = this.store.admit(device, input, { type: 'dictation.start', ...input }, () => {
+      if (!recoverOnly && !input.expectedRoute) throw new Fault(409, 'dictation_review', 'Review the speech service before starting dictation.');
       const conversationId = input.draftId !== `draft:${device}:work` && input.draftId.startsWith(`draft:${device}:`) ? input.draftId.slice(`draft:${device}:`.length) : undefined;
       if (conversationId && (this.store.internalRead(`assistant:removed:${conversationId}`) || this.store.internalList<{ conversationId: string; state: string }>('assistant:removal:').some(a => a.conversationId === conversationId && ['prepared', 'unknown'].includes(a.state)))) throw new Fault(409, 'conversation_removed', 'This conversation is being removed. Dictate into a new chat.');
       if (this.all().some(a => a.deviceId === device && ['preparing', 'listening', 'ending'].includes(a.state))) throw new Fault(409, 'dictation_active', 'Finish the current dictation first.');
-      return this.save({ id: randomUUID(), requestId: input.requestId, epoch: input.epoch, deviceId: device, draftId: input.draftId, generation: connection.generation!, state: 'preparing', text: '', final: false, sequence: -1, updatedAt: Date.now() });
+      const attempt: DictationAttempt = { id: randomUUID(), requestId: input.requestId, epoch: input.epoch, deviceId: device, draftId: input.draftId,
+        generation: connection.generation!, state: 'preparing', text: '', final: false, sequence: -1, updatedAt: Date.now() };
+      // Reconcile a previous choice against the original receipt. If it never
+      // arrived, settle that ID without allowing a late retry to open audio.
+      if (recoverOnly) return this.save({ ...attempt, state: 'failed', error: 'The previous request never started. Choose dictation again.' });
+      return this.save(attempt);
     });
-    if (receipt.fresh) { const id = receipt.value.id; this.preparing.set(id, this.prepare(id).finally(() => this.preparing.delete(id))); }
+    if (receipt.fresh && !recoverOnly) { const id = receipt.value.id; this.preparing.set(id, this.prepare(id, input.expectedRoute).finally(() => this.preparing.delete(id))); }
     return this.read(device, receipt.value.id);
   }
-  private async prepare(id: string) {
+  private async prepare(id: string, expectedRoute?: string) {
     let nativeId: string | undefined;
     try {
       const original = this.get(id); this.connected(original);
@@ -53,15 +60,26 @@ export class DictationService {
       const providers = catalog.transcription?.providers ?? [];
       const provider = providers.find((p: any) => p.configured && p.id === catalog.transcription?.activeProvider) ?? providers.find((p: any) => p.configured);
       const browserReady = catalog.realtime?.providers?.some((p: any) => p.id === 'openai' && p.configured && p.supportsBrowserSession && p.transports?.includes('webrtc'));
+      if (expectedRoute && (dictationRoute(catalog) !== expectedRoute ||
+        (browserReady ? 'browser:openai' : 'relay:' + provider?.id) !== expectedRoute)) {
+        throw new Fault(409, 'dictation_route_changed', 'The speech service changed. Choose dictation again.');
+      }
+      const requirePreparing = () => {
+        this.connected(original);
+        if (this.get(id).state !== 'preparing') throw new Fault(409, 'dictation_ended', 'Dictation has ended.');
+        this.store.assertUpdateAdmission();
+      };
+      requirePreparing();
       if (browserReady) {
-        const prepared = await this.browser.prepare(original, catalog, identity => this.save({ ...this.get(id), ...identity }));
+        const prepared = await this.browser.prepare(original, catalog, identity => {
+          this.save({ ...this.get(id), ...identity });
+          requirePreparing();
+        });
         this.save({ ...this.get(id), ...prepared }); this.connected(original);
         if (this.get(id).state !== 'preparing') { await this.browser.close({ ...original, ...prepared }); return; }
         this.save({ ...this.get(id), ...prepared, state: 'listening', updatedAt: Date.now() }); return;
       }
       if (!provider) throw new Fault(409, 'dictation_unconfigured', 'Connect ChatGPT voice in Settings to use dictation.');
-      this.connected(original); if (this.get(id).state !== 'preparing') return;
-      this.store.assertUpdateAdmission();
       const result = await this.gateway.request<any>('talk.session.create', { provider: provider.id, mode: 'transcription', transport: 'gateway-relay', brain: 'none', ttlMs: 120000 });
       nativeId = typeof result.sessionId === 'string' ? result.sessionId : undefined;
       if (result.mode !== 'transcription' || result.brain !== 'none' || result.transport !== 'gateway-relay' || !nativeId || typeof result.transcriptionSessionId !== 'string' || !['g711_ulaw', 'pcm16'].includes(result.audio?.inputEncoding) || ![8000, 16000, 24000, 48000].includes(result.audio?.inputSampleRateHz)) throw new Fault(409, 'dictation_format', 'The transcription audio format is not supported.');

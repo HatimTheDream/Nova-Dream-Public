@@ -3,6 +3,7 @@ import type { Snapshot } from '../../../packages/domain/contracts';
 import type { useAssistantGroups } from './useAssistantGroups';
 import { Dialog } from './ui';
 import { Plus, Settings2, Users } from './icons';
+import { assistantLead } from './assistant-people';
 import { SquareLynx } from './nova/square-lynx/SquareLynx';
 
 interface Props {
@@ -21,11 +22,14 @@ export function AssistantRecipients({ snapshot, groups, close, onAgent, onGroup,
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const { list, refresh } = groups;
-  const agents = (snapshot.records?.agent ?? []).filter(agent => !agent.value.archived);
+  const lead = assistantLead(snapshot);
+  const agents = (snapshot.records?.agent ?? []).filter(agent => !agent.value.archived)
+    .sort((a, b) => Number(b.id === lead?.id) - Number(a.id === lead?.id));
   const chats = list.groups.filter(group => !group.archived && !group.trashed);
   const term = query.trim().toLowerCase();
   const matches = (name: string) => name.toLowerCase().includes(term);
-  const people = agents.filter(({ value }) => matches(value.name) || matches(value.position || ''));
+  const people = agents.filter(({ id, value }) => matches(value.name) || matches(value.position || '') ||
+    id === lead?.id && matches('Assistant Orchestrator'));
   const rooms = chats.filter(group => matches(group.title));
   const count = people.length + rooms.length;
   const choose = (action: () => boolean) => {
@@ -41,7 +45,7 @@ export function AssistantRecipients({ snapshot, groups, close, onAgent, onGroup,
         {people.slice(0, limit).map(({ id, revision, value }) =>
           <button key={id} type="button" onClick={() => choose(() => onAgent(id, revision))}>
             <SquareLynx appearance={value.appearance} size="icon" accessibility={{ mode: 'decorative' }}/>
-            <span>{value.name}<small>{value.position || 'Saved agent'}</small></span>
+            <span>{value.name}<small>{id === lead?.id ? 'Your Assistant' : value.position || 'Saved agent'}</small></span>
           </button>)}
         {rooms.slice(0, Math.max(0, limit - people.length)).map(group =>
           <button key={group.id} type="button" onClick={() => choose(() => onGroup(group.id))}>

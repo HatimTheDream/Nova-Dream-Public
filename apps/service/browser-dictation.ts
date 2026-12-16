@@ -16,8 +16,8 @@ export class BrowserDictation {
     const session = await this.gateway.request<{ key: string; sessionId: string }>('sessions.create', { key: `agent:main:e3:dictation:${a.id}`, idempotencyKey: a.id, permissionMode: 'read-only', emitCommandHooks: false });
     const identity = { route: 'browser' as const, nativeId: a.id, nativeKey: session.key, browserNativeId: session.sessionId };
     if (!session.key.endsWith(`e3:dictation:${a.id}`) || !session.sessionId) throw new Error('Unexpected dictation session identity.');
-    capture?.(identity);
     try {
+      capture?.(identity);
       const result = z.object({ provider: z.literal('openai'), transport: z.literal('webrtc'), voiceSessionId: z.literal(a.id), clientSecret: z.string().min(1).max(8192), offerUrl: z.literal('/plugins/openai/realtime/calls'), clientControl: z.unknown().optional() }).parse(await this.gateway.request('talk.client.create', { sessionKey: session.key, voiceSessionId: a.id, provider: 'openai', model, mode: 'realtime', transport: 'webrtc', brain: 'agent-consult', capabilities: ['voice-transcript'] }));
       if (result.clientControl) throw Error('Dictation needs the browser-owned audio route.');
       const status = this.gateway.status(); if (status.generation !== a.generation || !status.url) throw Error('Dictation connection changed.');

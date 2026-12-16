@@ -523,13 +523,29 @@ for (const {sources, prior:{version:prior}, version, buildVersion} of retainedRe
     ]) {
       const crossed = structuredClone(proof);
       change(crossed.qualificationBinding);
-      const wrongFamily=version!=='2.42.1' && Object.values(crossed.qualificationBinding.targets).some(t=>t.version==='2.42.1');
+      const wrongFamily=Object.values(crossed.qualificationBinding.targets)
+        .some(t=>['2.42.1','2.42.2'].includes(t.version)&&t.version!==version);
       assert.throws(() => verifyStartupRetainedProjection(crossed, crossed.request), wrongFamily
         ? /reviewed-retained-service-producer-required/ : /retained-target-release-binding-changed/);
     }
   });
 }
 
+
+test('the Assistant patch rejects either old release as a target or an incorrect installed build',()=>{
+  const prior={version:'2.42.1',buildVersion:'1.0.481'};
+  const target={version:'2.42.2',buildVersion:'1.0.482'};
+  const valid={private:target,public:target};
+  const refusal=/retained-service-version-or-build-changed/;
+  checkRetainedServicePair(prior,valid);
+  for(const wrong of [{...prior,buildVersion:'1.0.480'},{...prior,version:'2.42.0'},
+      {version:'2.36.5',buildVersion:'1.0.446'}])
+    assert.throws(()=>checkRetainedServicePair(wrong,valid),refusal);
+  for(const side of ['private','public']){
+    for(const other of [prior,{...target,buildVersion:'1.0.481'},undefined])
+      assert.throws(()=>checkRetainedServicePair(prior,{...valid,[side]:other}),refusal);
+  }
+});
 
 test('4.1 rejects a relabelled donor even if its original sources were reviewed', t=>{
   const {proof}=startupCommandFixture(t,{sources:serviceDonor,sameSchema60:true});

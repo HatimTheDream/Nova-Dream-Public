@@ -16,6 +16,7 @@ const savedSchema = z.object({
   originalCapture: prepareConversationCleanupSchema.optional(), originalDecision: decideConversationCleanupSchema.optional(),
 }).strict();
 export type CleanupSelection = z.infer<typeof savedSchema>;
+export const readSavedChatMove = (raw: unknown) => savedSchema.parse(raw);
 type Pending = z.infer<typeof pendingSchema>;
 type History = { items: ConversationCleanupSummary[]; total: number; nextOffset: number | null };
 type Identity = { id: string; epoch?: string; digest?: string };

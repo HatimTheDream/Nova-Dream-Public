@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { ConversationMessage } from '../../../packages/domain/assistant';
 import { capturedMessageAuthor } from '../../../packages/domain/direct-agent';
 import { UserRound } from './icons';
+import { useAssistantPeople, agentLook } from './assistant-people';
 import { SquareLynx } from './nova/square-lynx/SquareLynx';
 import './transcript-identity.css';
 
@@ -15,13 +16,18 @@ export function messageSpeaker(message: ConversationMessage) {
 }
 
 export function TranscriptIdentity({ message, badge }: { message: ConversationMessage; badge?: string }) {
-  const speaker = messageSpeaker(message);
+  const { snapshot, lead, owner } = useAssistantPeople();
   const author = capturedMessageAuthor(message);
+  const label = messageSpeaker(message);
+  const speaker = !author && message.role === 'assistant' && label ? lead?.name ?? label : label;
+  const appearance = message.role === 'user'
+    ? owner?.appearance ?? author?.appearance
+    : author ? agentLook(snapshot, author.recordId, author.appearance) : lead?.appearance;
   if (!speaker) return null;
   return <div className={`transcript-identity identity-${message.role}`}>
-    <span className="transcript-identity-avatar" aria-hidden="true">{message.role === 'user' && !author?.appearance
+    <span className="transcript-identity-avatar" aria-hidden="true">{message.role === 'user' && !appearance
       ? <UserRound size={18}/>
-      : <SquareLynx appearance={author?.appearance} size="icon" accessibility={{ mode: 'decorative' }}/>}</span>
+      : <SquareLynx appearance={appearance} size="icon" accessibility={{ mode: 'decorative' }}/>}</span>
     <span className="transcript-identity-name">{speaker}</span>
     {badge && <span className="match-label">{badge}</span>}
   </div>;

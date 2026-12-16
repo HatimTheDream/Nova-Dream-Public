@@ -21,6 +21,12 @@ export const serviceUpgrade = {
   version:'2.42.1',buildVersion:'1.0.481',previousVersion:'2.42.0',previousBuild:'1.0.480',
   sources:startup.retainedServiceUpgrade.sources,
 };
+export const assistantUpgrade = {
+  prior:{version:'2.42.1',buildVersion:'1.0.481'},
+  version:'2.42.2',buildVersion:'1.0.482',previousVersion:'2.42.1',previousBuild:'1.0.481',
+  sources:startup.retainedAssistantUpgrade.sources,
+};
+const serviceCases=[serviceUpgrade,assistantUpgrade];
 export const retainedReleases = [
   {sources:startup.RETAINED_TARGET_STARTUP_SOURCES, prior:{version:'2.28.50',buildVersion:'1.0.423'},
     ...seed, previousVersion:'2.28.50', previousBuild:'1.0.423'},
@@ -34,12 +40,12 @@ export const retainedReleases = [
   successor(startup.RETAINED_2_36_4_STARTUP_SOURCES, '2.36.4','1.0.445','2.36.3','1.0.444'),
   {sources:startup.RETAINED_2_36_5_STARTUP_SOURCES, prior:{version:'2.36.4',buildVersion:'1.0.445'},
     version:'2.36.5',buildVersion:'1.0.446',previousVersion:'2.36.4',previousBuild:'1.0.445'},
-  ...(serviceUpgrade.sources ? [serviceUpgrade] : []),
+  ...serviceCases.filter(row=>row.sources),
 ];
 
 // Registered transitions still need a distinct four-file review. Do not
 // count an unpinned producer as an accepted source or a passing preflight.
-const requirements = serviceUpgrade.sources ? retainedReleases : [...retainedReleases,serviceUpgrade];
+const requirements = [...retainedReleases,...serviceCases.filter(row=>!row.sources)];
 export function transitionGaps({version, buildVersion}, prior, cases = requirements) {
   const gaps = [];
   for (const app of [prior, {version, buildVersion}]) {
@@ -119,18 +125,20 @@ import json, runpy, sys
 policy = runpy.run_path(sys.argv[1])
 registered = policy['RETAINED_TARGET_RELEASES']
 seen, gaps = set(), []
-cases, upgrade = json.load(sys.stdin)
+cases, upgrades = json.load(sys.stdin)
 def closed_parent(prior):
     producer = next((digest for digest, (_, v, build) in registered.items()
                      if (v, build) == (prior['version'], prior['buildVersion'])), None)
     return {'adapterSha256': producer, 'purpose': 'qualified-retained-target-release-' + prior['version']}
-targets = {k: {f: upgrade[f] for f in ('version','buildVersion')} for k in ('private','public')}
-try:
-    policy['check_retained_service_pair'](upgrade['prior'], targets, closed_parent(upgrade['prior']))
-except RuntimeError as error:
-    gaps.append('Python service predecessor mismatch (' + str(error) + ')')
-if policy['RETAINED_SERVICE_UPGRADE'].get('sources') != upgrade.get('sources'):
-    gaps.append('Python service source review differs')
+for upgrade in upgrades:
+    targets = {k: {f: upgrade[f] for f in ('version','buildVersion')} for k in ('private','public')}
+    try:
+        policy['check_retained_service_pair'](upgrade['prior'], targets, closed_parent(upgrade['prior']))
+    except RuntimeError as error:
+        gaps.append('Python service predecessor mismatch (' + str(error) + ')')
+    rule = policy['service_upgrade_for'](upgrade['version'])
+    if not rule or rule.get('sources') != upgrade.get('sources'):
+        gaps.append('Python service source review differs for ' + upgrade['version'])
 for row in cases:
     sources, prior = row['sources'], row['prior']
     producer = sources['qualified-startup.py']
@@ -147,9 +155,11 @@ for row in cases:
 for producer in registered.keys() - seen:
     gaps.append('Missing test case for Python startup target ' + registered[producer][1])
 print(json.dumps(gaps))
-`, consumer], {input:JSON.stringify([cases,serviceUpgrade]), encoding:'utf8', windowsHide:true, timeout:15000}));
-  try { startup.checkRetainedServicePair(serviceUpgrade.prior,{private:serviceUpgrade,public:serviceUpgrade}); }
-  catch { gaps.push('JavaScript service predecessor mismatch'); }
+`, consumer], {input:JSON.stringify([cases,serviceCases]), encoding:'utf8', windowsHide:true, timeout:15000}));
+  for(const row of serviceCases) {
+    try { startup.checkRetainedServicePair(row.prior,{private:row,public:row}); }
+    catch { gaps.push('JavaScript service predecessor mismatch for ' + row.version); }
+  }
   for (const row of cases) {
     const sha256 = row.sources['qualified-startup.py'];
     if (!isDeepStrictEqual(startup.reviewedStartupSources({sha256}), row.sources))

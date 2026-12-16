@@ -5,7 +5,7 @@ import type { ChatGptAccountStatus } from '../../../packages/domain/sign-in';
 import { request } from './api';
 import { RefreshReader } from './refresh-reader';
 import { pollReader } from './polling';
-import { accountHealth, accountOrder, allowanceLabel, remainingAllowance } from './chatgpt-account-controls';
+import { accountHealth, accountOrder } from './chatgpt-account-controls';
 import './chatgpt-accounts.css';
 
 export function ConversationAccountSelect({ status, conversation, blocked, stale = false, onChange }: { status?: ChatGptAccountStatus; conversation?: Conversation; blocked: boolean; stale?: boolean; onChange: (profileId: string | null) => void }) {
@@ -29,15 +29,20 @@ type AccountOptions = {
 };
 
 export function useConversationAccount({ snapshot, conversation, connection, visible, blocked, onChange }: AccountOptions) {
-  const active = visible && connection.state === 'ready' && (!!conversation || !connection.modelAuthReady);
+  const active = visible && connection.state === 'ready';
   const identity = JSON.stringify([snapshot.epoch, snapshot.deviceId, conversation?.id, connection.generation, connection.url]);
   const key = active ? JSON.stringify([identity, connection.modelAuthReady]) : '';
   const context = useRef({ identity, key }); context.current = { identity, key };
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [reading, setReading] = useState<{ key: string; status?: ChatGptAccountStatus; stale: boolean }>();
+  const requested = useRef<string | undefined>(undefined);
   const [reader] = useState(() => new RefreshReader({
     identity: () => context.current.key,
-    read: signal => request<ChatGptAccountStatus>('assistant/account', undefined, signal),
+    read: signal => {
+      const force = !!requested.current && requested.current === context.current.key;
+      requested.current = undefined;
+      return request<ChatGptAccountStatus>(force ? 'assistant/account?refresh=1' : 'assistant/account', undefined, signal);
+    },
     accept: status => setReading({ key: context.current.key, status, stale: false }),
     fail: () => {
       const failed = context.current.key;
@@ -52,7 +57,11 @@ export function useConversationAccount({ snapshot, conversation, connection, vis
     return () => { stop(); reader.cancel(); };
   }, [key, reader]);
   const current = active && reading?.key === key ? reading : undefined;
-  const refresh = () => key && context.current.key === key ? reader.refresh() : Promise.resolve();
+  const refresh = (force = false) => {
+    if (!key || context.current.key !== key) return Promise.resolve();
+    if (force) requested.current = key;
+    return reader.refresh();
+  };
   const change = async (profileId: string | null) => {
     if (!conversation || blocked || busy || !current?.status || current.stale || context.current.key !== key) return;
     setBusy(true); setError('');
@@ -61,22 +70,4 @@ export function useConversationAccount({ snapshot, conversation, connection, vis
     finally { if (context.current.identity === identity) setBusy(false); }
   };
   return { status: current?.status, conversation, blocked: blocked || busy, stale: !!current?.stale, error, refresh, onChange: (profileId: string | null) => void change(profileId) };
-}
-
-export function ConversationAccountPanel(props: ReturnType<typeof useConversationAccount> & { openAccounts?: () => void }) {
-  return <div className="conversation-account-panel">
-    <span className="menu-heading">ChatGPT Account</span>
-    <ConversationAccountSelect {...props}/>
-    <div className="conversation-account-usage">{accountOrder(props.status).map(id => {
-      const account = props.status!.accounts!.find(value => value.profileId === id)!;
-      if (account.duplicateOf) return null;
-      const usage = account.usage;
-      return <div key={id}><strong>{account.label}</strong><span>{account.health !== 'ready' ? `${accountHealth(account.health)} · ` : ''}{props.stale || usage.state === 'stale' ? 'Last Known · ' : ''}{usage.state === 'unavailable' || !usage.windows.length ? 'Allowance Unavailable' : usage.windows.map(window => {
-        const left = remainingAllowance(window.usedPercent);
-        return `${allowanceLabel(window.label)}: ${left === null ? 'Unavailable' : `${Math.round(left)}% Left`}`;
-      }).join(' · ')}</span></div>;
-    })}</div>
-    {props.openAccounts && <button onClick={props.openAccounts}>Manage Accounts</button>}
-    {props.error && <p className="field-error" role="alert">{props.error}</p>}
-  </div>;
 }

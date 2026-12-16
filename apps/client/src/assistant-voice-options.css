@@ -1,0 +1,19 @@
+.voice-options { display: grid; gap: 14px; min-width: 0; overflow-wrap: anywhere; }
+.voice-person { display: flex; gap: 14px; align-items: center; font-size: 1.125rem; }
+.voice-person .nova-assistant-mark { width: 68px; border-radius: 23%; }
+:root body .voice-options button.voice-choice {
+  display: flex; gap: 12px; align-items: center; text-align: left; justify-content: flex-start;
+  padding: 13px 14px; border: 1px solid var(--line); color: var(--text); border-radius: 16px;
+  background: var(--surface); width: 100%; box-shadow: none; line-height: 1.35; white-space: normal;
+}
+.voice-choice svg { flex: none; color: var(--violet); }
+:root body .voice-options button.connected-choice { background: var(--soft-violet); border-color: transparent; }
+:root body .voice-options button.voice-choice:is(:hover,:focus-visible):enabled { border-color: var(--violet); }
+.voice-options p { margin: 0; line-height: 1.5; }
+.voice-options .metadata, .voice-choice small {
+  color: var(--muted); display: block; font-size: .8125rem; font-weight: 470;
+}
+.voice-choice small { margin-top: 3px; }
+.voice-help { display: grid; gap: 10px; }
+.voice-help button { min-height: 44px; }
+.read-aloud-controls .nova-assistant-mark { width: 32px; border-radius: 28%; }

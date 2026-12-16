@@ -9,6 +9,7 @@ import { GroupMessageJournal, groupMessageKey, writingFromDraft } from './group-
 import { GroupMessageReader, groupDigest, preparationUrl, type GroupRoundView } from './group-message-reader';
 import { registerRecordDraftNavigation } from './record-draft-navigation';
 import { SquareLynx } from './nova/square-lynx/SquareLynx';
+import { agentLook, ownerProfile } from './assistant-people';
 import { GroupReplyControls } from './GroupReplyControls';
 import { GroupMessageRecovery } from './GroupMessageRecovery';
 import { GroupContextInspector } from './GroupContextInspector';
@@ -211,7 +212,7 @@ export function GroupMessaging(props: Props) {
           <button className="group-round-heading" aria-expanded={!!detail} disabled={reader.busy} onClick={() => detail ? setOpenRound(null) : void open(row.id)}>
             <span>{row.preview || 'Prepared Message'}</span><small>{new Date(row.at).toLocaleString()} · {row.recipientMembershipIds.length} {row.recipientMembershipIds.length === 1 ? 'Recipient' : 'Recipients'}</small>
           </button>
-          {detail && <GroupTranscriptRound detail={detail} members={members} disabled={!journal || journal.invalid || journal.busy}
+          {detail && <GroupTranscriptRound snapshot={snapshot} detail={detail} members={members} disabled={!journal || journal.invalid || journal.busy}
             writing={writing} change={change} deviceId={snapshot.deviceId} refresh={() => void open(row.id)} inspect={setInspection}/>}
         </article>;
       })}
@@ -310,17 +311,18 @@ export function GroupContextChoices({ writing, snapshot, disabled, change, inspe
   </details>;
 }
 
-export function GroupTranscriptRound({ detail, members, writing, change, disabled, deviceId, refresh, inspect }: {
-  detail: GroupRoundView; members: GroupMember[]; writing?: import('./group-message-journal').GroupWriting;
+export function GroupTranscriptRound({ snapshot, detail, members, writing, change, disabled, deviceId, refresh, inspect }: {
+  snapshot?: Snapshot; detail: GroupRoundView; members: GroupMember[]; writing?: import('./group-message-journal').GroupWriting;
   change: (patch: Partial<import('./group-message-journal').GroupWriting>) => void; disabled: boolean;
   deviceId?: string; refresh?: () => void;
   inspect?: (ref: GroupHistoryRef | GroupResponseRef) => void;
 }) {
   const { round, responses } = detail;
+  const ownerLook = ownerProfile(snapshot)?.appearance ?? round.owner?.value.appearance;
   const history = writing?.history ?? [], selected = writing?.responses ?? [];
   return <div className="group-round-detail">
     <div className="group-message group-owner-message">
-      <div className="group-message-author"><span className="transcript-identity-avatar" aria-hidden="true">{round.owner?.value.appearance ? <SquareLynx appearance={round.owner.value.appearance} size="icon" accessibility={{ mode: 'decorative' }}/> : <UserRound size={18}/>}</span><strong>{round.owner?.value.name || 'You'}</strong></div>
+      <div className="group-message-author"><span className="transcript-identity-avatar" aria-hidden="true">{ownerLook ? <SquareLynx appearance={ownerLook} size="icon" accessibility={{ mode: 'decorative' }}/> : <UserRound size={18}/>}</span><strong>{round.owner?.value.name || 'You'}</strong></div>
       <div className="group-message-bubble">{round.text}</div>
       <span className="metadata">Prepared · {round.recipients.map(r => r.captured.value.name).join(', ')}</span>
       {inspect && <button onClick={() => inspect({ roundId: round.id, sha256: detail.sha256 })}>Inspect This Message And Its Context</button>}
@@ -329,7 +331,7 @@ export function GroupTranscriptRound({ detail, members, writing, change, disable
         onChange={e => change({ history: e.target.checked ? [...history.filter(r => r.roundId !== round.id), { roundId: round.id, sha256: detail.sha256 }] : history.filter(r => r.roundId !== round.id) })}/>Include This Message As Context</label>
     </div>
     {responses.map((response, i) => <div key={response.attemptId} className="group-message group-agent-message">
-      <div className="group-message-author"><span className="transcript-identity-avatar" aria-hidden="true"><SquareLynx appearance={round.recipients[i].captured.value.appearance} size="icon" accessibility={{ mode: 'decorative' }}/></span><strong>{response.author.name}</strong>
+      <div className="group-message-author"><span className="transcript-identity-avatar" aria-hidden="true"><SquareLynx appearance={agentLook(snapshot, response.author.agentId, round.recipients[i].captured.value.appearance)} size="icon" accessibility={{ mode: 'decorative' }}/></span><strong>{response.author.name}</strong>
         <span>{response.author.position}</span>{!members.some(m => m.id === response.author.membershipId) && <small>Left Group</small>}</div>
       <div className="group-message-bubble">{response.text || (response.state === 'completed' ? 'Reply completed without text.' : 'No saved reply yet.')}</div>
       <span className="metadata">{groupReplyLabel(response.state)}{response.state === 'completed' && !response.selectable ? ' · Original Turn Unavailable' : ''}

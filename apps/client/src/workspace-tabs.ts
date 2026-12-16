@@ -12,7 +12,7 @@ export type WorkspaceView = z.infer<typeof viewSchema>;
 export type WorkspaceTab = { id: string; view: WorkspaceView };
 export type WorkspaceTabs = { tabs: WorkspaceTab[]; active: string; visible: boolean; expanded: boolean };
 export const viewId = (view: WorkspaceView) => view.kind === 'file' ? `file:${view.file.id}:${view.file.sha256}` : view.kind === 'plan' ? `plan:${view.planId}` : view.kind === 'sources' ? view.operationId ? `sources:reply:${view.operationId}` : 'sources:next' : view.kind;
-export const viewTitle = (view: WorkspaceView) => view.kind === 'file' ? view.file.name : view.kind === 'plan' ? 'Plan' : view.kind === 'sources' ? view.operationId ? 'Captured Sources' : 'Message Context' : ({ home: 'Workspace', files: 'Files', changes: 'Review', live: 'Live View', browser: 'Browser', team: 'Team Work', history: 'Run History', cleanup: 'Conversation Cleanup', projects: 'Projects' })[view.kind];
+export const viewTitle = (view: WorkspaceView) => view.kind === 'file' ? view.file.name : view.kind === 'plan' ? 'Plan' : view.kind === 'sources' ? view.operationId ? 'Captured Sources' : 'Message Context' : ({ home: 'Workspace', files: 'Files', changes: 'Review', live: 'Live View', browser: 'Browser', team: 'Team Work', history: 'Run History', cleanup: 'Saved Requests', projects: 'Projects' })[view.kind];
 export const emptyWorkspace = (): WorkspaceTabs => ({ tabs: [{ id: 'home', view: { kind: 'home' } }], active: 'home', visible: false, expanded: false });
 export function restoreWorkspace(value: unknown): WorkspaceTabs {
   const parsed = z.object({ tabs: z.array(z.object({ id: z.string(), view: viewSchema }).strict()).max(100), active: z.string(), visible: z.boolean(), expanded: z.boolean() }).strict().safeParse(value);

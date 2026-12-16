@@ -28,7 +28,7 @@ const hooks = registerHooks({
   },
 });
 const { ConversationSettings } = await import('../apps/client/src/ConversationSettings');
-const { ConversationRow } = await import('../apps/client/src/ConversationRow');
+const { ConversationRow, MoveChatDialog } = await import('../apps/client/src/ConversationRow');
 const { ConversationReader } = await import('../apps/client/src/ConversationReader');
 const { ConversationQuickActions } = await import('../apps/client/src/ConversationQuickActions');
 hooks.deregister();
@@ -242,7 +242,8 @@ const nodes = (node: any, disabled = false): any[] => node == null || typeof nod
 const text = (node: any): string => node == null || typeof node === 'boolean' ? '' : typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(text).join('') : text(node.props?.children);
 function componentHost(surface: 'settings' | 'row' | 'reader' | 'quick', current: Conversation, operations: AssistantOperation[] = []) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, symbol);
-  let cursor = 0, tree: any, closed = 0;
+  let cursor = 0, tree: any, closed = 0, target: Conversation | undefined;
+  const askDelete = (row: Conversation) => { target = { ...row }; };
   const cells: any[] = [], edits: ConversationChanges[] = [];
   Object.defineProperty(globalThis, symbol, { configurable: true, value: {
     state(initial: any) { const i = cursor++; const cell = cells[i] ??= { value: typeof initial === 'function' ? initial() : initial }; return [cell.value, (next: any) => { cell.value = typeof next === 'function' ? next(cell.value) : next; }]; },
@@ -257,9 +258,10 @@ function componentHost(surface: 'settings' | 'row' | 'reader' | 'quick', current
   function render() {
     cursor = 0;
     if (surface === 'settings') tree = ConversationSettings({ conversation: current, controller, snapshot, close: () => { closed++; } });
-    else if (surface === 'quick') tree = ConversationQuickActions({ conversation: current, blocked: true, visibilityBlocked: hiding => conversationVisibilityBlocked(current, operations, [], false, hiding), edit: changes => controller.edit(current, changes), close: () => { closed++; }, projects: [] });
-    else if (surface === 'row') tree = ConversationRow({ conversation: current, controller, snapshot, selected: false, hasDraft: true, updatedAt: '2026-10-04T10:00:00Z', open() {}, refreshWorkspace: async () => {} }).props.children(() => { closed++; });
+    else if (surface === 'quick') tree = ConversationQuickActions({ askDelete, conversation: current, blocked: true, visibilityBlocked: hiding => conversationVisibilityBlocked(current, operations, [], false, hiding), edit: changes => controller.edit(current, changes), close: () => { closed++; }, projects: [] });
+    else if (surface === 'row') tree = ConversationRow({ askDelete, conversation: current, controller, snapshot, selected: false, hasDraft: true, updatedAt: '2026-10-04T10:00:00Z', open() {}, refreshWorkspace: async () => {} }).props.children(() => { closed++; });
     else tree = ConversationReader({ target: { epoch, conversationId: current.id, nativeId: current.nativeId! }, snapshot, controller, close() {}, change() {}, sidebarControls: null, navigationCovered: false, refreshWorkspace: async () => {} });
+    if (target) tree = MoveChatDialog({ target, controller, keepOpen: false, close() { target = undefined; } });
   }
   function button(label: string) { const found = nodes(tree).find(({ node }) => node.type === 'button' && text(node) === label); assert.ok(found, `Missing ${label}`); return found; }
   render();
@@ -285,6 +287,7 @@ for (const surface of ['settings', 'row'] as const) {
         assert.equal(h.button(surface === 'row' ? 'Rename' : 'Save changes').disabled, true);
         assert.equal(h.button('Pin').disabled, true);
         await h.click(label);
+        if (label === 'Delete') { assert.deepEqual(h.edits, []); await h.click('Move To Deleted'); }
         assert.deepEqual(h.edits, [changes]); assert.equal(h.closed, 1);
       } finally { h.close(); }
     }
@@ -399,13 +402,32 @@ test('header quick actions distinguish local moves from blocked native settings 
   const current = conversation({ pendingSettings: pending, state: 'unknown' });
   for (const [label, changes] of [['Delete chat', { deleted: true }], ['Archive', { archived: true }]] as const) {
     const h = componentHost('quick', current, [{ conversationId: current.id, state: 'unknown' } as AssistantOperation]);
-    try { assert.equal(h.button('Pin').disabled, true); await h.click(label); assert.deepEqual(h.edits, [changes]); } finally { h.close(); }
+    try {
+      assert.equal(h.button('Pin').disabled, true); await h.click(label);
+      if (label === 'Delete chat') { assert.deepEqual(h.edits, []); await h.click('Move To Deleted'); }
+      assert.deepEqual(h.edits, [changes]);
+    } finally { h.close(); }
   }
   const operation = { conversationId: current.id, state: 'running' } as AssistantOperation;
   const active = componentHost('quick', current, [operation]);
   try { assert.equal(active.button('Delete chat').disabled, true); assert.equal(active.button('Archive').disabled, true); } finally { active.close(); }
   const restored = componentHost('quick', { ...current, archived: true, deleted: true }, [operation]);
   try { await restored.click('Restore chat'); assert.deepEqual(restored.edits, [{ deleted: false }]); } finally { restored.close(); }
+});
+
+for (const surface of ['row', 'quick'] as const) test(surface + ': cancelling or encountering a newer chat revision cannot move it', async () => {
+  const current = conversation(), h = componentHost(surface, current);
+  const action = surface === 'row' ? 'Delete' : 'Delete chat';
+  try {
+    await h.click(action); await h.click('Cancel');
+    assert.deepEqual(h.edits, []);
+    await h.click(action);
+    current.revision++; h.render();
+    const submit = h.button('Move To Deleted');
+    assert.equal(submit.disabled, true);
+    submit.node.props.onClick(); await tick();
+    assert.deepEqual(h.edits, []);
+  } finally { h.close(); }
 });
 
 test('a pending native restore locks native settings while local visibility remains usable', async () => {
@@ -418,6 +440,7 @@ test('a pending native restore locks native settings while local visibility rema
       assert.equal(h.button('Pin').disabled, true);
       if (surface === 'settings') assert.equal(h.button('Save changes').disabled, true);
       await h.click(surface === 'row' ? 'Delete' : 'Move to Deleted');
+      if (surface === 'row') { assert.deepEqual(h.edits, []); await h.click('Move To Deleted'); }
       assert.deepEqual(h.edits, [{ deleted: true }]);
     } finally { h.close(); }
   }

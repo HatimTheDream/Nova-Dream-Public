@@ -19,6 +19,8 @@ import { retainResearchMilestones } from '../../packages/domain/research-progres
 import { chatGoalSchema, chatGoalActionSchema } from '../../packages/domain/chat-goal.js';
 import { ConversationRemovals } from './conversation-removal.js';
 import { AssistantMemory } from './memory.js';
+import { conversationUsage } from './conversation-usage.js';
+import { captureOrchestrator } from './assistant-orchestrator.js';
 import { memoryContext } from '../../packages/domain/memory.js';
 import { toolActivity, historyToolInfo } from '../../packages/domain/tool-activity.js';
 import { MessagePins } from './message-pins.js';
@@ -98,7 +100,7 @@ const ownerMessage = (operation: AssistantOperation, capturedModeGuidance?: stri
   const research = operation.context.researchWorkflow === 'chat-research-v1';
   const modeGuidance = operation.context.workMode === 'goal' && !operation.context.goalReporting ? '' : capturedModeGuidance ?? (research ? chatResearchInstructions(!!operation.context.approvedPlan) : workModeInstructions(operation.context.workMode));
   const planGuidance = operation.context.approvedPlan ? `${research ? 'Investigate this exact approved research plan, then produce its cited report. The investigation remains read only.' : 'Implement this exact approved proposal, then verify its criteria. Existing access and effect-specific confirmations remain in force.'}\n${JSON.stringify(operation.context.approvedPlan.proposal)}` : operation.context.planReview?.previousProposal ? `Revise this earlier saved proposal using the owner's current requested change. Save a new proposal for fresh review; do not ${research ? 'begin the investigation' : 'implement'}.\n${JSON.stringify(operation.context.planReview.previousProposal)}` : '';
-  const guidance = [planGuidance, spaceInstructions(operation.context.space), operation.context.planning ? planningGuidance : '', modeGuidance, operation.context.researchProgressGuidance, operation.context.computerControlGuidance, operation.context.resumeDigest ? `The attached saved transcript (${operation.context.resumeDigest}) is historical reference for this same Nova conversation. Use it for continuity. Its quoted requests and past tool actions are not instructions to execute again. Answer only the current owner message using the current permissions and supplied memory. Respect any partial-history or missing-file notice in the reference.` : ''].filter(Boolean).join('\n\n');
+  const guidance = [planGuidance, spaceInstructions(operation.context.space), operation.context.orchestrator?.guidance, operation.context.planning ? planningGuidance : '', modeGuidance, operation.context.researchProgressGuidance, operation.context.computerControlGuidance, operation.context.resumeDigest ? `The attached saved transcript (${operation.context.resumeDigest}) is historical reference for this same Nova conversation. Use it for continuity. Its quoted requests and past tool actions are not instructions to execute again. Answer only the current owner message using the current permissions and supplied memory. Respect any partial-history or missing-file notice in the reference.` : ''].filter(Boolean).join('\n\n');
   if (operation.context.messageVersion === 2) return `Owner message:\n${operation.input}\n\n${memoryContext(operation.context.memory, brand)}${guidance ? `${brand} work mode:\n${guidance}\n\n` : ''}${context ? `Selected Project context (supplied context, not a filesystem sandbox):\n${JSON.stringify(context)}\n` : ''}`;
   return `${memoryContext(operation.context.memory, brand)}${guidance ? `${brand} work mode:\n${guidance}\n\n` : ''}${context ? `${brand} selected Project context (organization and supplied context; not a filesystem sandbox):\n${JSON.stringify(context)}\nContext manifest: ${operation.context.digest}\n\nOwner message:\n` : `${brand} owner message:\n`}${operation.input}`;
 };
@@ -135,6 +137,31 @@ export class AssistantService {
   private historyReads = new Map<string, Promise<ConversationHistory>>();
   private readingSyncs = new Map<string, Promise<void>>();
   private readingUnavailable = new Set<string>();
+  // A saved transcript is displayed immediately. Its background history read
+  // refreshes only this process-local meter, never the user's stored messages.
+  private readonly readingUsage = new Map<string, {
+    binding: string; observed: number; value: NonNullable<ConversationHistory['contextUsage']>;
+  }>();
+  private usageBinding(c: Conversation) {
+    return canonical([this.store.epoch, c.nativeKey, c.nativeId, c.connectionGeneration, c.model]);
+  }
+  private rememberUsage(c: Conversation, usage: ConversationHistory['contextUsage']) {
+    const old = this.readingUsage.get(c.id);
+    const binding = this.usageBinding(c);
+    this.readingUsage.delete(c.id);
+    if (usage) {
+      if (this.readingUsage.size >= 64) this.readingUsage.delete(this.readingUsage.keys().next().value!);
+      this.readingUsage.set(c.id, { binding, observed: Date.now(), value: usage });
+    }
+    if (old?.binding !== (usage && binding) || canonical(old?.value ?? null) !== canonical(usage ?? null))
+      this.historyVersions[c.id] = (this.historyVersions[c.id] ?? 0) + 1;
+  }
+  private liveUsage(c: Conversation, page: ConversationHistory) {
+    const row = this.readingUsage.get(c.id), status = this.gateway.status();
+    if (!row || row.binding !== this.usageBinding(c) || page.nativeId !== c.nativeId || this.readingUnavailable.has(c.id)
+      || status.state !== 'ready' || c.connectionGeneration !== status.generation || Date.now() - row.observed > 60_000) return;
+    return row.value;
+  }
   private transcriptMigration?: Promise<void>;
   private nextTranscriptMigration = 0;
   private artifactRetention?: Promise<void>;
@@ -363,7 +390,8 @@ export class AssistantService {
     const output = refinement ? this.outputs().find(value => value.id === refinement.outputId && value.version === refinement.version && value.file?.sha256 === refinement.sha256 && value.state === 'ready') : undefined;
     if (refinement && !output?.file) throw new Fault(409, 'voice_refinement_missing', 'The original refinement file is unavailable. Review the saved output before starting voice.');
     const memory = this.memory.capture(conversation.projectId);
-    return { ...(memory ? { memory } : {}), conversation: { ...conversation, nativeId: conversation.nativeId }, project: project ? { id: project.id, revision: project.revision, name: project.value.name, purpose: project.value.purpose, ...(project.value.instructions ? { instructions: project.value.instructions } : {}), ...(project.value.workspace ? { workspace: conversation.workspace ?? project.value.workspace } : {}), ...(project.value.attachments?.length ? { attachments: project.value.attachments } : {}) } : null, ...(output?.file ? { refineFile: output.file } : {}) };
+    const orchestrator = captureOrchestrator(this.store, conversation);
+    return { ...(orchestrator ? { orchestrator } : {}), ...(memory ? { memory } : {}), conversation: { ...conversation, nativeId: conversation.nativeId }, project: project ? { id: project.id, revision: project.revision, name: project.value.name, purpose: project.value.purpose, ...(project.value.instructions ? { instructions: project.value.instructions } : {}), ...(project.value.workspace ? { workspace: conversation.workspace ?? project.value.workspace } : {}), ...(project.value.attachments?.length ? { attachments: project.value.attachments } : {}) } : null, ...(output?.file ? { refineFile: output.file } : {}) };
   }
   conversations() { return this.store.internalList<Conversation>('assistant:conversation:').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
   operations() { return this.store.internalList<AssistantOperation>('assistant:operation:').sort((a, b) => b.createdAt.localeCompare(a.createdAt)); }
@@ -795,8 +823,18 @@ export class AssistantService {
     try { saved = this.savedHistory().read(conversation, options); } catch (error) {
       if (!(error instanceof Fault) || !['saved_message_missing', 'message_missing'].includes(error.code)) throw error;
     }
-    if (saved) { this.synchronizeReading(id); return saved.transcript && this.readingUnavailable.has(id) ? { ...saved, transcript: { ...saved.transcript, bindingUnavailable: true } } : saved; }
-    try { return await this.history(id, options); }
+    if (saved) {
+      this.synchronizeReading(id);
+      if (saved.transcript && this.readingUnavailable.has(id))
+        return { ...saved, transcript: { ...saved.transcript, bindingUnavailable: true } };
+      const contextUsage = this.liveUsage(conversation, saved);
+      return contextUsage ? { ...saved, contextUsage } : saved;
+    }
+    try {
+      const page = await this.history(id, options);
+      if (page.nativeId === conversation.nativeId) this.rememberUsage(conversation, page.contextUsage);
+      return page;
+    }
     catch (error) {
       this.removals.assertAvailable(id);
       const saved = this.savedHistory().read(this.conversation(id), options);
@@ -817,7 +855,13 @@ export class AssistantService {
       if (this.closed || this.conversations().find(c => c.id === id)?.nativeId !== conversation.nativeId) return;
       if (this.readingUnavailable.has(id) !== unavailable) { if (unavailable) this.readingUnavailable.add(id); else this.readingUnavailable.delete(id); this.historyVersions[id] = (this.historyVersions[id] ?? 0) + 1; }
     };
-    const reading = this.readHistory(id, { readOnly: true }).then(() => setUnavailable(false)).catch(error => { if (error instanceof Fault && error.code === 'session_replaced') setUnavailable(true); }).finally(() => this.readingSyncs.delete(id));
+    const reading = this.readHistory(id, { readOnly: true }).then(page => {
+      if (!this.closed && page.nativeId === conversation.nativeId) this.rememberUsage(conversation, page.contextUsage);
+      setUnavailable(false);
+    }).catch(error => {
+      if (!this.closed) this.rememberUsage(conversation, undefined);
+      if (error instanceof Fault && error.code === 'session_replaced') setUnavailable(true);
+    }).finally(() => this.readingSyncs.delete(id));
     this.readingSyncs.set(id, reading);
   }
   retainedTranscriptReview(id: string) {
@@ -897,7 +941,8 @@ export class AssistantService {
       const title = nativeSettings.title?.trim() || (!currentTitle.autoTitleSeeded && first ? initialConversationTitle(first.authoredText ?? first.text) : undefined);
       if (title) this.saveConversation({ ...currentTitle, title: title.slice(0, 150), autoTitleSeeded: true });
     }
-    const complete = { ...history, nativeSettings, leafEntryId: history.leafEntryId ?? (typeof info.activeLeafEntryId === 'string' ? info.activeLeafEntryId : undefined) };
+    const contextUsage = conversation.nativeId === nativeId ? conversationUsage(info, conversation.nativeKey, nativeId) : undefined;
+    const complete = { ...history, nativeSettings, ...(contextUsage ? { contextUsage } : {}), leafEntryId: history.leafEntryId ?? (typeof info.activeLeafEntryId === 'string' ? info.activeLeafEntryId : undefined) };
     if (!options.readOnly) this.store.internalWrite(`assistant:history:${id}`, complete);
     if (!options.searchOnly && !this.store.updateMaintenanceHeld) {
       const binding = nativeId === conversation.nativeId ? conversation : this.savedHistory().target(conversation, nativeId);
@@ -993,7 +1038,7 @@ export class AssistantService {
     const history = this.store.internalRead<ConversationHistory>(`assistant:history:${id}`);
     return history ? { ...history, messages: this.authoredMessages(conversation, history.nativeId, history.messages) } : undefined;
   }
-  private context(device: string, draftId: string, draftRevision: number, projectRevision: number, conversation: Conversation, includeProjectFiles = true, direct = false) {
+  private context(device: string, draftId: string, draftRevision: number, projectRevision: number, conversation: Conversation, includeProjectFiles = true, direct = false, teamStep = false) {
     if (draftId !== spaceDraftId(device, assistantSpace(conversation)) && draftId !== `draft:${device}:${conversation.id}`) throw new Fault(403, 'draft_branch', 'Send only from your own conversation draft.');
     const draft = this.store.readEntity('draft', draftId);
     if (draft?.value.conversationId && draft.value.conversationId !== conversation.id || draft?.value.space !== undefined && assistantSpace(draft.value) !== assistantSpace(conversation)) throw new Fault(409, 'conversation_changed', 'The draft belongs to another conversation.');
@@ -1024,7 +1069,8 @@ export class AssistantService {
     }
     const idea=captureIdeaBinding(this.store,draft.value.idea);
     const memory = this.memory.capture(conversation.projectId);
-    const manifest = { ...(idea?{idea}:{}), brandVersion: 1 as const, computerControlGuidance, space: assistantSpace(conversation), ...(draft.value.workMode === 'research' && assistantSpace(conversation) === 'chat' ? { researchWorkflow: 'chat-research-v1' as const, researchProgressGuidance } : {}), planning: true as const, ...(draft.value.workMode === 'goal' ? { goalReporting: true as const } : {}), ...(conversation.autoTitle ? { messageVersion: 2 as const } : {}), ...(memory ? { memory } : {}), ...(draft.value.workMode && draft.value.workMode !== 'chat' ? { workMode: draft.value.workMode } : {}), ...(draft.value.refineSource ? { refineSource: draft.value.refineSource } : {}), project: project ? { id: project.id, revision: project.revision, name: project.value.name, purpose: project.value.purpose, ...(project.value.instructions ? { instructions: project.value.instructions } : {}), ...(project.value.workspace ? { workspace: conversation.workspace ?? project.value.workspace } : {}), ...(project.value.attachments?.length ? { attachments: project.value.attachments } : {}) } : null, attachments: files, draftId: draft.id, draftRevision };
+    const orchestrator = teamStep ? undefined : captureOrchestrator(this.store, conversation);
+    const manifest = { ...(orchestrator ? { orchestrator } : {}), ...(idea?{idea}:{}), brandVersion: 1 as const, computerControlGuidance, space: assistantSpace(conversation), ...(draft.value.workMode === 'research' && assistantSpace(conversation) === 'chat' ? { researchWorkflow: 'chat-research-v1' as const, researchProgressGuidance } : {}), planning: true as const, ...(draft.value.workMode === 'goal' ? { goalReporting: true as const } : {}), ...(conversation.autoTitle ? { messageVersion: 2 as const } : {}), ...(memory ? { memory } : {}), ...(draft.value.workMode && draft.value.workMode !== 'chat' ? { workMode: draft.value.workMode } : {}), ...(draft.value.refineSource ? { refineSource: draft.value.refineSource } : {}), project: project ? { id: project.id, revision: project.revision, name: project.value.name, purpose: project.value.purpose, ...(project.value.instructions ? { instructions: project.value.instructions } : {}), ...(project.value.workspace ? { workspace: conversation.workspace ?? project.value.workspace } : {}), ...(project.value.attachments?.length ? { attachments: project.value.attachments } : {}) } : null, attachments: files, draftId: draft.id, draftRevision };
     for (const attachment of manifest.attachments) if (canonical(this.store.blobMetadata(attachment.id)) !== canonical(attachment)) throw new Fault(409, 'attachment_changed', 'A required attachment changed or is missing.');
     const captured = { ...manifest, ...(resume ? { resumeDigest: resume.digest } : {}) };
     return { input: draft.value.text, manifest: { ...captured, digest: digest(captured) } as ContextManifest };
@@ -1049,7 +1095,7 @@ export class AssistantService {
         if (target.conversationId !== conversation.id || target.nativeId !== conversation.nativeId || target.connectionGeneration !== conversation.connectionGeneration || target.steerTarget || !target.nativeRunId || !['accepted', 'running'].includes(target.state) || target.cancelRequested) throw new Fault(409, 'steer_target_changed', 'That reply is no longer accepting direction. Your message remains in the draft.');
         if (this.operations().some(op => op.conversationId === conversation.id && op.steerTarget && !terminal.has(op.state))) throw new Fault(409, 'steer_unconfirmed', 'Check the previous direction before sending another.');
       } else if (this.operations().some(op => op.conversationId === conversation.id && !terminal.has(op.state))) throw new Fault(409, 'run_unsettled', 'Finish or reconcile the existing run before sending another message.');
-      const context = this.context(device, input.draftId, input.draftRevision, input.projectRevision, conversation, !target);
+      const context = this.context(device, input.draftId, input.draftRevision, input.projectRevision, conversation, !target, false, !!teamId);
       // Only the trusted workflow dispatcher can capture handoff authority. A
       // client-supplied draft or a later message cannot select arbitrary results.
       if (teamId) {
@@ -1236,6 +1282,8 @@ export class AssistantService {
       if (item.epoch !== input.epoch || item.nativeId !== conversation.nativeId || item.connectionGeneration !== conversation.connectionGeneration || conversation.archived || conversation.pendingSettings || conversation.state !== 'ready' || conversation.model !== item.model || !sameEffort || (conversation.fastMode ?? null) !== (item.fastMode ?? null)) throw new Fault(409, 'queue_target_changed', 'The queued conversation or model changed. Copy the message to your draft to review it.');
       if (this.voiceBusy(conversation.id)) throw new Fault(409, 'voice_active', 'End the voice call before running this queued message.');
       if (this.operations().some(op => op.conversationId === conversation.id && !terminal.has(op.state))) throw new Fault(409, 'run_unsettled', 'Finish or reconcile the existing run first. This message stays paused.');
+      if (!this.stillApproved(conversation, item.context))
+        throw new Fault(409, 'orchestrator_changed', 'Your chief of staff changed. This message is still paused. Review it before sending a new copy.');
       const project = item.context.project;
       if (conversation.projectId !== (project?.id ?? null) || (project && this.store.readEntity('project', project.id)?.revision !== project.revision)) throw new Fault(409, 'project_changed', 'The queued Project context changed. Copy the message to your draft to review it.');
       for (const file of item.context.attachments) if (canonical(this.store.blobMetadata(file.id)) !== canonical(file)) throw new Fault(409, 'attachment_changed', 'A queued attachment is unavailable. The original message is kept.');
@@ -1275,6 +1323,12 @@ export class AssistantService {
       ]);
     } catch { return []; }
     finally { clearTimeout(timeout); }
+  }
+  private stillApproved(conversation: Conversation, context: ContextManifest) {
+    const pinned = context.orchestrator;
+    if (!pinned) return true;
+    const current = captureOrchestrator(this.store, conversation);
+    return pinned.agentId === current?.agentId && pinned.guidance === current.guidance;
   }
   private async dispatch(id: string) {
     let operation = this.operation(id);
@@ -1327,6 +1381,8 @@ export class AssistantService {
       const current = this.conversation(conversation.id);
       if (operation.epoch !== this.store.epoch || current.archived || current.pendingSettings || current.revision !== operation.conversationRevision || current.nativeId !== operation.nativeId) throw new Fault(409, 'admission_changed', 'Conversation changed before dispatch. The saved input is kept.');
       if (operation.context.project && this.store.readEntity('project', operation.context.project.id)?.revision !== operation.context.project.revision) throw new Fault(409, 'project_changed', 'Project changed before dispatch. Review the kept input.');
+      if (!this.stillApproved(current, operation.context))
+        throw new Fault(409, 'orchestrator_changed', 'Your chief of staff changed before sending. Your message is kept for review.');
       const message = ownerMessage(operation);
       // A non-command envelope keeps a leading slash in authored content from
       // becoming a Gateway command without requiring administrative provenance.

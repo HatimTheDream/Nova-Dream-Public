@@ -266,14 +266,25 @@ export const retainedServiceUpgrade = Object.freeze({
     'qualified-startup.py':'af96c8a61910bf7dda298f3105cb8712f20b0b95e8cebe96534e29a7911121e8',
   }),
 });
+export const retainedAssistantUpgrade = Object.freeze({
+  prior:'2.42.1',priorBuild:'1.0.481',version:'2.42.2',build:'1.0.482',
+  sources:Object.freeze({
+    'contracts.py':'526264860dc4853fcb460f5292c467fa67ebc1d463cedc472211562249fd97ff',
+    'produce-startup-inputs.py':'9b928fd77a10a6ad946ccf858b5c48bed69b4f13dfaa5d54f66ca716be6d6e26',
+    'qualified-parent.py':'87dfd58860bf166219e0a73cab36c0ce8682a0aa3722cd53d05b6c9abafbed66',
+    'qualified-startup.py':'2b68d7dbc05b4813ec43d8fd5863ba9550a26601aab28e1864135a08ee0a6371',
+  }),
+});
+const serviceUpgrades=Object.freeze([retainedServiceUpgrade,retainedAssistantUpgrade]);
+const serviceUpgradeFor=version=>serviceUpgrades.find(rule=>rule.version===version);
 export function checkRetainedServicePair(prior,targets){
-  const rule=retainedServiceUpgrade;
-  if(prior?.version!==rule.prior || prior.buildVersion!==rule.priorBuild
+  const rule=serviceUpgradeFor(targets?.private?.version);
+  if(!rule || prior?.version!==rule.prior || prior.buildVersion!==rule.priorBuild
     || !same(Object.keys(targets??{}).sort(),['private','public'])
     || !Object.values(targets).every(t=>t?.version===rule.version&&t.buildVersion===rule.build))
     throw Error('retained-service-version-or-build-changed');
 }
-const requiresServiceUpgrade=targets=>Object.values(targets).some(t=>t?.version===retainedServiceUpgrade.version);
+const requiresServiceUpgrade=targets=>Object.values(targets).some(t=>serviceUpgradeFor(t?.version));
 // Match each complete producer family to one transition, even if two
 // releases share their installed predecessor and installation helpers.
 const retainedTargetReleases=[
@@ -314,12 +325,12 @@ export function checkNewStartupSources(sources){
     || earlierRunners.has(sources['qualified-startup.py']))
     throw Error('retained-service-producer-invalid');
 }
-const reviewedUpgrade=retainedServiceUpgrade.sources;
-if(reviewedUpgrade!==undefined){
-  checkNewStartupSources(reviewedUpgrade);
-  Object.freeze(reviewedUpgrade);
-  retainedTargetReleases.push(retainedServiceUpgrade);
-  sameSchemaSourceFamilies.push(reviewedUpgrade);
+for(const rule of serviceUpgrades){
+  if(rule.sources===undefined)continue;
+  checkNewStartupSources(rule.sources);
+  earlierRunners.add(rule.sources['qualified-startup.py']);
+  retainedTargetReleases.push(rule);
+  sameSchemaSourceFamilies.push(rule.sources);
 }
 const retainedTargetRelease=sources=>retainedTargetReleases.find(row=>same(sources,row.sources));
 const sameSchemaSources=sources=>sameSchemaSourceFamilies.some(v=>v!==null&&same(sources,v));
@@ -691,8 +702,10 @@ function verifyRetainedProjection(v,request,sources,antecedentOnly){
   const release=retainedTargetRelease(sources);
   // A historical family (including a generic same-schema runner) cannot
   // qualify a service successor, even if the supplied labels look right.
-  if(requiresServiceUpgrade(binding.targets))
-    need(release===retainedServiceUpgrade,'reviewed-retained-service-producer-required');
+  for(const target of Object.values(binding.targets)){
+    const required=serviceUpgradeFor(target.version);
+    if(required)need(release===required,'reviewed-retained-service-producer-required');
+  }
   if(release){
     need(request.producer.sha256===release.sources['qualified-startup.py']
       &&binding.prior.version===release.prior
@@ -866,7 +879,7 @@ function verifyRetainedProjection(v,request,sources,antecedentOnly){
 export function assertStartupQualifiedCandidate(proof,{operation,prior,candidates,artifacts,helpers,dependencyGraphSha256,applicationDependencies=null},sources=undefined){
   verifyStartupRetainedProjection(proof,proof.request,sources);
   const b=proof.qualificationBinding;
-  if(operation.version===retainedServiceUpgrade.version||requiresServiceUpgrade(b.targets))
+  if(serviceUpgradeFor(operation.version)||requiresServiceUpgrade(b.targets))
     checkRetainedServicePair(prior.manifest,b.targets);
   need(operation.agentVersion==='2026.9.8'&&operation.priorAgentVersion==='2026.9.8'
     &&operation.priorCandidateId===prior.id&&b.prior.candidateId===prior.id&&b.prior.version===prior.manifest.version

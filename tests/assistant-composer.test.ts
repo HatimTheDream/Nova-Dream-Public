@@ -117,7 +117,7 @@ test('new and existing composers block sending and voice while files are prepare
     for (const files of ['preparing', 'uploading', 'failed'] as const) {
       const view = renderComposer(files, existing);
       assert.equal(view.button('Send message').disabled, true);
-      assert.equal(view.buttons.some(button => button.label === 'Device voice'), false, 'Voice is secondary while a draft is being sent');
+      assert.equal(view.buttons.some(button => button.label === 'Voice chat'), false, 'Voice is secondary while a draft is being sent');
       const switches = view.buttons.filter(button => ['Chat', 'Work'].includes(button.label));
       assert.equal(switches.length, 2);
       assert.ok(switches.every(button => button.disabled));
@@ -125,7 +125,7 @@ test('new and existing composers block sending and voice while files are prepare
     }
     const ready = renderComposer('ready', existing);
     assert.equal(ready.button('Send message').disabled, false);
-    assert.equal(ready.buttons.some(button => button.label === 'Device voice'), false);
+    assert.equal(ready.buttons.some(button => button.label === 'Voice chat'), false);
   }
 });
 
@@ -183,15 +183,15 @@ test('the empty idle composer offers one primary voice action with dictation kep
       const view = renderComposer('ready', existing, false, text);
       const primary = view.buttons.filter(button => button.className.includes('send-button'));
       assert.equal(primary.length, 1);
-      assert.equal(primary[0].label, 'Device voice');
+      assert.equal(primary[0].label, 'Voice chat');
       assert.equal(primary[0].disabled, false);
       assert.equal(view.button('Dictate a message').disabled, false);
       assert.equal(view.buttons.some(button => button.label === 'Send message'), false);
     }
     for (const voicePhase of ['connecting', 'connected', 'ended'] as const) {
-      assert.equal(renderComposer('ready', existing, false, '', { voicePhase }).button('Device voice').disabled, true);
+      assert.equal(renderComposer('ready', existing, false, '', { voicePhase }).button('Voice chat').disabled, true);
     }
-    assert.equal(renderComposer('ready', existing, false, '', { disconnected: true }).button('Device voice').disabled, true);
+    assert.equal(renderComposer('ready', existing, false, '', { disconnected: true }).button('Voice chat').disabled, true);
   }
 });
 
@@ -202,7 +202,7 @@ test('text and file-only drafts offer Send, uploads do not flicker back to Voice
     for (const files of ['preparing', 'uploading', 'failed'] as const) {
       const view = renderComposer(files, existing, false, '');
       assert.equal(view.button('Send message').disabled, true);
-      assert.equal(view.buttons.some(button => button.label === 'Device voice'), false);
+      assert.equal(view.buttons.some(button => button.label === 'Voice chat'), false);
     }
   }
   assert.equal(renderComposer('ready', true, true, '').button('Stop reply').disabled, false);
@@ -223,7 +223,7 @@ test('direct composer is separate text-only chat and keeps unsupported controls 
   const ready = renderComposer('ready', true, false, 'Exact writing', { direct: true });
   assert.equal(ready.button('Send message').disabled, false);
   assert.match(ready.markup, /Exact Agent/);
-  for (const label of ['Queue message', 'Steer current reply', 'Device voice', 'Response settings', 'Add to message'])
+  for (const label of ['Queue message', 'Steer current reply', 'Voice chat', 'Response settings', 'Add to message'])
     assert.equal(ready.buttons.some(button => button.label.includes(label)), false, label);
   const active = renderComposer('ready', true, true, 'Newer writing', { direct: true });
   assert.equal(active.button('Stop reply').disabled, false);

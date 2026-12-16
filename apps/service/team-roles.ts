@@ -1,13 +1,11 @@
-import { saveRolesSchema, teamRolesSchema, type TeamRoles } from '../../packages/domain/team-roles.js';
+import { saveRolesSchema, type TeamRoles } from '../../packages/domain/team-roles.js';
+import { currentChart, writeChart } from './assistant-link.js';
 import { Fault, type Store } from './store.js';
 
-// A role is a chart label. It never participates in assignment or permission checks.
-const key = 'workspace:team-roles';
+// A chart match alone never changes the Assistant. Neither mode grants access.
 
 export function readTeamRoles(store: Store): TeamRoles {
-  const value = store.internalRead<TeamRoles>(key);
-  if (!value || value.epoch !== store.epoch) return { epoch: store.epoch, revision: 0, matches: {} };
-  return teamRolesSchema.parse(value);
+  return currentChart(store) ?? { epoch: store.epoch, revision: 0, matches: {} };
 }
 
 export function saveTeamRoles(store: Store, device: string, raw: unknown) {
@@ -22,7 +20,10 @@ export function saveTeamRoles(store: Store, device: string, raw: unknown) {
         throw new Fault(409, 'profile_changed', 'A profile changed. Review the affected role.');
     }
     const revision = current.revision + 1;
-    store.internalWrite<TeamRoles>(key, { epoch: store.epoch, revision, matches: input.matches });
+    writeChart(store, {
+      epoch: store.epoch, revision, matches: input.matches,
+      ...(input.useAsAssistant ? { useAsAssistant: true } : {}),
+    });
     return { revision };
   });
   // A replay acknowledges the original write but must never put an older chart back on screen.

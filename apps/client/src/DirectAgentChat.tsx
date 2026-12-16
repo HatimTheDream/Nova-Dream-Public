@@ -162,7 +162,7 @@ export function DirectAgentStatus({ conversation, snapshot, controller, scope, b
   };
   return <section className="direct-agent-status" aria-label="Direct chat recipient">
     <div className="direct-agent-person">
-      <SquareLynx appearance={binding.design.appearance} size="icon" accessibility={{ mode: 'decorative' }}/>
+      <SquareLynx appearance={agent && !agent.value.archived ? agent.value.appearance : binding.design.appearance} size="icon" accessibility={{ mode: 'decorative' }}/>
       <div><strong>{binding.design.name}</strong><span className="metadata">Direct chat · {binding.design.position || 'Saved agent'} · Original revision {binding.recipient.agentRevision}</span></div>
       {(canAssign || back) && <span className="compact-actions">
         {canAssign && <button className="compact-action" disabled={busy} onClick={() => prepare()} title="Prepare an assignment draft">Assign Work</button>}

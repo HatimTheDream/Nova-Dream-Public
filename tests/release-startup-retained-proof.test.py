@@ -233,6 +233,32 @@ class RetainedTargetBinding(unittest.TestCase):
                 subject.retained_target_release(family,binding,prior,{**donor,'adapterSha256':subject.RETAINED_TARGET_PRODUCER})
         self.assertNotIn(family['qualified-startup.py'],subject.RETAINED_TARGET_RELEASES)
 
+    def test_assistant_upgrade_uses_only_the_previous_closed_service_target(self):
+        prior = {'version': '2.42.1', 'buildVersion': '1.0.481'}
+        target = {'version': '2.42.2', 'buildVersion': '1.0.482'}
+        binding = {'prior': {'version': prior['version']},
+                   'targets': {side: dict(target) for side in ('private', 'public')}}
+        donor = {'adapterSha256': subject.RETAINED_SERVICE_UPGRADE['sources']['qualified-startup.py'],
+                 'purpose': 'qualified-retained-target-release-2.42.1'}
+        family = subject.RETAINED_ASSISTANT_UPGRADE['sources']
+        self.assertEqual(subject.retained_target_release(family, binding, prior, donor), '2.42.2')
+        for name in family:
+            with self.assertRaisesRegex(RuntimeError, 'retained-target-release-binding'):
+                subject.retained_target_release({**family, name: 'b'*64}, binding, prior, donor)
+        for edit in (
+            lambda b,p,d: p.update(buildVersion='1.0.480'),
+            lambda b,p,d: p.update(version='2.36.5', buildVersion='1.0.446'),
+            lambda b,p,d: d.update(purpose='qualified-retained-target-release-2.36.5'),
+            lambda b,p,d: d.update(adapterSha256=subject.RETAINED_2_36_5_SOURCES['qualified-startup.py']),
+            lambda b,p,d: b['targets']['private'].update(version='2.42.1'),
+            lambda b,p,d: b['targets']['public'].update(buildVersion='1.0.481'),
+            lambda b,p,d: b['targets'].pop('private'),
+        ):
+            args = copy.deepcopy((binding, prior, donor))
+            edit(*args)
+            with self.assertRaisesRegex(RuntimeError, 'retained-(service-version-build-or-donor|target-release-binding)'):
+                subject.retained_target_release(family, *args)
+
     def test_incomplete_or_reused_operator_sources_never_register(self):
         old = subject.RETAINED_2_36_5_SOURCES
         before = dict(subject.RETAINED_TARGET_RELEASES)

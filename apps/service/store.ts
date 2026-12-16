@@ -54,6 +54,7 @@ import { importedProgressSchema } from '../../packages/domain/profile-progressio
 import { buildProfileProgress, progressHistory, questCommandSchema, type PersonalQuest } from '../../packages/domain/profile-progression.js';
 import { backupFormat, backupSnapshotSchema, historyBackupSnapshotSchema, sealingBackupSnapshotSchema, backupPlainMaxBytes, type BackupSnapshot, type HistoryBackupSnapshot, type SealingBackupSnapshot } from '../../packages/domain/workspace-backup.js';
 import { hubLayoutKey, reconcileHubLayout, type HubLayout } from '../../packages/domain/hub-layout.js';
+import { currentChart, writeChart } from './assistant-link.js';
 import { assistantSpace, spaceDraftId, type AssistantSpace } from '../../packages/domain/assistant-space.js';
 import { contactEmails, contactMergeSchema, contactRestoreSchema, mergedContactValue } from '../../packages/domain/contacts.js';
 import { imagePreviewType } from './image-preview.js';
@@ -1280,6 +1281,19 @@ export class Store {
     },historyDraftTransaction);
     return this.#taskCatalogue?this.#taskCatalogue.mutation(execute):execute();
   }
+  private keepPortraitMatch(id: string, revision: number, prior: unknown, next: unknown) {
+    type Design = import('../../packages/domain/workspace-records.js').AgentDesign;
+    const { appearance: _previousLook, ...before } = prior as Design;
+    const { appearance: _nextLook, ...after } = next as Design;
+    if (after.archived || canonical(before) !== canonical(after)) return;
+    const team = currentChart(this);
+    if (!team) return;
+    const match = Object.values(team.matches).find(value => value?.id === id);
+    if (!match || match.revision !== revision) return;
+    match.revision++;
+    writeChart(this, { ...team, revision: team.revision + 1 });
+  }
+
   mutate(deviceId: string, raw: Command): Entity<unknown> {
     if(this.#draftCapacity)return this.mutateCapacityDraft(deviceId,raw);
     this.assertWriteContext();
@@ -1335,7 +1349,13 @@ export class Store {
       if (cmd.kind === 'routine') this.validateRoutine(cmd.entityId, value as Routine, current as Entity<Routine> | undefined);
       if (cmd.kind === 'task') { Object.assign(value, syncTaskSubtasks(value as Task, current?.value as Task | undefined)); this.validateTask(cmd.entityId, value as Task, current as Entity<Task> | undefined); }
       const result = this.write(cmd.kind, cmd.entityId, current?.deviceId ?? deviceId, value, currentRevision + 1);
-      if (cmd.kind === 'agent') this.syncHubLayout();
+      if (cmd.kind === 'agent') {
+        this.syncHubLayout();
+        // A purely visual edit leaves the reviewed identity intact. Never advance
+        // stale matches, permissions, captured assignments or an archived profile.
+        if (current && current.revision + 1 === result.revision)
+          this.keepPortraitMatch(cmd.entityId, current.revision, current.value, result.value);
+      }
       if (cmd.kind === 'task') { this.recordTask(result as Entity<Task>, current as Entity<Task> | undefined); this.syncReminder(result as Entity<Task>, current as Entity<Task> | undefined); }
       if (cmd.kind === 'routine') {
         this.internalWrite(`tasks:routine-event:${cmd.entityId}:${result.revision}`, { id: `${cmd.entityId}:${result.revision}`, routineId: cmd.entityId, revision: result.revision, at: new Date(this.now()).toISOString(), state: (value as Routine).state } satisfies RoutineEvent);

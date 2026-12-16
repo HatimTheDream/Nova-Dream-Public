@@ -12,6 +12,7 @@ export const retainedPriors = Object.freeze({
   '2.29.0': Object.freeze({ build: '1.0.424', reader: 'ordinary' }),
   '2.36.4': Object.freeze({ build: '1.0.445', reader: 'ordinary' }),
   '2.36.5': Object.freeze({ build: '1.0.446', reader: 'ordinary' }),
+  '2.42.1': Object.freeze({ build: '1.0.481', reader: 'ordinary' }),
 });
 
 function requireProfile(profile) {

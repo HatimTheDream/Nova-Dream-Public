@@ -117,12 +117,31 @@
 .assistant-workspace .dc-assistant-rail .conversation-row button.saved-draft small {
   margin-top:2px; font-size:var(--type-meta); color:var(--muted); font-weight:450;
 }
+:root body .assistant-workspace .dc-assistant-rail .conversation-row > .chat-quick-action {
+  --button-shadow-depth:0px; --button-compact-depth:0px;
+  flex:none; width:44px; min-width:44px; height:44px; padding:0; border:0; box-shadow:none;
+  display:grid; place-items:center; color:var(--muted); background:transparent; border-radius:12px;
+}
+:root body .assistant-workspace .dc-assistant-rail .conversation-row > .chat-quick-action:is(:hover,:focus-visible):enabled {
+  background:var(--surface); color:var(--text);
+}
+@media (hover:hover) and (pointer:fine) {
+  .dc-assistant-rail .conversation-row:not(:hover,:focus-within,:has(> .selected-conversation)) > .chat-quick-action {
+    opacity:0; pointer-events:none;
+  }
+}
+.chat-quick-confirm { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere; }
+.chat-quick-confirm p { margin:0; }
+.chat-quick-confirm .button-row { justify-content:flex-end; }
+.chat-quick-confirm button { min-height:44px; }
+.chat-quick-confirm > strong { line-height:1.42; }
+:root body .chat-quick-confirm .chat-delete-action { display:inline-flex; gap:7px; align-items:center; }
 .assistant-workspace .dc-assistant-rail .organization-footer {
-  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:9px;
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; padding:9px;
 }
 :root body .assistant-workspace .dc-assistant-rail .organization-footer > button {
-  flex-direction:column; align-items:center; justify-content:center;
-  padding:7px 0; gap:4px; min-height:54px; font-size:var(--type-meta); font-weight:550;
+  flex-direction:row; align-items:center; justify-content:center;
+  padding:7px 0; gap:6px; min-height:44px; font-size:var(--type-meta); font-weight:550;
   color:var(--muted);
 }
 :root body .assistant-workspace .dc-assistant-rail .organization-footer > button:is(:hover,[aria-pressed=true]) {

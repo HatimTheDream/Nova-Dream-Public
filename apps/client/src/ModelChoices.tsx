@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { AssistantModel } from '../../../packages/domain/assistant';
 import type { ModelCatalogView } from './useModelCatalog';
 import { Check, RefreshCw, Search, Sparkles, X } from './icons';
+import { modelSections } from './model-list';
 import './model-choices.css';
 
 export function responseModel(models: AssistantModel[], id: string | null) {
@@ -25,11 +26,10 @@ export function ModelChoices({ models, modelStatus, retryModels, catalogSource, 
   const ready = modelStatus === 'ready', loading = modelStatus === 'loading';
   const allowed = models.filter(m => m.available), fallback = responseModel(models, null);
   const looking = !!query.trim();
-  const ordered = [...models].sort((a,b) => Number(b.available)-Number(a.available)
-    || Number(b.id===selected)-Number(a.id===selected) || Number(!!b.isDefault)-Number(!!a.isDefault));
-  const matches = ordered.filter(m => matchModel(m, query));
-  const available = matches.filter(m => m.available), unavailableRows = matches.filter(m => !m.available);
-  const astra = /(?:astra|gpt63|^63)/.test(clean(query)) || !choose && !looking;
+  const matches = models.filter(m => matchModel(m, query));
+  const { current, earlier, unavailable: unavailableRows } = modelSections(matches, selected);
+  const available = looking ? [...current, ...earlier] : current;
+  const missingAstra = looking && /(?:astra|gpt63|^63)/.test(clean(query)) && !available.length;
   const row = (model: AssistantModel) => {
     const active = model.id === selected;
     const detail = <><span><strong>{model.name}</strong>
@@ -55,21 +55,26 @@ export function ModelChoices({ models, modelStatus, retryModels, catalogSource, 
     <div role="status" className="catalog-status">{!ready ? loading ? 'Checking models…' : modelStatus==='offline'
       ? 'Connect the Assistant to check models.' : 'Refresh failed. Check your connection and try again.' : looking
       ? available.length + ' available' : catalogSource === 'prepared' ? 'From the saved provider list' :
-        allowed.length === 1 ? '1 model available' : allowed.length + ' models available'}</div>
+        (allowed.length === 1 ? '1 model' : allowed.length + ' models') + ' · Updates automatically'}</div>
     {selected && ready && !models.some(m=>m.available && m.id===selected) && <p className="catalog-help">
       Saved choice unavailable. <strong>{selected}</strong> is still selected.</p>}
     <div className="catalog-options" role="group" aria-label={choose ? 'Select model' : 'Connected models'}>
       {choose && !looking && <button type="button" className="catalog-row catalog-default" disabled={blocked || !ready || !allowed.length || fallback?.available === false}
         aria-pressed={selected===null} onClick={() => choose(null)}>
-        <span><strong><Sparkles size={15}/>Use Host Default</strong><small>{fallback?.name ?? 'Follows OpenClaw'}{fallback?.available === false && ' · Unavailable'}</small></span>
+        <span><strong><Sparkles size={15}/>Use OpenClaw Default</strong><small>{fallback?.name ?? 'Follows OpenClaw'}{fallback?.available === false && ' · Unavailable'}</small></span>
         {selected===null && <Check size={17}/>}</button>}
       {available.map(row)}
-      {ready && !matches.length && <p className="catalog-help">{looking ? 'No matching models. Check the name or refresh.' :
+      {!looking && !!earlier.length && <details className="catalog-hidden catalog-earlier">
+        <summary>Earlier GPT Models ({earlier.length})</summary>{earlier.map(row)}
+      </details>}
+      {ready && !matches.length && !missingAstra && <p className="catalog-help">{looking ? 'No matching models. Check the name or refresh.' :
         'Connect an account in Assistant Setup, then refresh here.'}</p>}
       {!!unavailableRows.length && <details className="catalog-hidden" key={looking ? 'search' : 'all'} open={looking || !available.length}>
         <summary>Unavailable ({unavailableRows.length})</summary>{unavailableRows.map(row)}
       </details>}
     </div>
-    {astra && ready && <p className="catalog-help">GPT-6.3 Astra needs an account that offers it. On the Codex route, it also needs Codex 0.177.0 or newer.</p>}
+    {missingAstra && ready && <p className="catalog-help">
+      This connection doesn’t offer that model. Check the connected account and OpenClaw version, then refresh.
+    </p>}
   </div>;
 }

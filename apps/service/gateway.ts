@@ -20,8 +20,11 @@ type NativeModel = {
 type ModelCatalog = { models?: NativeModel[] };
 const catalogSignature = (catalog: ModelCatalog) => JSON.stringify((catalog.models ?? []).map(({ id, provider, available, reasoning, thinkingLevels }) => ({ id, provider, available, reasoning, thinkingLevels })).sort((a, b) => `${a.provider}/${a.id}`.localeCompare(`${b.provider}/${b.id}`)));
 /** Labels only. Discovery and access always come from the current gateway. */
-const modelDisplayNames = new Map([['openai/gpt-5.6-sol', 'GPT-5.6'], ['openai/gpt-6.3-astra', 'GPT-6.3 Astra']]);
-export const modelDisplayName = (id: string, name?: string) => modelDisplayNames.get(id) ?? (name && name !== id ? name : undefined) ?? id;
+export function modelDisplayName(id: string, name?: string) {
+  const match = /^(?:openai|openai-codex)\/gpt-(\d+(?:\.\d+)?)-(astra|sol|luna|terra|pro)$/.exec(id);
+  if (match) return 'GPT-' + match[1] + ' ' + match[2][0].toUpperCase() + match[2].slice(1);
+  return (name && name !== id ? name : undefined) ?? id;
+}
 function catalogModels(catalog: ModelCatalog): AssistantModel[] {
   const rows = new Map<string, AssistantModel>(), denied = new Set<string>();
   for (const model of catalog.models ?? []) {

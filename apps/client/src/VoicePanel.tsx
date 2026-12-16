@@ -5,12 +5,14 @@ import { matchesVoiceReturn, voiceReturn } from './voice-continuity';
 import type { VoiceController } from './voice-controller';
 import { voiceSourceLabels } from '../../../packages/domain/voice';
 import type { AppIconChoice } from '../../../packages/domain/contracts';
+import { useAssistantPeople } from './assistant-people';
 import { NovaAssistantMark, type AssistantExpression } from './NovaAssistantMark';
 
 /** Presentation only: the workspace controller keeps audio alive across navigation. */
 export function VoicePanel({ controller, openConversation, appIcon, floating = false, conversationId, conversations, epoch }: { controller: VoiceController; conversations?: Conversation[]; epoch?: string; openConversation: (id: string) => boolean | void; appIcon: AppIconChoice; floating?: boolean; conversationId?: string | null }) {
   const voice = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const [expanded, setExpanded] = useState(false);
+  const { lead } = useAssistantPeople();
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (voice.phase === 'error' || voice.soundBlocked) setExpanded(true);
@@ -59,7 +61,7 @@ export function VoicePanel({ controller, openConversation, appIcon, floating = f
       {canType && <p className="voice-hint">Type stops the mic and audio. Your existing draft stays in the original chat.</p>}
       {!!voice.turns.length && !otherChat && (!conversations || matchesVoiceReturn(target, epoch ?? '', chat)) && <div className="voice-captions" aria-label="Recent captions">
         {voice.turns.filter(turn => turn.text.trim()).slice(-2).map(turn => <p key={turn.turnId}>
-          <strong>{turn.role === 'user' ? 'You' : 'Nova'}</strong><span>{turn.text}{(!turn.final || turn.unconfirmed) && <small> · {finished || turn.unconfirmed ? 'Unconfirmed' : 'Live'}</small>}</span>
+          <strong>{turn.role === 'user' ? 'You' : lead?.name ?? 'Nova'}</strong><span>{turn.text}{(!turn.final || turn.unconfirmed) && <small> · {finished || turn.unconfirmed ? 'Unconfirmed' : 'Live'}</small>}</span>
         </p>)}
       </div>}
       {!!voice.attempt?.target.memory?.entries.length && <details className="voice-sources"><summary>Memories · {voice.attempt.target.memory.entries.length}</summary>{voice.attempt.target.memory.entries.map(entry => <p className="preserve-lines" key={entry.id}>{entry.text}</p>)}<p className="metadata">Captured when this call started.</p></details>}

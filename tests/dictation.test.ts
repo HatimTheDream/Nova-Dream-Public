@@ -21,7 +21,8 @@ test('dictation retains distinct turns, fences stale partials and audio, and nev
   };
   const service = new DictationService(store, gateway);
   try {
-    const input = { requestId: randomUUID(), epoch: store.epoch, draftId: `draft:${device}` };
+    const input = { requestId: randomUUID(), epoch: store.epoch, draftId: `draft:${device}`, expectedRoute: 'relay:fixture' };
+    assert.throws(() => service.start(device, { ...input, expectedRoute: undefined }), { code: 'dictation_review' });
     const a = service.start(device, input); await new Promise(r => setTimeout(r, 0));
     assert.equal(service.read(device, a.id).encoding, 'mulaw');
     assert.equal(service.start(device, input).id, a.id); assert.equal(calls.filter(c => c.method === 'talk.session.create').length, 1);
@@ -39,12 +40,42 @@ test('dictation retains distinct turns, fences stale partials and audio, and nev
     await assert.rejects(service.audio(device, { ...audio, sequence: 1 }), /ended/);
     assert.equal(calls.some(c => c.method === 'chat.send'), false);
     assert.equal(calls.filter(c => c.method === 'talk.session.close').length, 1);
+    const mismatch = service.start(device, { ...input, requestId: randomUUID(), expectedRoute: 'browser:openai' });
+    await new Promise(r => setTimeout(r, 0));
+    assert.match(service.read(device, mismatch.id).error!, /service changed/);
+    const unreceived = { ...input, requestId: randomUUID(), expectedRoute: 'relay:fixture' };
+    const closed = service.start(device, { ...unreceived, recoverOnly: true });
+    assert.equal(closed.state, 'failed');
+    assert.equal(service.start(device, unreceived).id, closed.id);
+    assert.equal(service.start(device, { ...input, recoverOnly: true }).id, a.id);
+    assert.equal(calls.filter(c => c.method === 'talk.session.create').length, 1);
     const conversationId = randomUUID();
     store.internalWrite(`assistant:removal:${conversationId}`, { conversationId, state: 'prepared' });
     assert.throws(() => service.start(device, { ...input, requestId: randomUUID(), draftId: `draft:${device}:${conversationId}` }), { code: 'conversation_removed' });
     assert.equal(calls.filter(c => c.method === 'talk.session.create').length, 1);
 
   } finally { await service.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('ending dictation during discovery never opens a later browser session', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'e3-dictation-end-')), store = new Store(dir), device = store.session().deviceId;
+  const generation = randomUUID(), calls: string[] = [];
+  let resolve!: (value: unknown) => void;
+  const catalog = new Promise<unknown>(done => { resolve = done; });
+  const gateway = {
+    status: () => ({ state: 'ready', generation, grantedScopes: ['operator.write'] }),
+    subscribe: () => () => {},
+    request: async (method: string) => { calls.push(method); return method === 'talk.catalog' ? catalog : {}; },
+  } as unknown as AssistantTransport;
+  const service = new DictationService(store, gateway);
+  try {
+    const started = service.start(device, { requestId: randomUUID(), epoch: store.epoch, draftId: `draft:${device}`, expectedRoute: 'browser:openai' });
+    const ending = service.end(device, { requestId: randomUUID(), epoch: store.epoch, attemptId: started.id });
+    resolve({ realtime: { providers: [{ id: 'openai', configured: true, supportsBrowserSession: true,
+      transports: ['webrtc'], models: ['gpt-realtime-2.1'] }] } });
+    assert.equal((await ending).state, 'ended');
+    assert.deepEqual(calls, ['talk.catalog']);
+  } finally { resolve({}); await service.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('audio encoding preserves PCM sign and μ-law silence', () => {

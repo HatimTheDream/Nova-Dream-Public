@@ -10,7 +10,7 @@
 }
 :root .voice-bubble > button.voice-summary {
   --button-depth:4px;
-  --button-edge:color-mix(in srgb,var(--brand-red) 76%,black);
+  --button-edge:color-mix(in srgb,var(--text) 15%,var(--line));
   --button-fill:transparent;
   width:var(--voice-mascot-size); min-width:var(--voice-mascot-size); max-width:var(--voice-mascot-size);
   height:var(--voice-mascot-size); min-height:var(--voice-mascot-size); max-height:var(--voice-mascot-size);
@@ -24,7 +24,7 @@
 .voice-expression { display:block; position:relative; width:100%; height:100%; border-radius:inherit; corner-shape:inherit; }
 :root .voice-assistant-mark { width:100%; height:100%; border-radius:inherit; }
 .voice-listening-cue { position:absolute; left:-18%; top:-6%; width:136%; height:112%; overflow:visible; pointer-events:none; }
-.voice-ear-wave { stroke:var(--brand-red); stroke-width:2.6; stroke-linecap:round; opacity:calc(.55 + var(--voice-level,0) * .45); }
+.voice-ear-wave { stroke:var(--violet); stroke-width:2.6; stroke-linecap:round; opacity:calc(.55 + var(--voice-level,0) * .45); }
 .voice-ear-wave-outer { opacity:calc(.25 + var(--voice-level,0) * .75); }
 :root .voice-bubble > button.voice-summary.is-connecting {
   --button-depth:0px; --button-edge:transparent; --button-border-hover:transparent;

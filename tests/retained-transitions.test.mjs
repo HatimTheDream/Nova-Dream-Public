@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {checkNewStartupSources, QUALIFIED_STARTUP_SOURCES, SAME_SCHEMA60_STARTUP_SOURCES,
   PARKED_CAPTURE_STARTUP_SOURCES, DEFERRED_CAPTURE_STARTUP_SOURCES, RETIRED_RECAPTURE_STARTUP_SOURCES}
   from '../scripts/release-delivery-startup-retained.mjs';
-import {helperGaps, registryGaps, retainedReleases, transitionGaps, serviceUpgrade} from './retained-transitions.mjs';
+import {helperGaps, registryGaps, retainedReleases, transitionGaps, serviceUpgrade, assistantUpgrade} from './retained-transitions.mjs';
 
 test('pinned update helpers check out byte-for-byte on this platform', () => {
   assert.deepEqual(helperGaps(), []);
@@ -53,12 +53,26 @@ test('4.1 registration rejects reused runners even with different companion file
   checkNewStartupSources(family);
   for(const previous of [QUALIFIED_STARTUP_SOURCES,SAME_SCHEMA60_STARTUP_SOURCES,
     PARKED_CAPTURE_STARTUP_SOURCES,DEFERRED_CAPTURE_STARTUP_SOURCES,RETIRED_RECAPTURE_STARTUP_SOURCES,
-    ...retainedReleases.filter(r=>r.version!==serviceUpgrade.version).map(r=>r.sources)]){
+    ...retainedReleases.map(r=>r.sources)]){
     assert.throws(()=>checkNewStartupSources({...family,'qualified-startup.py':previous['qualified-startup.py']}),/producer-invalid/);
   }
   for(const bad of [null,{}, {...family,'contracts.py':'0'.repeat(64)}, {...family,extra:'b'.repeat(64)},
     {...family,'contracts.py':family['qualified-parent.py']}])
     assert.throws(()=>checkNewStartupSources(bad),/producer-invalid/);
+});
+
+test('the Assistant successor requires the installed 4.1 pair and its own reviewed family',()=>{
+  const {prior,sources}=assistantUpgrade;
+  assert.deepEqual(prior,{version:'2.42.1',buildVersion:'1.0.481'});
+  assert.deepEqual(transitionGaps(assistantUpgrade,prior),[]);
+  assert.notEqual(sources['qualified-startup.py'],serviceUpgrade.sources['qualified-startup.py']);
+  assert.deepEqual(transitionGaps(assistantUpgrade,prior,[{...assistantUpgrade,sources:undefined}]),
+    ['Reviewed startup producer files still required for 2.42.2']);
+  for (const wrong of [serviceUpgrade.prior,{...prior,buildVersion:'1.0.480'}]){
+    const gaps=transitionGaps(assistantUpgrade,wrong);
+    assert.ok(gaps.some(g=>g.startsWith('Browser policy rejects')));
+    assert.ok(gaps.some(g=>g.startsWith('Startup case expects predecessor')));
+  }
 });
 
 test('4.1 has a distinct installed service pair and never infers producer authority from it',()=>{

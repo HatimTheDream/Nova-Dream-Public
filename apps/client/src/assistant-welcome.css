@@ -33,7 +33,7 @@
   pointer-events: none;
   z-index: -1;
 }
-.starter-art img {
+.starter-art .nova-assistant-mark {
   display: block;
   width: 90px;
   height: 90px;
@@ -133,7 +133,7 @@
   .draft-starters button > .e3-icon { padding: 7px; border-radius: 12px; }
   .starter-art { height: 108px; }
   .starter-art .welcome-drawing { width: min(100%,310px); }
-  .starter-art img { width: 76px; height: 76px; }
+  .starter-art .nova-assistant-mark { width: 76px; height: 76px; }
   .assistant-workspace .assistant-welcome h1 { margin: 12px 0 18px; }
 }
 @container welcome (width < 320px) {
@@ -145,7 +145,7 @@
 }
 @container welcome (height < 440px) {
   .starter-art { height: 76px; }
-  .starter-art img { width: 54px; height: 54px; }
+  .starter-art .nova-assistant-mark { width: 54px; height: 54px; }
   .assistant-workspace .assistant-welcome h1 { margin: 7px 0 16px; font-size: calc(21px * var(--interface-text-scale)); }
   .draft-starters small, .starter-guide { display: none; }
   .draft-starters button > .e3-icon { padding: 5px; border-radius: 9px; }
@@ -214,7 +214,7 @@
 :root dialog.dialog.dialog-choice:has(.recipient-list) { width: min(430px, calc(100vw - 24px)); }
 .recipient-list { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
 .recipient-list input { width: 100%; min-height: 44px; }
-.recipient-choices { overflow-y: auto; max-height: 44dvh; overscroll-behavior: contain; }
+.recipient-choices { overflow-y: auto; max-height: min(55dvh, 450px); overscroll-behavior: contain; }
 .recipient-actions { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
 :root .recipient-list button {
   display: flex;
@@ -228,7 +228,10 @@
   min-height: 44px;
   padding: 9px 10px;
 }
-:root .recipient-choices button {
+:root body dialog.dialog.dialog-choice .recipient-list .recipient-choices button {
+  --button-shadow-depth: 0px;
+  padding: 6px 9px;
+  min-height: 52px;
   width: 100%;
   justify-content: flex-start;
   border: 0;
@@ -236,6 +239,7 @@
   background: transparent;
 }
 :root .recipient-choices button:focus-visible { outline-offset: -3px; }
+:root body dialog.dialog.dialog-choice .recipient-list .recipient-choices button:is(:hover,:focus-visible) { background: var(--soft-violet); }
 .recipient-choices button + button { margin-top: 2px; }
 :root .recipient-actions button { flex: 1 0 auto; font-size: var(--text-secondary); color: var(--violet); }
 :root .recipient-list button:hover { background: var(--soft-gold); }
@@ -257,7 +261,7 @@
 .starter-count { flex-wrap:wrap; gap:5px; }
 .starter-tasks { scrollbar-gutter:stable; max-height:min(230px,29dvh); }
 @media (prefers-reduced-motion:no-preference) {
-  :root:not([data-nova-motion=reduce]) .starter-art img {
+  :root:not([data-nova-motion=reduce]) .starter-art .nova-assistant-mark {
     animation:welcome-rise .48s cubic-bezier(.23,.83,.35,1) both;
   }
 }

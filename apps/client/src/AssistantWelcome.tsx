@@ -3,6 +3,7 @@ import type { AppIconChoice, Draft, Snapshot } from '../../../packages/domain/co
 import { dayOptions, draftSelection, planDayBrief, type DayOptions } from './assistant-day';
 import { CalendarDays, Device, Folder, MailOpen, Sparkles, Users, type Icon } from './icons';
 import { NovaAssistantMark } from './NovaAssistantMark';
+import { assistantLead } from './assistant-people';
 import { Dialog } from './ui';
 import './assistant-welcome.css';
 
@@ -140,7 +141,7 @@ export function AssistantWelcome(props: Props) {
       <NovaAssistantMark choice={appIcon} width="88" height="88"/>
     </div>
     <h1>{work ? 'What are we working on?' : 'What’s on your mind?'}</h1>
-    {!work && !draft.text && <p className="starter-guide">Ask Nova anything or start with a draft.</p>}
+    {!work && !draft.text && <p className="starter-guide">Ask {assistantLead(snapshot)?.value.name ?? 'Nova'} anything or start with a draft.</p>}
     <div className="draft-starters" data-four={!!recipients && !work || undefined}>
       {work ? <>
         <Starter icon={Folder} label="New work project" hint="GitHub or a folder" action={props.project}/>

@@ -155,6 +155,8 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     return conversation;
   };
   const edit = async (conversation: Conversation, changes: ConversationChanges) => {
+    if (selectedRef.current === conversation.id && (changes.deleted === true || changes.archived === true) && !mayLeaveAssistantDraft())
+      throw Error('Keep the draft before moving this chat. Check the editor and retry.');
     if (changes.projectId !== undefined && pendingChatRequest(snapshot.deviceId, conversation.id))
       throw Error('Check the pending message in this conversation before changing its project.');
     try { return await editConversation(snapshot.epoch, conversation, changes); }
