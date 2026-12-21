@@ -12,12 +12,12 @@ import './assistant-meters.css';
 
 type Props = {
   snapshot: Snapshot; account: ReturnType<typeof useConversationAccount>; history?: ConversationHistory;
-  live: boolean; files: number; memories?: number; project?: string;
+  live: boolean; refreshContext: () => void; files: number; memories?: number; project?: string;
   accounts: () => void; sources: () => void; memory: () => void; team?: () => void;
 };
 const count = (value: number) => new Intl.NumberFormat().format(value);
 
-export function AssistantMeters({ snapshot, account, history, live, files, memories, project, accounts, sources, memory, team }: Props) {
+export function AssistantMeters({ snapshot, account, history, live, refreshContext, files, memories, project, accounts, sources, memory, team }: Props) {
   const [panel, show] = useState<'context' | 'usage' | 'profile'>();
   const [checking, setChecking] = useState(false);
   const lead = assistantLead(snapshot)?.value;
@@ -40,7 +40,7 @@ export function AssistantMeters({ snapshot, account, history, live, files, memor
         title="Assistant Profile" aria-label={'Assistant Profile · ' + (lead?.name ?? 'Nova')}>
         <NovaAssistantMark/><span>{lead?.name ?? 'Nova'}</span>
       </button>
-      <button type="button" className="meter-context" aria-label={pct != null ? 'Context · ' + pct + '% used' : 'Context'} onClick={() => show('context')} aria-haspopup="dialog"
+      <button type="button" className="meter-context" aria-label={pct != null ? 'Context · ' + pct + '% used' : 'Context'} onClick={() => { show('context'); if (live && meter?.used == null) refreshContext(); }} aria-haspopup="dialog"
         title={pct != null && meter?.used != null ? count(meter.used) + ' of ' + count(meter.limit) + ' tokens used' : 'Review Message Context'}>
         <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="2.5" opacity=".26"/>

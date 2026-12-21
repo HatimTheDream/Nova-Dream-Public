@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Parser } from 'htmlparser2';
 import type { ChatGptAccount, ChatGptAccountStatus } from '../packages/domain/sign-in.js';
 import type { Conversation } from '../packages/domain/assistant.js';
-import { accountIntentWasNotAdmitted, accountOrder, accountSummary, keepSignInIntent, moveAccount, remainingAllowance } from '../apps/client/src/chatgpt-account-controls.js';
+import { accountIntentWasNotAdmitted, accountOrder, accountSummary, signInProfileReady, keepSignInIntent, moveAccount, remainingAllowance } from '../apps/client/src/chatgpt-account-controls.js';
 
 const styles = registerHooks({ load(url, context, next) {
   return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context);
@@ -22,6 +22,17 @@ function elements(html: string, tag: string) {
   new Parser({ onopentag(name, attributes) { if (name === tag) found.push(attributes); } }).end(html);
   return found;
 }
+
+test('a failed command only has a verified profile after a fresh exact account match', () => {
+  const failed = { state: 'failed' as const, profileId: 'openai:one', message: 'Sign-in failed.' };
+  const accounts = status([account('two'), account('one')]);
+  assert.equal(signInProfileReady(failed, accounts, true), true);
+  assert.equal(signInProfileReady(failed, accounts, false), false);
+  assert.equal(signInProfileReady(failed, { ...accounts, state: 'unavailable' }, true), false);
+  assert.equal(signInProfileReady(failed, status([account('two')]), true), false);
+  assert.equal(signInProfileReady({ ...failed, profileId: undefined }, accounts, true), false);
+  assert.equal(signInProfileReady(failed, status([account('one', { health: 'unknown' })]), true), false);
+});
 
 test('uncertain Add and Reconnect retain the exact operation without silently retargeting', () => {
   let ids = 0;

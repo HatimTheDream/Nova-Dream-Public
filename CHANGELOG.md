@@ -1,3 +1,8 @@
+## [2.42.4] - 2026-12-21 · Nova Dream 4.1 — Clearer Context And Sign-In Status
+
+- See the latest reported context usage alongside saved messages. Opening Context checks for a missing reading, and cached messages alone never supply a count.
+- Connection details now recognize a verified ChatGPT profile after an interrupted or unsuccessful sign-in command. Other accounts and stale checks keep their original diagnostics.
+
 ## [2.42.2] - 2026-12-16 · Nova Dream 4.1 — One Assistant Across Chat And Voice
 
 - Link a reviewed chief of staff in Agents → Match Roles. The same profile can guide Assistant chats and live calls. Character edits follow the person across conversations and voice while the app icon stays separate.

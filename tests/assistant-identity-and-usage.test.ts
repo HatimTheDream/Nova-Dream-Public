@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { Conversation, ConversationHistory, AssistantModel } from '../packages/domain/assistant';
 import type { ChatGptAccount, ChatGptAccountStatus } from '../packages/domain/sign-in';
 import type { Snapshot } from '../packages/domain/contracts';
-import { contextMeter, usageSummary } from '../apps/client/src/assistant-meters';
+import { contextMeter, contextReadKey, usageSummary } from '../apps/client/src/assistant-meters';
 import { assistantLead, mainChatTarget, agentLook } from '../apps/client/src/assistant-people';
 import { modelSections } from '../apps/client/src/model-list';
 import { conversationUsage } from '../apps/service/conversation-usage.js';
@@ -42,6 +42,25 @@ test('opening the lead returns to a main chat or a new draft, never a specialist
   assert.equal(mainChatTarget(rows, 'direct', 'chat'), 'chat');
   assert.equal(mainChatTarget(rows, 'chat', 'direct'), 'chat');
   for (const id of ['direct', 'work', 'archived', 'removed', 'missing']) assert.equal(mainChatTarget(rows, id, id), null);
+});
+
+test('a saved transcript can display a fresh reading only for the same session, model and connection', () => {
+  const current = { ...chat, model: 'chat-v1', nativeKey: 'key', connectionGeneration: 'active' };
+  const history: ConversationHistory = {
+    conversationId: current.id, nativeId: 'native', messages: [], activeRunIds: null, hasMore: false,
+    retained: { complete: true }, contextUsage: { contextTokens: 1000, usedTokens: 0 },
+    transcript: { revision: 1, savedMessages: 1, complete: true, conflicts: 0, unavailableAttachments: 0, bindings: [] },
+  };
+  const key = contextReadKey(current, history, 'active');
+  assert.ok(key);
+  assert.equal(contextMeter(current, history)?.percent, 0);
+  assert.equal(contextReadKey(current, history, 'other'), undefined);
+  assert.equal(contextReadKey(current, { ...history, transcript: undefined }, 'active'), undefined);
+  assert.equal(contextReadKey(current, { ...history, contextUsage: undefined }, 'active'), undefined);
+  assert.equal(contextReadKey(current, { ...history, transcript: { ...history.transcript!, bindingUnavailable: true } }, 'active'), undefined);
+  for (const change of [{ nativeKey: 'another' }, { nativeId: 'different' }, { model: 'chat-v2' }, { id: 'new' }])
+    assert.notEqual(contextReadKey({ ...current, ...change }, history, 'active'), key);
+  assert.notEqual(contextReadKey(current, { ...history, contextUsage: { contextTokens: 1000, usedTokens: 10 } }, 'active'), key);
 });
 
 test('context uses the current verified prompt, never session totals, a stale window, or a different chat', () => {

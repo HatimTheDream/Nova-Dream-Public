@@ -1064,8 +1064,9 @@ function Editor({ leadRequest, handledLead, taskSource, taskInsertion, setTaskIn
         {conversation && !direct && <MessageQueue controller={controller} conversationId={conversation.id} epoch={snapshot.epoch} blocked={!!active || callingHere || conversationWritePending(conversation)} copy={append} historyOpen={queueExpanded} onHistoryToggle={open => { setQueueExpanded(open); if (!open) textarea.current?.focus(); }}/>}
         {deviceVoice.panel}
         {!reading && !direct && !showPlanDecision && !deviceVoice.open && !callingHere && dictation.phase === 'idle' && <AssistantMeters
-            snapshot={snapshot} account={accountControl} history={controller.history}
-            live={controller.historySource === 'live' && !controller.historyError && controller.statusRead === 'ready' && controller.connection.state === 'ready'}
+            snapshot={snapshot} account={accountControl} history={controller.currentContext ? controller.history : undefined}
+            live={!controller.historyError && controller.statusRead === 'ready' && controller.connection.state === 'ready'}
+            refreshContext={() => { if (conversation?.nativeId) void controller.loadHistory(conversation.id); }}
             project={project?.value.name} files={sourceCount}
             memories={controller.memory?.entries.filter(entry => entry.projectId === null || entry.projectId === project?.id).length}
             accounts={() => openSettings('accounts')} sources={() => setSidePanel({ kind: 'sources' })}

@@ -12,7 +12,7 @@ import { ApiError, readLocal, request, saveLocal } from './api';
 import { RefreshReader } from './refresh-reader';
 import { pollReader } from './polling';
 import { ChatGptAccountList } from './ChatGptAccounts';
-import { accountIntentWasNotAdmitted, accountSummary, accountTime, keepSignInIntent, type AccountOrderIntent, type AccountSignInIntent } from './chatgpt-account-controls';
+import { accountIntentWasNotAdmitted, accountSummary, signInProfileReady, accountTime, keepSignInIntent, type AccountOrderIntent, type AccountSignInIntent } from './chatgpt-account-controls';
 
 export function Connections({ snapshot, online, openAssistant, remoteHost = false, recoveryPaused = false, section = 'all', openAccounts, openSetup, catalog }: { catalog?: ReturnType<typeof useModelCatalog>; snapshot: Snapshot; online: boolean; openAssistant: () => void; remoteHost?: boolean; recoveryPaused?: boolean; section?: 'accounts' | 'assistant' | 'all' | null; openAccounts?: () => void; openSetup?: () => void }) {
   const canConnect = online && !recoveryPaused;
@@ -123,7 +123,9 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
       if (mounted.current && context.current.host === host) setAccount(result);
     } catch (reason) { if (reason instanceof ApiError && accountIntentWasNotAdmitted(reason.code)) clearIntent(orderKey, intent.requestId); throw reason; }
   };
-  const unresolvedSignIn = signIn?.state === 'interrupted' && (!accountReady || accountStale || account?.state !== 'available' || !signIn.profileId || account.accounts?.find(value => value.profileId === signIn.profileId)?.health !== 'ready');
+  const profileReady = signInProfileReady(signIn, account, accountReady && !accountStale);
+  const unresolvedSignIn = signIn?.state === 'interrupted' && !profileReady;
+  const recoveredSignIn = profileReady && (signIn?.state === 'failed' || signIn?.state === 'interrupted');
   const showSignIn = waitingForSignIn || unresolvedSignIn || !!pendingSignIn || !accountReady;
   // Both views share this single owner. Hiding a view never recreates its readers,
   // pending account intents or gateway secret; the parent keys the owner by workspace/device.
@@ -171,7 +173,8 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
       <div className="connection-facts"><div><span>AI runtime</span><strong>{!canConnect ? recoveryPaused ? 'Paused' : 'Offline' : hostFailed ? 'Unavailable' : !connection ? 'Checking…' : ready ? 'Connected' : connecting ? 'Connecting…' : 'Not connected'}</strong></div><div><span>Model access</span><strong>{canConnect && !hostFailed && accountReady ? 'Available' : 'Not confirmed'}</strong></div></div>
       <button aria-label="Refresh Assistant connection and accounts" disabled={busy || !canConnect} onClick={() => void perform(async () => { await request<ChatGptAccountStatus>('assistant/account?refresh=1'); if (currentCatalog) await currentCatalog.retryModels(); else if (ready) await request('assistant/models'); })}>Refresh connection</button>
       {readOnly && <button disabled={!canConnect || setupBlocked || runtime?.state === 'starting'} onClick={() => void setup.start('runtime-start')}>Reconnect this host</button>}
-      {!!signIn?.id && (!showSignIn || signIn.state === 'completed') && <p className="metadata">Last sign-in: {signIn.message}</p>}
+      {!!signIn?.id && (!showSignIn || signIn.state === 'completed') && <p className="metadata">{recoveredSignIn
+        ? 'ChatGPT is connected. The saved account was verified after sign-in.' : <>Last sign-in: {signIn.message}</>}</p>}
       <details className="gateway-options settings-details"><summary>Advanced connection setup</summary><form onSubmit={event => { event.preventDefault(); if (!setupBlocked && canConnect) void setup.start('gateway-connect', { url: address, ...(token ? { token } : {}) }, () => setToken('')); }}><p className="metadata">Use the secure address and connection token from your chosen OpenClaw host.</p><label>Gateway address<input required type="url" placeholder="wss://your-private-host" disabled={setupBlocked} value={address} onChange={event => setAddress(event.target.value)} autoComplete="off" spellCheck={false}/></label><label>Connection token<input type="password" disabled={setupBlocked} value={token} onChange={event => setToken(event.target.value)} autoComplete="off" spellCheck={false} placeholder="Kept only by the private service"/></label><button disabled={setupBlocked || !canConnect || !address}>Connect Gateway</button></form></details>
 
     </details>

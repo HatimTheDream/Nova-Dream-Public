@@ -2,6 +2,15 @@ import type { Conversation, ConversationHistory } from '../../../packages/domain
 import type { ChatGptAccountStatus } from '../../../packages/domain/sign-in';
 import { accountOrder, remainingAllowance } from './chatgpt-account-controls';
 
+// The messages can be retained while the server supplies fresh usage separately.
+// Only an accepted read may issue this key. Never restore it from browser storage.
+export function contextReadKey(chat?: Conversation, history?: ConversationHistory, generation?: string) {
+  if (!generation || chat?.connectionGeneration !== generation || !history?.contextUsage ||
+    (history.retained && !history.transcript) || !contextMeter(chat, history)) return;
+  return JSON.stringify([generation, chat.id, chat.nativeKey, chat.nativeId, chat.model,
+    history.contextUsage.contextTokens, history.contextUsage.usedTokens]);
+}
+
 export function contextMeter(conversation?: Conversation, history?: ConversationHistory, live = true) {
   const limit = history?.contextUsage?.contextTokens;
   if (!live || !conversation?.nativeId || history?.conversationId !== conversation.id ||

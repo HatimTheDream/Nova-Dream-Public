@@ -1,4 +1,4 @@
-import type { ChatGptAccountStatus, ChatGptSignInMethod } from '../../../packages/domain/sign-in';
+import type { ChatGptAccountStatus, ChatGptSignInMethod, ChatGptSignInStatus } from '../../../packages/domain/sign-in';
 
 export type AccountSignInIntent = { requestId: string; epoch: string; method?: ChatGptSignInMethod; intent?: 'add' | 'reconnect'; profileId?: string };
 export type AccountOrderIntent = { requestId: string; epoch: string; profileIds: string[] };
@@ -9,6 +9,11 @@ export function keepSignInIntent(kept: AccountSignInIntent | undefined, next: Om
   if (kept.epoch !== next.epoch || (kept.intent ?? 'add') !== next.intent || kept.profileId !== next.profileId || (kept.method ?? 'device-code') !== next.method) throw new Error('Resume the earlier sign-in before starting another.');
   return kept;
 }
+export function signInProfileReady(signIn: ChatGptSignInStatus | null | undefined, status: ChatGptAccountStatus | undefined, fresh: boolean) {
+  return fresh && !!signIn?.profileId && status?.state === 'available' &&
+    status.accounts?.find(value => value.profileId === signIn.profileId)?.health === 'ready';
+}
+
 export function accountOrder(status?: ChatGptAccountStatus): string[] {
   const accounts = status?.accounts ?? [], known = new Set(accounts.map(account => account.profileId));
   return [...new Set([...(status?.order ?? []), ...accounts.map(account => account.profileId)])].filter(id => known.has(id));

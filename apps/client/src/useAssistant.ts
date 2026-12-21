@@ -1,4 +1,5 @@
 import { useModelCatalog } from './useModelCatalog';
+import { contextReadKey } from './assistant-meters';
 import { assistantSpace, type AssistantSpace } from '../../../packages/domain/assistant-space';
 import type { ConversationRemoval, RemoveConversation } from '../../../packages/domain/conversation-removal';
 import type { MessagePin } from '../../../packages/domain/message-pins';
@@ -34,6 +35,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
   const [error, setError] = useState(selectionRecovery?.error ?? '');
   const [historyError, setHistoryError] = useState('');
   const [historySource, setHistorySource] = useState<'live' | 'saved'>();
+  const [contextRead, setContextRead] = useState<string>();
   const [loading, setLoading] = useState(false);
   const selectedRef = useRef(selectedId); selectedRef.current = selectedId;
   const generation = useRef(0);
@@ -52,7 +54,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
   }, [readers]);
   useEffect(() => {
     mounted.current = true;
-    setStatusRead('loading'); setState(initial); setOutputs([]); setHistory(undefined); setHistorySource(undefined); setHistoryError('');
+    setStatusRead('loading'); setState(initial); setOutputs([]); setHistory(undefined); setHistorySource(undefined); setContextRead(undefined); setHistoryError('');
     generation.current++; historyRequest.current++;
     void refresh();
     return () => { mounted.current = false; readers.forEach(reader => reader.cancel()); historyReader.current?.cancel(); };
@@ -77,7 +79,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     if (nextSpace !== spaceRef.current) { setSpace(nextSpace); spaceRef.current = nextSpace; saveLocal(spaceKey, nextSpace); }
     saveLocal(selectionKey(nextSpace), id);
     if (id === selectedRef.current) return true;
-    historyReader.current?.cancel(); generation.current++; historyRequest.current++; setSelectedId(id); selectedRef.current = id; setHistory(undefined); setHistorySource(undefined); setHistoryError(''); setLoading(false); setError('');
+    historyReader.current?.cancel(); generation.current++; historyRequest.current++; setSelectedId(id); selectedRef.current = id; setHistory(undefined); setHistorySource(undefined); setContextRead(undefined); setHistoryError(''); setLoading(false); setError('');
     return true;
   };
   const selectRetained = (id: string | null, nextSpace: AssistantSpace, view: PreparedDirectView) => {
@@ -85,7 +87,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     if (id && (!conversation || assistantSpace(conversation) !== nextSpace) || !mayLeaveAssistantDraft() || !mayLeaveDirectChat() || !mayLeaveRecordDrafts()
       || !keepDirectChatSelection(directChatStorage, snapshot.epoch, snapshot.deviceId, id, nextSpace, view)) { setError('The previous chat selection and writing are kept. Restore browser storage before opening or returning from this chat.'); return false; }
     setSpace(nextSpace); spaceRef.current = nextSpace;
-    if (id !== selectedRef.current) { historyReader.current?.cancel(); generation.current++; historyRequest.current++; setHistory(undefined); setHistorySource(undefined); setHistoryError(''); setLoading(false); }
+    if (id !== selectedRef.current) { historyReader.current?.cancel(); generation.current++; historyRequest.current++; setHistory(undefined); setHistorySource(undefined); setContextRead(undefined); setHistoryError(''); setLoading(false); }
     setSelectedId(id); selectedRef.current = id; setError(''); return true;
   };
   const selectDirect = (id: string, view: PreparedDirectView) => {
@@ -105,6 +107,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
   const readHistory = useCallback(async (id: string, options: HistoryReadOptions | undefined, signal: AbortSignal) => {
     if (!mounted.current || signal.aborted || selectedRef.current !== id) return;
     const currentGeneration = generation.current, ticket = ++historyRequest.current;
+    const connectionGeneration = context.current.state.connection.generation;
     const epoch = context.current.snapshot.epoch;
     const nativeId = context.current.state.conversations.find(c => c.id === id)?.nativeId;
     const isCurrent = () => mounted.current && !signal.aborted && selectedRef.current === id && generation.current === currentGeneration && historyRequest.current === ticket && context.current.snapshot.epoch === epoch;
@@ -125,6 +128,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
       if (!matches(result)) throw new Error('The returned history belongs to a different conversation. Refresh this conversation to check its current identity.');
       if (repair && !result.messages.some(message => message.role === repair.role && (message.id === repair.id || !!repair.novaId && message.novaId === repair.novaId || message.aliases?.includes(repair.novaId ?? repair.id)))) throw new Error('The repaired transcript could not confirm your reading position. Your current messages are kept; open Latest to continue.');
       if (restore && !result.messages.some(m => (m.id === restore.id || m.novaId === restore.id || m.aliases?.includes(restore.id)) && m.role === restore.role)) throw new Error('Your saved reading position is no longer available. Open Latest to continue.');
+      setContextRead(contextReadKey(conversation, result, connectionGeneration));
       setHistory(current => { const next = messageId || repair || options?.latest || !!current?.retained !== !!result.retained ? result : mergeHistoryPage(current, result, options?.newer ? 'newer' : options?.offset !== undefined); saveLocal(cacheKey, cacheTranscriptWindow(next, readTranscriptPosition(transcriptPositionKey(epoch, context.current.snapshot.deviceId, conversation)))); return next; }); setHistorySource(result.retained ? 'saved' : 'live'); setHistoryError(result.retained && !result.transcript ? 'Showing saved messages.' : '');
     } catch (reason) {
       if (!isCurrent()) return;
@@ -133,6 +137,7 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
       // must still match; a restored or replaced session cannot inherit it.
       const cached = readLocal<ConversationHistory>(cacheKey) ?? readLocal<ConversationHistory>(`e3:history:${epoch}:${id}:${nativeId}`) ?? readLocal<ConversationHistory>(`e3:history:${id}`);
       setHistory(current => historyAfterReadFailure(current, cached, id, nativeId));
+      setContextRead(undefined);
       setHistorySource('saved');
     } finally { if (mounted.current && !signal.aborted && selectedRef.current === id && generation.current === currentGeneration && historyRequest.current === ticket) setLoading(false); }
   }, []);
@@ -237,6 +242,8 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     if (!saveLocal(key, intent)) throw new Error('Free browser storage before saving this output.');
     const output = await request<AssistantOutput>('assistant/artifact/save', intent); localStorage.removeItem(key); await refresh(); return output;
   };
-  return { ...state, visible, checkConnection: () => readers[0].refresh(), space, switchSpace, statusRead, selectedId, conversation: state.conversations.find(c => c.id === selectedId), history, historyError, historySource, ...catalog, outputs, remove, pinMessage, saveOutput, saveArtifact, error, setError, loading, select, selectDirect, selectRetained, selectAccount, create, edit, recoverSettings, refresh, loadHistory, checkStatus };
+  const conversation = state.conversations.find(c => c.id === selectedId);
+  const currentContext = !!contextRead && contextRead === contextReadKey(conversation, history, state.connection.generation);
+  return { ...state, visible, checkConnection: () => readers[0].refresh(), space, switchSpace, statusRead, selectedId, conversation, currentContext, history, historyError, historySource, ...catalog, outputs, remove, pinMessage, saveOutput, saveArtifact, error, setError, loading, select, selectDirect, selectRetained, selectAccount, create, edit, recoverSettings, refresh, loadHistory, checkStatus };
 }
 export type AssistantController = ReturnType<typeof useAssistant>;

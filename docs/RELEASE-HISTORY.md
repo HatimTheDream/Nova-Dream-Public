@@ -9,6 +9,7 @@ Dates come from changelog headings. Where absent, the first verified source date
 
 | Name | Exact version | Exact build | Record | Update | Date | Build label |
 | --- | --- | --- | --- | --- | --- | --- |
+| Nova Dream 4.1 | 2.42.4 | 1.0.484 | Changelog and build | Clearer Context And Sign-In Status | 2026-12-21 | Build 484 |
 | Nova Dream 4.1 | 2.42.2 | 1.0.482 | Changelog and build | One Assistant Across Chat And Voice | 2026-12-16 | Build 482 |
 | Nova Dream 4.1 | 2.42.1 | 1.0.481 | Changelog and build | Smoother Chat And Safer Updates | 2026-12-15 | Build 481 |
 | Nova Dream 4.1 | 2.42.0 | 1.0.480 | Changelog and build | Chat At Your Pace | 2026-12-15 | Build 480 |
