@@ -1,0 +1,151 @@
+.settings-page .settings-connection-owner[data-section="accounts"] { margin-block-end: 18px; }
+.settings-page .account-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-bottom: 4px;
+}
+.settings-page .account-heading h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--text-heading-md);
+}
+:root body .settings-page .account-heading button {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  gap: 7px;
+  margin: 0;
+  padding: 7px;
+  background: transparent;
+  color: var(--violet);
+  border: 0;
+  box-shadow: none;
+  font-size: var(--text-secondary);
+  font-weight: 600;
+}
+.settings-page .assistant-setup.account-main {
+  background: color-mix(in srgb, var(--soft-violet) 32%, var(--surface));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 0 16px;
+  margin: 0;
+}
+.settings-page .account-main > p { margin-block: 13px; }
+.settings-page .account-main .setup-actions:empty { display: none; }
+.settings-page .account-main details.account-more { border-bottom: 0; margin: 0; padding: 0; }
+.settings-page .account-main .chatgpt-account + .chatgpt-account,
+.settings-page .account-main .chatgpt-accounts ~ .account-more,
+.settings-accounts .provider-card + .provider-card,
+.settings-accounts > .account-service { border-top: 1px solid var(--line); }
+.settings-page :is(.account-more, .account-service, .chatgpt-account) > summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: 12px;
+  min-height: 66px;
+  padding-block: 10px;
+  font-size: var(--text-secondary);
+  line-height: 1.4;
+}
+.settings-page :is(.account-more,.account-service) > summary::-webkit-details-marker { display: none; }
+.settings-page .account-identity { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.settings-page .account-identity strong { font-size: calc(15px * var(--interface-text-scale)); font-weight: 650; }
+.settings-page .account-identity .metadata {
+  display: block;
+  margin: 3px 0 0;
+  font-size: var(--text-secondary);
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.account-identity .metadata .e3-icon { vertical-align: -2px; margin-inline-end: 5px; color: var(--green); }
+.settings-page .account-disclosure {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--violet);
+  font-weight: 600;
+}
+.settings-page :is(.account-service, .chatgpt-account)[open] > summary .account-disclosure .e3-icon { transform: rotate(180deg); }
+.settings-page .account-main .account-more > summary {
+  min-height: 46px;
+  gap: 7px;
+  color: var(--violet);
+}
+.account-main .account-more[open] > summary .e3-icon { transform: rotate(45deg); }
+.settings-page .account-sign-in-options, .settings-page .account-extra {
+  display: flex;
+  gap: 10px 15px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+}
+.settings-page .account-sign-in-options .chatgpt-signin-method {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  margin: 0;
+  font-size: var(--text-secondary);
+}
+.settings-page .account-extra {
+  justify-content: space-between;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-secondary);
+}
+.settings-page .account-extra .metadata { margin-top: 0; }
+.settings-page .account-expanded .setup-actions:not(:empty) { display: flex; }
+.settings-page :is(.account-main, .account-service) :is(input:not([type="checkbox"]), select, button) { min-height: 44px; max-width: 100%; }
+.settings-page .account-expanded { padding: 0 0 2px; }
+.settings-page .account-expanded p, .settings-page .account-service-body p:not(.field-error) { margin-block: 4px 10px; color: var(--muted); }
+.settings-page .account-meter { margin-block: 10px 16px; }
+.settings-page .account-meter .usage-windows { margin-top: 6px; gap: 12px 20px; }
+.settings-page .account-meter .usage-window-label { margin-bottom: 5px; flex-wrap: wrap; gap: 4px 10px; }
+.settings-page .settings-accounts .provider-connections, .settings-page .settings-accounts .provider-card {
+  display: block;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.settings-page .account-service .account-symbol {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  color: var(--violet);
+  background: var(--soft-violet);
+}
+.settings-page .provider-card[data-provider="google"] .account-symbol { color: var(--green); background: var(--soft-green); }
+.settings-page .settings-accounts > .account-service .account-symbol { color: inherit; background: color-mix(in srgb, var(--line) 56%, var(--surface)); }
+.settings-page .account-service-body { min-width: 0; overflow-wrap: anywhere; padding: 4px 0 14px 48px; }
+.settings-page .account-service-body .github-connection { border: 0; background: none; margin: 0; padding: 0; }
+.settings-page .account-service-body fieldset { min-inline-size: 0; }
+.settings-page .account-service-body code { white-space: normal; overflow-wrap: anywhere; }
+.settings-page .account-service-body :is(.account-registration, .account-permission-editor) > summary { min-height: 44px; }
+@media (hover: hover) {
+  .settings-page :is(.account-service, .chatgpt-account, .account-more) > summary:hover,
+  :root body .settings-page .account-heading button:hover { color: var(--violet); }
+  .settings-page summary:hover .account-disclosure, .settings-page .account-more summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .settings-page .account-disclosure .e3-icon { transition: transform 140ms ease-out; }
+}
+@container nova-settings (max-width: 520px) {
+  .settings-page .account-service-body { padding-inline-start: 0; }
+  .settings-page .assistant-setup.account-main { padding-inline: 12px; }
+  .settings-page :is(.account-service, .chatgpt-account) > summary { gap: 9px; }
+  .settings-page .account-service .account-symbol { width: 32px; height: 32px; border-radius: 10px; }
+  .settings-page .account-disclosure { gap: 3px; }
+  .settings-page .account-sign-in-options { align-items: stretch; flex-direction: column; }
+  .settings-page .chatgpt-signin-method { justify-content: space-between; }
+  .settings-page .account-meter .usage-windows { grid-template-columns: minmax(0, 1fr); }
+}

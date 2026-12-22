@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { Snapshot } from '../../../packages/domain/contracts';
 import type { AccountPermission, AccountsState, ClientConfiguration, ConnectedAccount, Provider } from '../../../packages/domain/accounts';
 import { ApiError, readLocal, request, saveLocal } from './api';
-import { ArrowRight, Check, ChevronDown, RefreshCw } from './icons';
+import { ArrowRight, CalendarDays, Check, ChevronDown, MailOpen, RefreshCw } from './icons';
+import { ServiceRow } from './ServiceRow';
 import { RefreshReader } from './refresh-reader';
 import { pollReader } from './polling';
 import { matchingProviderIntent, providerAccountStatus, providerConnectionStatus, providerPollInterval, providerSignInActive, type ProviderPending as Pending } from './settings-account-status';
@@ -30,7 +31,17 @@ export function ProviderAccounts({ snapshot, online, recoveryPaused = false, act
   const interval = providerPollInterval(active, state?.attempts);
   useEffect(() => { if (interval !== null) return pollReader(reader, () => interval); }, [reader, interval, snapshot.epoch, snapshot.deviceId]);
   useEffect(() => { setState(undefined); setError(''); return () => reader.cancel(); }, [reader, snapshot.epoch, snapshot.deviceId]);
-  return <div className="provider-connections"><div className="section-heading"><h3>Mail, calendar & contacts</h3><button className="icon-button" aria-label="Refresh account connections" onClick={() => void reader.refresh()}><RefreshCw size={18}/></button></div>{error && <p className="field-error" role="status">{error}</p>}{state ? (['google', 'microsoft'] as const).map(provider => <ProviderCard key={`${snapshot.epoch}:${snapshot.deviceId}:${provider}`} provider={provider} state={state} snapshot={snapshot} online={online} refresh={() => reader.refresh()} recoveryPaused={recoveryPaused}/>) : <p className="metadata">Reading account setup…</p>}</div>;
+  const providers = (['google', 'microsoft'] as const).map(provider => ({
+    provider, connected: state?.accounts.some(account => account.provider === provider && account.state !== 'disconnected'),
+  })).sort((a, b) => Number(!!b.connected) - Number(!!a.connected));
+  return <div className="provider-connections">
+    <div className="account-heading"><h2>Other Apps</h2>
+      <button className="icon-button" aria-label="Refresh Google And Microsoft Accounts" title="Refresh Google And Microsoft Accounts" onClick={() => void reader.refresh()}><RefreshCw size={17}/></button>
+    </div>
+    {error && <p className="field-error" role="status">{error}</p>}
+    {state ? providers.map(({ provider }) => <ProviderCard key={`${snapshot.epoch}:${snapshot.deviceId}:${provider}`} provider={provider} state={state}
+      snapshot={snapshot} online={online} refresh={() => reader.refresh()} recoveryPaused={recoveryPaused}/>) : !error && <p className="metadata" role="status">Checking accounts…</p>}
+  </div>;
 }
 function ProviderCard({ provider, state, snapshot, online, refresh, recoveryPaused }: { provider: Provider; state: AccountsState; snapshot: Snapshot; online: boolean; refresh: () => Promise<void>; recoveryPaused: boolean }) {
   const client = state.clients.find(c => c.provider === provider)!, name = provider === 'google' ? 'Google' : 'Microsoft';
@@ -76,7 +87,23 @@ function ProviderCard({ provider, state, snapshot, online, refresh, recoveryPaus
   const attempt = latestAttempt && <><div className="account-signin" role="status"><p>{latestAttempt.message}</p>{!!latestAttempt.requestedPermissions?.length&&<p className="metadata">Requested additions: {latestAttempt.requestedPermissions.map(permission=>permissionNames[permission]).join(', ')}.</p>}{!!latestAttempt.missingPermissions?.length&&<p className="metadata">Not granted: {latestAttempt.missingPermissions.map(permission=>permissionNames[permission]).join(', ')}.</p>}{latestAttempt.state === 'waiting' && latestAttempt.authorizationUrl && <a className="button-link primary" href={latestAttempt.authorizationUrl} target="_blank" rel="noopener noreferrer">Continue to {name}<ArrowRight size={16}/></a>}{signingIn && <button disabled={locked} onClick={() => void action('cancel', { attemptId: latestAttempt.id })}>Stop sign-in</button>}</div>
     {provider === 'google' && ['waiting', 'failed'].includes(latestAttempt.state) && <details className="settings-details"><summary>Google sign-in help</summary><p>If Google says the app is in testing, ask its owner to add your address in Google Auth Platform → Audience → Test users.</p><p>Work or school accounts may separately need Google Workspace administrator approval. Resolve the restriction before retrying; existing connections are kept.</p><a href="https://support.google.com/cloud/answer/15549945?hl=en" target="_blank" rel="noopener noreferrer">Google’s app audience guide</a></details>}
   </>;
-  return <section className="provider-card" aria-label={`${name} account setup`}><div className="section-heading"><h4>{name}</h4><span className="metadata">{recoveryPaused ? 'Paused for recovery' : providerConnectionStatus(accounts, client.configured)}</span></div>
+  const registration = <form onSubmit={e => { e.preventDefault(); const configuration: ClientConfiguration = { clientId, ...(provider === 'microsoft' ? { provider, tenant, callbackPort: port } : { provider }), ...(clearSecret ? { clientSecret: '' } : secret ? { clientSecret: secret } : {}) }; void action('configure', { expectedRevision: baseRevision, configuration }); }}><fieldset disabled={signInLocked}>
+      <p className="metadata">Use a {name} {state.callbackUri ? 'Web application' : 'public Desktop'} OAuth client matching this host’s callback.</p>
+      <label>Client ID<input required maxLength={300} autoComplete="off" spellCheck={false} value={clientId} onChange={e => setClientId(e.target.value)}/></label>
+      <label>Client secret {provider === 'google' ? '(if required)' : '(Web registration)'}<input type="password" autoComplete="new-password" maxLength={1000} value={secret} onChange={e => { setSecret(e.target.value); if (e.target.value) setClearSecret(false); }}/><small>Encrypted on this host. Blank keeps this client’s saved secret.</small></label>
+      {client.hasClientSecret && <label className="checkbox-label"><input type="checkbox" checked={clearSecret} onChange={e => setClearSecret(e.target.checked)}/>Clear the saved client secret</label>}
+      {state.callbackUri && <p className="metadata">Register this exact Web callback: <code>{state.callbackUri}</code>.</p>}
+      {provider === 'google' ? <><label>Import client JSON<input type="file" accept="application/json,.json" onChange={e => { void importGoogle(e.target.files?.[0]); e.target.value = ''; }}/></label><p className="metadata">Enable Gmail and Google Calendar. <a href={state.callbackUri ? 'https://developers.google.com/identity/protocols/oauth2/web-server' : 'https://developers.google.com/identity/protocols/oauth2/native-app'} target="_blank" rel="noopener noreferrer">Google setup guide</a></p></> : <><label>Account audience or tenant<input required value={tenant} onChange={e => setTenant(e.target.value)} placeholder="common"/><small>Use common for personal and work/school accounts if your registration allows both.</small></label>{!state.callbackUri && <><label>Local callback port<input type="number" min={1024} max={65535} required value={port} onChange={e => setPort(Number(e.target.value))}/></label><p className="metadata">Register <code>http://127.0.0.1:{port}/oauth/callback</code> as a public desktop redirect and keep this port available. <a href="https://learn.microsoft.com/en-us/entra/identity-platform/reply-url" target="_blank" rel="noopener noreferrer">Microsoft setup guide</a></p></>}</>}
+      <button type="submit" disabled={!clientId.trim() || reviewSetup}>Save app setup</button></fieldset></form>;
+  const attention = !!(pending || error || reviewSetup || signingIn || latestAttempt?.state === 'failed' || latestAttempt?.missingPermissions?.length);
+  const purpose = provider === 'google' ? 'Gmail, Calendar and contacts' : 'Outlook, calendar and contacts';
+  const status = recoveryPaused ? 'Paused for recovery' : signingIn ? 'Finish signing in' : pending ? 'Change pending'
+    : attention ? 'Needs attention' : accounts.length
+      ? `${providerConnectionStatus(accounts, client.configured)} · ${accounts.length === 1 ? accounts[0].email || accounts[0].label : `${accounts.length} accounts`}`
+      : purpose;
+  return <section className="provider-card" data-provider={provider} aria-label={`${name} account setup`}>
+    <ServiceRow name={name} icon={provider === 'google' ? <MailOpen size={20}/> : <CalendarDays size={20}/>}
+      detail={status} attention={attention} action={recoveryPaused ? 'View' : attention ? 'Review' : accounts.length ? 'Manage' : client.configured ? 'Connect' : 'Set Up'}>
     {accounts.map(account => { const result = state.probes.find(p => p.accountId === account.id && p.generation === account.generation); return <article className="connected-account" key={account.id}><details className="settings-account-row"><summary><span><strong>{account.label}</strong>{account.email && account.email !== account.label && <span className="metadata">{account.email}</span>}<span className="metadata">{recoveryPaused ? 'Paused for recovery' : providerAccountStatus(account.state)}</span></span><span className="settings-manage-label">Manage</span></summary><div className="account-permissions"><span>{account.capabilities.mailRead ? <Check size={13}/> : null}Mail read {account.capabilities.mailRead ? 'granted' : 'not granted'}</span><span>{account.capabilities.calendarRead ? <Check size={13}/> : null}Calendar read {account.capabilities.calendarRead ? 'granted' : 'not granted'}</span></div>
       {result && <div className="account-read-result"><p>{result.calendars.state === 'available' ? `${result.calendars.items.length} calendar${result.calendars.items.length === 1 ? '' : 's'} visible${result.calendars.limited ? ' · more available' : ''}` : `Calendar access unavailable · ${result.calendars.message}`}</p><p>{result.mail.state === 'available' ? `${result.mail.folders.length} mail folder${result.mail.folders.length === 1 ? '' : 's'} visible${result.mail.limited ? ' · more available' : ''}` : `Mail access unavailable · ${result.mail.message}`}</p><small>Checked {new Date(result.checkedAt).toLocaleString()}. Access check only; full sync is separate.</small>{result.calendars.items.length > 0 && <details><summary>Visible calendars</summary><ul>{result.calendars.items.map(c => <li key={c.id}>{c.name}{c.primary ? ' · primary' : ''}</li>)}</ul></details>}</div>}
       {account.message && account.state === 'connected' && <p className="metadata">{account.message}</p>}
@@ -85,15 +112,13 @@ function ProviderCard({ provider, state, snapshot, online, refresh, recoveryPaus
     {latestAttempt && (['completed', 'cancelled', 'expired'].includes(latestAttempt.state) && !latestAttempt.missingPermissions?.length ? <details className="settings-details"><summary>Sign-in history</summary>{attempt}</details> : attempt)}
     {pending && <div className="notice"><p>The original {pending.action === 'configure' ? 'setup' : 'account change'} is awaiting confirmation.</p><button disabled={busy || !online} onClick={() => void action(pending.action)}>Reconcile original change</button></div>}
     {error && <p className="field-error" role="alert">{error}</p>}{reviewSetup && <div className="notice"><p>Saved setup: {client.clientId} · revision {client.revision}. Your fields are kept.</p><button disabled={busy} onClick={() => { setBaseRevision(client.revision); setReviewSetup(false); setError('Review the kept fields, then save explicitly.'); }}>Review my kept setup</button></div>}
-    <details className="settings-details account-add"><summary>Add {name} account</summary><div className="setup-actions"><button className="primary" disabled={signInLocked || !client.configured} onClick={() => void action('start', { provider })}>Connect {name} account</button></div>
-    {!client.configured && <p className="metadata">Save this host’s app registration first.</p>}
-    <details className="account-registration"><summary>App registration setup</summary><form onSubmit={e => { e.preventDefault(); const configuration: ClientConfiguration = { clientId, ...(provider === 'microsoft' ? { provider, tenant, callbackPort: port } : { provider }), ...(clearSecret ? { clientSecret: '' } : secret ? { clientSecret: secret } : {}) }; void action('configure', { expectedRevision: baseRevision, configuration }); }}><fieldset disabled={signInLocked}>
-      <p className="metadata">Use a {name} {state.callbackUri ? 'Web application' : 'public Desktop'} OAuth client matching this host’s callback.</p>
-      <label>Client ID<input required maxLength={300} autoComplete="off" spellCheck={false} value={clientId} onChange={e => setClientId(e.target.value)}/></label>
-      <label>Client secret {provider === 'google' ? '(if required)' : '(Web registration)'}<input type="password" autoComplete="new-password" maxLength={1000} value={secret} onChange={e => { setSecret(e.target.value); if (e.target.value) setClearSecret(false); }}/><small>Encrypted on this host. Blank keeps this client’s saved secret.</small></label>
-      {client.hasClientSecret && <label className="checkbox-label"><input type="checkbox" checked={clearSecret} onChange={e => setClearSecret(e.target.checked)}/>Clear the saved client secret</label>}
-      {state.callbackUri && <p className="metadata">Register this exact Web callback: <code>{state.callbackUri}</code>.</p>}
-      {provider === 'google' ? <><label>Import client JSON<input type="file" accept="application/json,.json" onChange={e => { void importGoogle(e.target.files?.[0]); e.target.value = ''; }}/></label><p className="metadata">Enable Gmail and Google Calendar. <a href={state.callbackUri ? 'https://developers.google.com/identity/protocols/oauth2/web-server' : 'https://developers.google.com/identity/protocols/oauth2/native-app'} target="_blank" rel="noopener noreferrer">Google setup guide</a></p></> : <><label>Account audience or tenant<input required value={tenant} onChange={e => setTenant(e.target.value)} placeholder="common"/><small>Use common for personal and work/school accounts if your registration allows both.</small></label>{!state.callbackUri && <><label>Local callback port<input type="number" min={1024} max={65535} required value={port} onChange={e => setPort(Number(e.target.value))}/></label><p className="metadata">Register <code>http://127.0.0.1:{port}/oauth/callback</code> as a public desktop redirect and keep this port available. <a href="https://learn.microsoft.com/en-us/entra/identity-platform/reply-url" target="_blank" rel="noopener noreferrer">Microsoft setup guide</a></p></>}</>}
-      <button type="submit" disabled={!clientId.trim() || reviewSetup}>Save app setup</button></fieldset></form></details></details>
+    {client.configured ? <>
+      <div className="setup-actions"><button className="primary" disabled={signInLocked} onClick={() => void action('start', { provider })}>Connect {name} account</button></div>
+      <details className="account-registration"><summary>App Registration</summary>{registration}</details>
+    </> : <>
+      <p className="metadata">Register Nova with {name} first. After you save the setup, you can sign in and choose permissions.</p>
+      {registration}
+    </>}
+    </ServiceRow>
   </section>;
 }

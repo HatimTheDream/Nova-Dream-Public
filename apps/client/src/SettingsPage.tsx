@@ -15,6 +15,7 @@ import { findSettings, type SettingTarget } from './settings-find';
 import { SettingsAppearance } from './SettingsAppearance';
 import './settings.css';
 import './settings-layout.css';
+import './accounts-panel.css';
 
 const GitHubConnection = lazy(() => import('./GitHubConnection').then(module => ({ default: module.GitHubConnection })));
 const PhoneSettings = lazy(() => import('./Phone').then(module => ({ default: module.PhoneSettings })));
@@ -24,7 +25,7 @@ const UsageSettings = lazy(() => import('./UsageSettings').then(module => ({ def
 const SoftwareUpdateSettings = lazy(() => import('./SoftwareUpdateSettings').then(module => ({ default: module.SoftwareUpdateSettings })));
 const categories = [
   { id: 'general', label: 'Appearance', icon: Settings2, description: 'Theme, text, timezone, motion and sound.', scope: 'Preview your changes before saving.' },
-  { id: 'accounts', label: 'Accounts', icon: Link2, description: 'Mail, calendar, contacts and ChatGPT.', scope: 'Connections on this host' },
+  { id: 'accounts', label: 'Accounts', icon: Link2, description: 'ChatGPT, mail, calendar, contacts and GitHub.', scope: 'Manage your sign-ins' },
   { id: 'assistant', label: 'Assistant Setup', icon: MessageSquare, description: 'OpenClaw, models and voice.', scope: 'Model access, voice and the OpenClaw connection.' },
   { id: 'usage', label: 'Usage', icon: Zap, description: 'AI allowance and activity.', scope: 'Reported readings · Availability varies' },
   { id: 'phone', label: 'Devices', icon: Device, description: 'Installation, computers and pairing.', scope: 'This device and linked devices' },
@@ -212,8 +213,13 @@ export function SettingsPage({ appIcon, selected, select, snapshot, online, acce
       </section>
       <div className="settings-content">
         <SettingsPanel id="general" active={currentId === 'general'} eager>{general}</SettingsPanel>
-        {!phone && <SettingsPanel id="accounts" active={currentId === 'accounts'}><section className="card settings-card settings-accounts"><h2>Connected providers</h2>{recoveryPaused && <p className="notice">Connections are paused in this copy. Open Backups & Recovery to review recovery.</p>}<ProviderAccounts snapshot={snapshot} online={online && !recoveryPaused} recoveryPaused={recoveryPaused} active={currentId === 'accounts'}/>{!recoveryPaused && <GitHubConnection epoch={snapshot.epoch}/>}</section></SettingsPanel>}
         {!phone && <RetainedConnections key={identity} catalog={catalog} section={currentId === 'accounts' || currentId === 'assistant' ? currentId : null} openAccounts={() => choose('accounts')} openSetup={() => choose('assistant')} recoveryPaused={recoveryPaused} remoteHost={access?.surface === 'web'} snapshot={snapshot} online={online} openAssistant={openAssistant}/>}
+        {!phone && <SettingsPanel id="accounts" active={currentId === 'accounts'}>
+          <section className="card settings-card settings-accounts">
+            <ProviderAccounts snapshot={snapshot} online={online && !recoveryPaused} recoveryPaused={recoveryPaused} active={currentId === 'accounts'}/>
+            {!recoveryPaused && <GitHubConnection epoch={snapshot.epoch} compact/>}
+          </section>
+        </SettingsPanel>}
         {!phone && <SettingsPanel id="usage" active={currentId === 'usage'}><UsageSettings identity={identity} active={currentId === 'usage'} online={online && !recoveryPaused}/></SettingsPanel>}
         <SettingsPanel id="phone" active={currentId === 'phone'}><InstallSettings appIcon={appIcon} epoch={snapshot.epoch} access={access} active={currentId === 'phone'}/>{access?.surface === 'web' ? <details className="settings-disclosure"><summary>Optional Tailscale device pairing</summary><div className="settings-disclosure-body"><PhoneSettings epoch={snapshot.epoch} deviceId={snapshot.deviceId} access={access}/></div></details> : <PhoneSettings epoch={snapshot.epoch} deviceId={snapshot.deviceId} access={access}/>} {phone && <AboutSettings identity={identity} active={currentId === 'phone'} online={online}/>}</SettingsPanel>
         {!phone && <SettingsPanel id="data" active={currentId === 'data'}><StorageSettings remoteHost={access?.surface === 'web'} epoch={snapshot.epoch} deviceId={snapshot.deviceId}/></SettingsPanel>}

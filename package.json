@@ -1,6 +1,6 @@
 {
   "name": "nova-dream-edition-3",
-  "version": "2.42.4",
+  "version": "2.42.5",
   "private": true,
   "type": "module",
   "description": "Nova Dream daily workspace",
@@ -8,7 +8,7 @@
     "node": ">=22.19.0"
   },
   "edition3": {
-    "buildVersion": "1.0.484",
+    "buildVersion": "1.0.485",
     "schemaVersion": 60,
     "apiVersion": 1,
     "appId": "private.novadream.edition3.preview"
@@ -85,6 +85,7 @@
     "@vitejs/plugin-react": "6.1.1",
     "autoprefixer": "10.4.24",
     "electron": "44.2.0",
+    "esbuild": "0.28.2",
     "jsqr": "1.4.0",
     "postcss": "8.5.28",
     "tailwindcss": "3.4.19",

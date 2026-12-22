@@ -4,7 +4,7 @@ import type { AssistantState } from '../../../packages/domain/assistant';
 import { canonical, type Snapshot } from '../../../packages/domain/contracts';
 import type { useModelCatalog } from './useModelCatalog';
 import { ModelChoices } from './ModelChoices';
-import { ArrowRight, AudioLines, ChevronDown, Sparkles, UserRound } from './icons';
+import { ArrowRight, AudioLines, ChevronDown, Plus, Sparkles, UserRound } from './icons';
 import type { ChatGptSignInStatus, ChatGptSignInMethod, ChatGptAccountStatus } from '../../../packages/domain/sign-in';
 import type { VoiceCatalog } from '../../../packages/domain/voice';
 import type { RuntimeStatus } from '../../../packages/domain/runtime';
@@ -127,10 +127,18 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
   const unresolvedSignIn = signIn?.state === 'interrupted' && !profileReady;
   const recoveredSignIn = profileReady && (signIn?.state === 'failed' || signIn?.state === 'interrupted');
   const showSignIn = waitingForSignIn || unresolvedSignIn || !!pendingSignIn || !accountReady;
+  const knownEmpty = account?.state === 'empty' && !account.profileCount && !accountFailed && !hostFailed;
+  const addAccount = <div className="account-sign-in-options">
+      {!remoteHost && !waitingForSignIn && <label className="chatgpt-signin-method">Sign-In Method<select value={method} disabled={busy || !!pendingSignIn} onChange={event => setMethod(event.target.value as ChatGptSignInMethod)}><option value="browser">Browser</option><option value="device-code">Device Code</option></select></label>}
+      <button className="primary" disabled={newAccountBlocked} onClick={() => void perform(() => startSignIn('add'))}>Sign in to ChatGPT</button>
+  </div>;
   // Both views share this single owner. Hiding a view never recreates its readers,
   // pending account intents or gateway secret; the parent keys the owner by workspace/device.
-  return <section className="card settings-card settings-connection-owner" hidden={section === null} inert={section === null}>
-    <h2 className={section === 'assistant' ? 'sr-only' : undefined}>{section === 'accounts' ? 'ChatGPT Accounts' : 'Assistant Connection'}</h2>
+  return <section className="card settings-card settings-connection-owner" data-section={section} hidden={section === null} inert={section === null}>
+    {section === 'accounts' ? <div className="account-heading">
+      <h2>ChatGPT</h2>
+      {openSetup && <button className="account-text-action" onClick={openSetup}>Assistant Setup<ArrowRight size={16}/></button>}
+    </div> : <h2 className={section === 'assistant' ? 'sr-only' : undefined}>Assistant Connection</h2>}
     {recoveryPaused && <p className="notice">Connections are paused in this copy. Open Backups & Recovery to review recovery.</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
     <SetupRequestControls control={setup} enabled={canConnect}/>
@@ -180,9 +188,9 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
     </details>
     </div>
     <div hidden={section === 'assistant'} inert={section === 'assistant'}>
-    <div className="assistant-setup voice-signin">{section === 'all' && <h3>ChatGPT accounts</h3>}
-      {!account ? !hostFailed && !accountFailed && <p>Checking saved account…</p> : account.accounts?.length ? <ChatGptAccountList status={account} disabled={newAccountBlocked} reconnect={id => void perform(() => startSignIn('reconnect', id))} reorder={ids => void perform(() => reorder(ids))}/> : <p>{accountSummary(account)}</p>}
-      {account && account.state !== 'available' && <p className="metadata">{account.message}</p>}
+    <div className="assistant-setup voice-signin account-main">{section === 'all' && <h3>ChatGPT accounts</h3>}
+      {!account ? !hostFailed && !accountFailed && <p>Checking saved account…</p> : account.accounts?.length ? <ChatGptAccountList status={account} stale={accountStale || hostFailed || !canConnect} disabled={newAccountBlocked} reconnect={id => void perform(() => startSignIn('reconnect', id))} reorder={ids => void perform(() => reorder(ids))}/> : <p className="metadata">{knownEmpty ? 'Sign in to use ChatGPT with Nova.' : accountSummary(account)}</p>}
+      {account && !knownEmpty && account.state !== 'available' && <p className="metadata">{account.message}</p>}
       {!!signIn?.id && signIn.state !== 'completed' && showSignIn && <p className="metadata" role="status">{waitingForSignIn ? '' : 'Earlier sign-in: '}{signIn.message}</p>}
       {signIn?.state === 'waiting' && (signIn.authorizationUrl || signIn.verificationUrl) && <div className="device-signin">{signIn.userCode && <><span>Your Sign-In Code</span><code>{signIn.userCode}</code></>}<a className="button-link" href={signIn.authorizationUrl ?? signIn.verificationUrl} target="_blank" rel="noopener noreferrer">Continue In Browser</a><p className="metadata">{signIn.method === 'browser' ? 'Finish in a browser on this computer.' : 'Use this code only for the sign-in you started here.'}{accountTime(signIn.expiresAt) ? ` Expires ${accountTime(signIn.expiresAt)}.` : ''}</p></div>}
       <div className="setup-actions">
@@ -190,13 +198,14 @@ export function Connections({ snapshot, online, openAssistant, remoteHost = fals
         {pendingSignIn && <button disabled={accountBlocked} onClick={() => void perform(() => submitSignIn(pendingSignIn))}>Resume Sign-In</button>}
         {pendingOrder && <button disabled={accountBlocked || waitingForSignIn} onClick={() => void perform(() => reorder(pendingOrder.profileIds))}>Resume Account Change</button>}
       </div>
-      <details className="settings-details account-add"><summary>Add ChatGPT account</summary>
-      {!remoteHost && !waitingForSignIn && <label className="chatgpt-signin-method">Sign-In Method<select value={method} disabled={busy || !!pendingSignIn} onChange={event => setMethod(event.target.value as ChatGptSignInMethod)}><option value="browser">Browser</option><option value="device-code">Device Code</option></select></label>}
-      <button disabled={newAccountBlocked} onClick={() => void perform(() => startSignIn('add'))}>Sign in to ChatGPT</button></details>
+      {knownEmpty && !waitingForSignIn && !pendingSignIn ? addAccount : <details className="account-more">
+        <summary><Plus size={16}/>{account?.profileCount ? 'Add Another Account' : 'Add ChatGPT Account'}</summary>
+        {Boolean(account?.profileCount) && <p className="metadata">Use a different ChatGPT account for a separate allowance.</p>}
+        {addAccount}
+      </details>}
       {remoteHost && waitingForSignIn && <p className="metadata">Use this code on any device. Browser callbacks require a temporary host connection.</p>}
       {runtime && !runtime.canSignIn && !waitingForSignIn && <p className="metadata">Start the Assistant on this host to sign in here. For another host, sign in there.</p>}
     </div>
-      {openSetup && <p><button className="compact-action" onClick={openSetup}>Open Assistant Setup</button></p>}
     </div>
   </section>;
 }

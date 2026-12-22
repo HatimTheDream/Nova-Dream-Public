@@ -33,3 +33,15 @@ export const allowanceLabel = (label: string) => label === '5h' ? '5-Hour Allowa
 const healthLabels: Record<string, string> = { ready: 'Connected', cooldown: 'Temporarily Unavailable', reconnect: 'Reconnect Needed', unknown: 'Not Confirmed' };
 export const accountHealth = (health: string) => healthLabels[health] ?? 'Not Confirmed';
 export const accountTime = (time: number | null | undefined) => typeof time === 'number' && Number.isFinite(time) ? new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
+
+// Only the runtime knows whether two sign-ins use the same allowance.
+// Equal labels or emails do not establish identity. Keep orphaned rows visible.
+export function accountGroups(status: ChatGptAccountStatus) {
+  const profiles = status.accounts ?? [];
+  const ordered = accountOrder(status).map(id => profiles.find(profile => profile.profileId === id)!);
+  const primaryIds = new Set(ordered.filter(profile => !profile.duplicateOf).map(profile => profile.profileId));
+  return ordered.filter(profile => !profile.duplicateOf || !primaryIds.has(profile.duplicateOf)).map(account => ({
+    account,
+    shared: account.duplicateOf ? [] : ordered.filter(profile => profile.duplicateOf === account.profileId),
+  }));
+}

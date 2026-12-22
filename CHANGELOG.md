@@ -1,3 +1,8 @@
+## [2.42.5] - 2026-12-21 · Nova Dream 4.1 — Faster Starts And Simpler Accounts
+
+- Start the Assistant and prepare its first reply with fewer files to load. Nova now builds each of its five OpenClaw plugins as a self-contained entry.
+- Find ChatGPT first in Accounts, see which sign-ins share an allowance, and open setup for each service only when needed.
+
 ## [2.42.4] - 2026-12-21 · Nova Dream 4.1 — Clearer Context And Sign-In Status
 
 - See the latest reported context usage alongside saved messages. Opening Context checks for a missing reading, and cached messages alone never supply a count.

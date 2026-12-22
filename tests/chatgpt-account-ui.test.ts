@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Parser } from 'htmlparser2';
 import type { ChatGptAccount, ChatGptAccountStatus } from '../packages/domain/sign-in.js';
 import type { Conversation } from '../packages/domain/assistant.js';
-import { accountIntentWasNotAdmitted, accountOrder, accountSummary, signInProfileReady, keepSignInIntent, moveAccount, remainingAllowance } from '../apps/client/src/chatgpt-account-controls.js';
+import { accountGroups, accountIntentWasNotAdmitted, accountOrder, accountSummary, signInProfileReady, keepSignInIntent, moveAccount, remainingAllowance } from '../apps/client/src/chatgpt-account-controls.js';
 
 const styles = registerHooks({ load(url, context, next) {
   return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context);
@@ -110,4 +110,35 @@ test('a removed selected account stays visible instead of silently choosing the 
   const html = renderToStaticMarkup(createElement(ConversationAccountSelect, { status: status([account('one')]), conversation, blocked: false, onChange: () => assert.fail('Render must not retarget') }));
   assert.ok(elements(html, 'option').find(option => option.value === 'openai:removed' && 'selected' in option && 'disabled' in option));
   assert.match(html, /Earlier Account · Unavailable/);
+});
+
+test('Accounts groups only confirmed duplicate sign-ins, with one allowance and separate actions', () => {
+  const original = account('one', { label: 'alex@example.com' });
+  const second = account('two', { label: original.label, duplicateOf: original.profileId, health: 'reconnect' });
+  const other = account('other', { label: original.label });
+  const saved = status([original, second, other], { preferredProfileId: null });
+  const groups = accountGroups(saved);
+  assert.deepEqual(groups.map(group => group.account.profileId), [original.profileId, other.profileId]);
+  assert.deepEqual(groups[0].shared, [second]);
+  assert.deepEqual(accountGroups(status([second])), [{ account: second, shared: [] }]);
+  const html = renderToStaticMarkup(createElement(ChatGptAccountList, {
+    status: saved, disabled: false, reconnect: () => assert.fail(), reorder: () => assert.fail(),
+  }));
+  assert.equal(elements(html, 'summary').length, 2);
+  assert.equal(elements(html, 'progress').length, 2);
+  assert.match(html, /share one ChatGPT allowance/);
+  assert.match(html, /Sign-In Needed/);
+  assert.match(html, /Reconnect Sign-In 1/);
+  assert.match(html, /Reconnect Sign-In 2/);
+  assert.match(html, /automatically/);
+  assert.doesNotMatch(html, /openai:one|openai:two/);
+});
+
+test('stale account information never offers an active reconnect or a current reading', () => {
+  const html = renderToStaticMarkup(createElement(ChatGptAccountList, {
+    status: status([account('one'), account('two')]), disabled: false, stale: true,
+    reconnect: () => assert.fail(), reorder: () => assert.fail(),
+  }));
+  assert.match(html, /Last Known/);
+  assert.equal(elements(html, 'button').filter(button => !('disabled' in button)).length, 0);
 });
