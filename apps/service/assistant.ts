@@ -349,7 +349,7 @@ export class AssistantService {
       if (firstId !== undefined && (id !== firstId || check.attempts !== 0)) continue;
       const operation = this.store.internalRead<AssistantOperation>(operationKey(id));
       if (!operation || operation.id !== id || terminal.has(operation.state) || operation.state === 'unknown') { this.pendingCompletions.delete(id); continue; }
-      if (check.nextCheck > Date.now() || this.completionReads.has(operation.conversationId)) continue;
+      if ((firstId === undefined && check.nextCheck > Date.now()) || this.completionReads.has(operation.conversationId)) continue;
       // Count the event-driven check against the same three early reads.
       // A segment can finish before its tools or the terminal receipt.
       check.attempts++;
@@ -381,9 +381,18 @@ export class AssistantService {
     // Only the receipt for this exact run/session can release follow-up work.
     this.saveOperation({ ...operation, state: 'running' });
     if (!this.pendingCompletions.has(operation.id)) {
-      this.pendingCompletions.set(operation.id, { nextCheck: 0, lastActive: Date.now(), attempts: 0 });
-      if (!this.closed && !this.store.updateMaintenanceHeld && !this.store.recoveryEffectsPaused && !operation.context.directAgent)
+      // OpenClaw can signal the end while history still reports the run as active.
+      // Give publication a short lead, without waiting for the next 750 ms tick.
+      const early = !this.closed && !this.store.updateMaintenanceHeld && !this.store.recoveryEffectsPaused && !operation.context.directAgent;
+      const now = Date.now(), publicationMs = 100;
+      const check = { nextCheck: early ? now + publicationMs : 0, lastActive: now, attempts: 0 };
+      this.pendingCompletions.set(operation.id, check);
+      if (early) setTimeout(() => {
+        if (this.closed || this.pendingCompletions.get(operation.id) !== check || check.attempts !== 0
+          || this.store.updateMaintenanceHeld || this.store.recoveryEffectsPaused || this.store.epoch !== operation.epoch
+          || this.gateway.status().generation !== operation.connectionGeneration) return;
         this.reconcilePendingCompletions(operation.id);
+      }, publicationMs).unref?.();
     }
     return true;
   }

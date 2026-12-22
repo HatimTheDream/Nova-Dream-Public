@@ -37,7 +37,7 @@ class Transport implements AssistantTransport {
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
 async function fixture(t: TestContext, clock = false) {
-  if (clock) t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() });
+  if (clock) t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.now() });
   else t.mock.timers.enable({ apis: ['setInterval'] });
   const directory = mkdtempSync(join(tmpdir(), 'nova-assistant-update-hold-'));
   const store = new Store(directory), gateway = new Transport(), at = '2026-01-01T00:00:00.000Z';
@@ -122,6 +122,9 @@ test('a live final reconciles before any queue tick, coalescing duplicate events
   const f = await lateReceiptFixture(t, false);
   f.confirm();
   f.segment(); f.segment();
+  t.mock.timers.tick(99);
+  assert.equal(f.reads(), 0);
+  t.mock.timers.tick(1);
   await flush(); await flush();
   assert.equal(f.current().state, 'completed');
   assert.equal(f.current().text, 'Saved answer');
@@ -129,10 +132,10 @@ test('a live final reconciles before any queue tick, coalescing duplicate events
   assert.ok(!f.gateway.calls.includes('chat.send'));
 });
 
-test('a foreign immediate receipt keeps the run open and duplicates do not reset the read budget', async t => {
+test('a foreign early receipt keeps the run open and duplicates do not reset the read budget', async t => {
   const f = await lateReceiptFixture(t, false);
   f.confirm(randomUUID());
-  f.segment(); await flush(); await flush();
+  f.segment(); t.mock.timers.tick(100); await flush(); await flush();
   f.segment(); await flush();
   assert.equal(f.current().state, 'running');
   assert.equal(f.reads(), 1);
@@ -145,7 +148,7 @@ test('a foreign immediate receipt keeps the run open and duplicates do not reset
 test('a failed early read stays pending until the normal timer can verify the receipt', async t => {
   const f = await lateReceiptFixture(t, false);
   f.gateway.waitForHistory = Promise.reject(new Error('History still publishing'));
-  f.segment(); await flush(); await flush();
+  f.segment(); t.mock.timers.tick(100); await flush(); await flush();
   assert.equal(f.current().state, 'running');
   f.gateway.waitForHistory = undefined;
   f.confirm(); await f.tick();
@@ -159,12 +162,33 @@ test('an end after a missing event checks its own receipt only once', async t =>
   const runId = f.current().nativeRunId!, sessionKey = f.current().nativeKey;
   f.gateway.emit('agent', { runId, sessionKey, seq: 1, stream: 'lifecycle', data: { phase: 'start' } });
   f.gateway.emit('agent', { runId, sessionKey, seq: 3, stream: 'lifecycle', data: { phase: 'end' } });
-  f.segment();
+  f.segment(); t.mock.timers.tick(100);
   await flush(); await flush();
   assert.equal(f.current().state, 'completed');
   assert.equal(f.current().text, 'Saved answer');
   assert.equal(f.gateway.waited.filter(id => id === runId).length, 1);
   assert.ok(!f.gateway.calls.includes('chat.send'));
+});
+
+test('maintenance prevents a queued early read', async t => {
+  const f = await lateReceiptFixture(t, false);
+  f.confirm(); f.segment();
+  f.store.setUpdateMaintenanceHeld(true);
+  t.mock.timers.tick(100); await flush();
+  assert.equal(f.reads(), 0);
+  assert.equal(f.current().state, 'running');
+  f.store.setUpdateMaintenanceHeld(false);
+  await f.tick();
+  assert.equal(f.current().state, 'completed');
+});
+
+test('a different gateway generation cannot receive a deferred read', async t => {
+  const f = await lateReceiptFixture(t, false);
+  f.confirm(); f.segment();
+  f.gateway.generation = randomUUID();
+  t.mock.timers.tick(100); await flush();
+  assert.equal(f.reads(), 0);
+  assert.equal(f.current().state, 'running');
 });
 
 test('a late terminal receipt settles on the next tick without a resend', async t => {
