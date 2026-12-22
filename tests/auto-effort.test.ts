@@ -28,6 +28,19 @@ test('task-aware effort distinguishes straightforward requests, ordinary plannin
   assert.equal(taskEffortDemand('Compare these options.', { ...context, workMode: 'research' }), 'high');
   assert.equal(taskEffortDemand('Update this:\n1. Capture the original\n2. Verify the result\n3. Keep the history', context), 'high');
 });
+test('plain style and formatting follow-ups stay light without reducing tool or project effort', () => {
+  for (const request of ['Make it shorter and more casual.', 'Could you please make this friendlier?', 'Turn that into bullet points.', 'Shorter, please.']) {
+    assert.equal(taskEffortDemand(request, context, 'low'), 'low');
+    assert.equal(taskEffortDemand(request, context, 'high'), 'medium');
+    assert.equal(taskEffortDemand(request, { ...context, project: { id: 'p', name: 'Project', revision: 1, purpose: '' } }, 'low'), 'medium');
+    assert.equal(taskEffortDemand(request, { ...context, workMode: 'goal' }, 'low'), 'medium');
+  }
+  assert.equal(taskEffortDemand('Make it shorter and send it to the team.', context, 'low'), 'medium');
+  assert.equal(taskEffortDemand('Make it shorter, then audit it.', context), 'high');
+  assert.equal(taskEffortDemand('Put this in a table and update the file.', context), 'medium');
+  assert.equal(taskEffortDemand('Continue', context, 'high'), 'high');
+});
+
 test('short requests with substantial files or project sources are not classified as easy', () => {
   const file = { size: 50_000 } as Attachment;
   assert.equal(taskEffortDemand('Summarize this.', { ...context, attachments: [file] }), 'high');

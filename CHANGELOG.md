@@ -1,3 +1,8 @@
+## [2.42.7] - 2026-12-22 · Nova Dream 4.1 — Quicker Chat Follow-Ups
+
+- Check for confirmed replies sooner so the next message can start without an extra wait. Follow-ups still wait for the right conversation and completed work.
+- Spend less time on simple wording and formatting changes in Auto and avoid repeated history scans while receiving updates.
+
 ## [2.42.6] - 2026-12-21 · Nova Dream 4.1 — Quick Answers In Chat
 
 - See and copy a local result as you type simple arithmetic in Chat. Sending still asks your selected Assistant model.

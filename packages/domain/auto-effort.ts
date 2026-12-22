@@ -31,13 +31,23 @@ export function taskEffortDemand(input: string, context: Pick<ContextManifest,
   const continuation = /^(?:(?:yes|okay|ok|please|sure)[,.! ]+)*(?:continue|go ahead|proceed|keep going|do it|finish(?: it)?|implement(?: it| the plan)?|approved?)(?:[.! ]|\bwith\b|\bplease\b|\bthe\b|\bfrom\b|\band\b|$)/i.test(text);
   if (continuation) return previous === 'minimal' ? 'medium' : previous ?? 'medium';
   if (files.length || projectText.length > 300 || context.workMode === 'plan' || context.workMode === 'goal') return 'medium';
-  // Only unambiguous, stand-alone requests can skip extended reasoning.
-  // A short follow-up, a project instruction or even one file changes that.
-  if (!context.project && !context.directAgent && !context.approvedPlan && !context.planReview &&
+  const ordinaryChat = !context.project && !context.directAgent && !context.approvedPlan && !context.planReview &&
     !context.idea && !context.refineSource && !context.teamReview && !context.teamHandoffs && !context.resumeDigest &&
-    (context.space ?? 'chat') === 'chat' && (context.workMode ?? 'chat') === 'chat' && text.length <= 128 &&
-    (/^(hi|hello|hey|thanks|thank you|good (morning|afternoon|evening))(,? nova)?[.!]?$/i.test(text) ||
-      quickCalculation(text))) return 'minimal';
+    (context.space ?? 'chat') === 'chat' && (context.workMode ?? 'chat') === 'chat';
+  if (ordinaryChat && text.length <= 128) {
+    if (/^(hi|hello|hey|thanks|thank you|good (morning|afternoon|evening))(,? nova)?[.!]?$/i.test(text) ||
+        quickCalculation(text)) return 'minimal';
+    // Small style changes can stay light. Keep the entire request anchored so
+    // a second instruction, tool action or question doesn't get downgraded.
+    const request = text.replace(/^(?:(?:can|could|would) you )?(?:please )?/i, '');
+    const style = /^make (?:it|that|this|the (?:answer|reply|message)) (?:a (?:little|bit) )?(.+?)[.?!]?$/i.exec(request);
+    const edits = style?.[1].split(/,? and |, /i);
+    if (previous !== 'high' && (
+      edits && edits.length <= 3 && edits.every(edit => /^(?:shorter|longer|clearer|simpler|friendlier|warmer|(?:more |less )?(?:formal|casual|concise|friendly|polite|direct|professional|natural))$/i.test(edit)) ||
+      /^(?:turn|put|format) (?:it|that|this) (?:in|into|as) (?:a |an )?(?:bullet points|bullets|list|table|numbered list|checklist|short paragraph)[.?!]?$/i.test(request) ||
+      /^(?:shorter|simpler|more concise|more casual|more formal|in bullet points)(?:,? please)?[.?!]?$/i.test(request)
+    )) return 'low';
+  }
   if (text.length <= 400 && /\b(rewrite|rephrase|translate|shorten|fix (?:the )?(?:typos?|spelling)|capitalize|convert|define|what (?:is|does)|summari[sz]e)\b/i.test(text)) return 'low';
   return 'medium';
 }

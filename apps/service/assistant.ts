@@ -225,7 +225,7 @@ export class AssistantService {
     this.saveConversation({ ...current, accountSelection: selection, ...(direct ? { model: model.replace(/@[^@]+$/, '') } : {}) });
     return this.history(id);
   }
-  private pendingCompletions = new Map<string, { nextCheck: number; lastActive: number }>();
+  private pendingCompletions = new Map<string, { nextCheck: number; lastActive: number; attempts: number }>();
   private completionReads = new Set<string>();
   private subscribed = new Set<string>();
   private approvalReady: (conversationId: string) => Promise<void> = async () => {};
@@ -346,18 +346,22 @@ export class AssistantService {
   private reconcilePendingCompletions() {
     if (this.gateway.status().state !== 'ready') return;
     for (const [id, check] of this.pendingCompletions) {
-      const operation = this.operations().find(item => item.id === id);
-      if (!operation || terminal.has(operation.state) || operation.state === 'unknown') { this.pendingCompletions.delete(id); continue; }
+      const operation = this.store.internalRead<AssistantOperation>(operationKey(id));
+      if (!operation || operation.id !== id || terminal.has(operation.state) || operation.state === 'unknown') { this.pendingCompletions.delete(id); continue; }
       if (check.nextCheck > Date.now() || this.completionReads.has(operation.conversationId)) continue;
-      check.nextCheck = Date.now() + 2500;
+      // A text segment can finish just before the run's receipt becomes
+      // readable. Check on the next two 750 ms queue ticks, then rejoin the
+      // previous three-second cadence. Long tool runs get two extra reads.
+      check.attempts++;
+      check.nextCheck = check.attempts < 3 ? 0 : Date.now() + (check.attempts === 3 ? 1200 : 2500);
       this.completionReads.add(operation.conversationId);
       void this.reconcile(operation.conversationId).then(history => {
         if (this.closed) return;
-        const current = this.operations().find(item => item.id === id);
-        if (!current || terminal.has(current.state)) this.pendingCompletions.delete(id);
+        const current = this.store.internalRead<AssistantOperation>(operationKey(id));
+        if (!current || current.id !== id || terminal.has(current.state)) this.pendingCompletions.delete(id);
         else if (history.inFlightRun?.runId === current.nativeRunId) check.lastActive = Date.now();
         else if (Date.now() - check.lastActive > 30000) this.unconfirmedCompletion(current);
-      }).catch(() => { const current = !this.closed && this.operations().find(item => item.id === id); if (current) this.unconfirmedCompletion(current); else this.pendingCompletions.delete(id); }).finally(() => this.completionReads.delete(operation.conversationId));
+      }).catch(() => { const current = !this.closed && this.store.internalRead<AssistantOperation>(operationKey(id)); if (current && current.id === id) this.unconfirmedCompletion(current); else this.pendingCompletions.delete(id); }).finally(() => this.completionReads.delete(operation.conversationId));
     }
   }
   private unconfirmedCompletion(operation: AssistantOperation) {
@@ -369,7 +373,7 @@ export class AssistantService {
     // A native text segment can publish "final" before the turn's tools finish.
     // Only the receipt for this exact run/session can release follow-up work.
     this.saveOperation({ ...operation, state: 'running' });
-    if (!this.pendingCompletions.has(operation.id)) this.pendingCompletions.set(operation.id, { nextCheck: 0, lastActive: Date.now() });
+    if (!this.pendingCompletions.has(operation.id)) this.pendingCompletions.set(operation.id, { nextCheck: 0, lastActive: Date.now(), attempts: 0 });
     return true;
   }
   setVoiceGuard(guard: (conversationId: string) => boolean) { this.voiceBusy = guard; }
@@ -1736,14 +1740,15 @@ export class AssistantService {
       if (conversation) { this.historyVersions[conversation.id] = (this.historyVersions[conversation.id] ?? 0) + 1; this.synchronizeReading(conversation.id); }
       return;
     }
-    if (typeof runId !== 'string') return;
-    const operation = this.operations().find(op => op.nativeRunId === runId && (!terminal.has(op.state) || event.event === 'agent' && ['tool', 'plan'].includes(data.stream)));
+    if (typeof runId !== 'string' || (event.event !== 'chat' && event.event !== 'agent')) return;
+    const operations = this.operations();
+    const operation = operations.find(op => op.nativeRunId === runId && (!terminal.has(op.state) || event.event === 'agent' && ['tool', 'plan'].includes(data.stream)));
     if (!operation) {
-      if (this.operations().some(op => op.state === 'dispatching')) { const events = this.earlyEvents.get(runId) ?? []; if (events.length < 100) this.earlyEvents.set(runId, [...events, event]); if (this.earlyEvents.size > 20) this.earlyEvents.delete(this.earlyEvents.keys().next().value!); }
+      if (operations.some(op => op.state === 'dispatching')) { const events = this.earlyEvents.get(runId) ?? []; if (events.length < 100) this.earlyEvents.set(runId, [...events, event]); if (this.earlyEvents.size > 20) this.earlyEvents.delete(this.earlyEvents.keys().next().value!); }
       return;
     }
     if (operation.context.directAgent || this.conversations().find(c => c.id === operation.conversationId)?.directAgent) {
-      if (this.operations().filter(op => op.nativeRunId === runId).length !== 1 || !this.directOwner?.acceptsEvent(operation, data)) return;
+      if (operations.filter(op => op.nativeRunId === runId).length !== 1 || !this.directOwner?.acceptsEvent(operation, data)) return;
     }
     if (operation.epoch !== this.store.epoch || operation.connectionGeneration !== this.gateway.status().generation || (data.sessionKey && data.sessionKey !== operation.nativeKey)) return;
     if (event.event === 'agent') {

@@ -32,8 +32,9 @@ class Transport implements AssistantTransport {
   }
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
-async function fixture(t: TestContext) {
-  t.mock.timers.enable({ apis: ['setInterval'] });
+async function fixture(t: TestContext, clock = false) {
+  if (clock) t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() });
+  else t.mock.timers.enable({ apis: ['setInterval'] });
   const directory = mkdtempSync(join(tmpdir(), 'nova-assistant-update-hold-'));
   const store = new Store(directory), gateway = new Transport(), at = '2026-01-01T00:00:00.000Z';
   const services: AssistantService[] = [];
@@ -93,6 +94,77 @@ test('a background history response arriving after the hold cannot reseal transc
   release(); await flush(); await flush();
   assert.deepEqual(f.rows(), before);
   assert.equal(service.operations().find(op => op.id === f.unknown.id)?.state, 'unknown');
+});
+
+async function lateReceiptFixture(t: TestContext) {
+  const f = await fixture(t, true);
+  const live = { ...f.unknown, id: randomUUID(), requestId: randomUUID(), nativeRunId: randomUUID(), state: 'running' as const, error: undefined };
+  f.store.internalWrite(`assistant:operation:${live.id}`, live);
+  f.store.setUpdateMaintenanceHeld(true);
+  const service = f.start();
+  const segment = () => f.gateway.emit('chat', { runId: live.nativeRunId, sessionKey: live.nativeKey, state: 'final', message: { role: 'assistant', content: 'A text segment' } });
+  const confirm = (sessionId = live.nativeId) => f.gateway.receipts.set(live.nativeRunId, {
+    status: 'ok', runId: live.nativeRunId, terminalReceipt: { runId: live.nativeRunId, sessionId },
+    terminalReply: { text: 'Saved answer' },
+  });
+  const tick = async () => { t.mock.timers.tick(750); await flush(); await flush(); };
+  const reads = () => f.gateway.calls.filter(method => method === 'chat.history').length;
+  const current = () => service.operations().find(item => item.id === live.id)!;
+  segment();
+  return { ...f, confirm, current, tick, segment, reads };
+}
+
+test('a late terminal receipt settles on the next tick without a resend', async t => {
+  const f = await lateReceiptFixture(t);
+  await f.tick();
+  assert.equal(f.current().state, 'running');
+  f.confirm();
+  await f.tick();
+  assert.equal(f.current().state, 'completed');
+  assert.equal(f.current().text, 'Saved answer');
+  await f.tick();
+  assert.equal(f.reads(), 2);
+  assert.ok(!f.gateway.calls.includes('chat.send'));
+});
+
+test('only three close checks run, even with duplicate finals or foreign receipts', async t => {
+  const f = await lateReceiptFixture(t);
+  f.confirm(randomUUID());
+  for (let i = 0; i < 3; i++) { f.segment(); await f.tick(); }
+  assert.equal(f.reads(), 3);
+  assert.equal(f.current().state, 'running');
+  f.segment();
+  await f.tick();
+  assert.equal(f.reads(), 3);
+  await f.tick();
+  assert.equal(f.reads(), 4);
+  for (let i = 0; i < 3; i++) { f.segment(); await f.tick(); }
+  assert.equal(f.reads(), 4);
+  assert.equal(f.current().state, 'running');
+  f.confirm();
+  await f.tick();
+  assert.equal(f.reads(), 5);
+  assert.equal(f.current().state, 'completed');
+  assert.ok(!f.gateway.calls.includes('chat.send'));
+});
+
+test('a blocked history check remains single-flight across the early ticks', async t => {
+  const f = await lateReceiptFixture(t);
+  let release!: () => void;
+  f.gateway.waitForHistory = new Promise<void>(resolve => { release = resolve; });
+  try {
+    for (let i = 0; i < 4; i++) await f.tick();
+    assert.equal(f.reads(), 1);
+    assert.equal(f.current().state, 'running');
+  } finally {
+    release();
+    await flush(); await flush();
+  }
+  f.confirm();
+  await f.tick();
+  assert.equal(f.reads(), 2);
+  assert.equal(f.current().state, 'completed');
+  assert.ok(!f.gateway.calls.includes('chat.send'));
 });
 
 test('accepted live work still settles from its exact native terminal receipt during a hold without dispatching another run', async t => {
