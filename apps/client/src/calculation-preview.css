@@ -1,0 +1,45 @@
+.composer .calculation-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  justify-content: space-between;
+  min-width: 0;
+  background: var(--soft-violet);
+  border-radius: 13px;
+  padding: 4px 4px 4px 12px;
+  margin: 4px 0 8px;
+  color: var(--text);
+  font-size: var(--text-secondary);
+}
+.composer .calculation-preview > div {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 2px 10px;
+  flex-wrap: wrap;
+  padding-block: 4px;
+}
+.composer .calculation-preview output {
+  user-select: text;
+  font-weight: 650;
+  font-size: calc(17px * var(--interface-text-scale));
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+:root body .composer .calculation-preview button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--violet);
+  font-size: inherit;
+  box-shadow: none;
+  border-radius: 10px;
+}
+:root body .composer .calculation-preview button:hover { background: var(--surface); }
+:root body .composer .calculation-preview button:focus-visible { outline: 2px solid var(--violet); }

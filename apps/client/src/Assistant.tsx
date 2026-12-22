@@ -106,6 +106,7 @@ import { VoiceMessage } from './VoiceMessage';
 import { VirtualTranscript, type TranscriptHandle } from './VirtualTranscript';
 import { MessageActions } from './MessageActions';
 import { ComposerMenu } from './ComposerMenu';
+import { CalculationPreview } from './CalculationPreview';
 import { AccessDetails, ResponseControls, responseModel, type ResponsePreferences, accessLabels, effortLabel } from './AssistantControls';
 import { effortPreference } from '../../../packages/domain/auto-effort';
 import './assistant-restoration.css';
@@ -1078,6 +1079,15 @@ function Editor({ leadRequest, handledLead, taskSource, taskInsertion, setTaskIn
             deviceVoice.typing();
             editDraft(e.target.value);
           }} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); const button = textarea.current?.closest('.composer')?.querySelector<HTMLButtonElement>('.send-button'); if (button && !button.disabled && (primaryAction === 'send' || primaryAction === 'queue')) button.click(); } }}/>
+          {!direct && !reading && controller.space === 'chat' && workMode === 'chat' && !project && !draft.projectId &&
+            !draft.idea && !draft.refineSource && !sourceCount && !filesPending && !showPlanDecision && !journal.conflict &&
+            !deviceVoice.open && !callingHere && dictation.phase === 'idle' &&
+            <CalculationPreview input={draft.text || (
+              active && active.deviceId === snapshot.deviceId && !active.text && !active.cancelRequested &&
+              ['prepared', 'dispatching', 'accepted', 'running'].includes(active.state) &&
+              (active.context.workMode ?? 'chat') === 'chat' && !active.context.attachments.length && !active.context.project
+                ? active.input : ''
+            )}/>}
           {attachmentIssue && <p id="assistant-source-issue" className="field-error" role="alert">{attachmentIssue.replace(/ (?:Use TXT, Markdown, JSON, CSV, PDF, PNG, JPEG or WebP\. )?Your draft and saved files are kept\.$/, '')} <button type="button" className="text-button" onClick={() => setSidePanel({ kind: 'sources' })}>Review sources</button></p>}
           {sourceCount > 10 && <p className="field-error" role="alert">{sourceCount} files selected; up to 10 can accompany a message. <button type="button" className="text-button" onClick={() => setSidePanel({ kind: 'sources' })}>Review sources</button></p>}
           <div className="attachment-list">{draft.attachments.map(file => <div className="attachment" key={file.id}><File size={17}/><button type="button" className="text-button attachment-open" title={file.name} onClick={() => openFile(file)}><span>{file.name}</span></button><span className="metadata">{Math.max(1, Math.ceil(file.size / 1024))} KB</span><Check size={15} className="success-text"/><button className="icon-button" aria-label={`Remove ${file.name}`} onClick={() => journal.change(v => { const next = { ...v, attachments: v.attachments.filter(a => a.id !== file.id) }; if (next.refineSource?.sha256 === file.sha256) delete next.refineSource; return next; })}><X size={15}/></button></div>)}{attachments.pending.map(file => <div className="pending-file" key={file.id}><strong>{file.name}</strong><span>{direct ? 'Kept on this device · uploads paused' : attachments.errors[file.id] || 'Kept on this device · uploading…'}</span>{(direct || attachments.errors[file.id]) && <div className="button-row">{!direct && <button onClick={() => void attachments.retry(file)}>Retry upload</button>}<button onClick={() => void attachments.remove(file.id)}>Remove</button></div>}</div>)}</div>

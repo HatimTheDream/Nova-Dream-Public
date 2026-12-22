@@ -48,6 +48,21 @@ async function fixture(t: import('node:test').TestContext, thinking: string | nu
   return { store, device, gateway, calls, behavior, conversation, current, draft, operation, wait, finish, service: () => service, setCatalog: (value: AssistantModel[]) => { catalog = value; }, saveLegacyPreference: (value: string | null) => store.internalWrite(`assistant:conversation:${conversation.id}`, { ...current(), thinking: value }), restart: () => { service.close(); service = new AssistantService(store, gateway); } };
 }
 
+test('a simple sum still sends exactly one real chat request and respects manual thinking', async t => {
+  for (const setting of ['auto', 'high']) {
+    const f = await fixture(t, setting);
+    f.setCatalog([{ id: 'test/model', provider: 'test', name: 'Test', isDefault: true, available: true, reasoning: ['off', 'minimal', 'low', 'medium', 'high'] }]);
+    const op = await f.wait(f.service().submit(f.device, f.draft('What is 28 + 17?')).id);
+    const sends = f.calls.filter(call => call.method === 'chat.send');
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0].params.thinking, setting === 'auto' ? 'off' : setting);
+    assert.match(sends[0].params.message, /What is 28 \+ 17\?/);
+    assert.equal(op.thinking, setting);
+    assert.equal(f.current().thinking, setting);
+    assert.notEqual(sends[0].params.fastMode, true);
+  }
+});
+
 test('Auto is a retained local preference with a supported per-task level and no native auto value', async t => {
   const f = await fixture(t);
   assert.equal(f.current().thinking, 'auto'); assert.equal(f.calls[0].params.thinkingLevel, undefined);

@@ -1,3 +1,8 @@
+## [2.42.6] - 2026-12-21 · Nova Dream 4.1 — Quick Answers In Chat
+
+- See and copy a local result as you type simple arithmetic in Chat. Sending still asks your selected Assistant model.
+- Use lighter reasoning on self-contained calculations and greetings in Auto when supported. Refresh connection status sooner while Assistant starts.
+
 ## [2.42.5] - 2026-12-21 · Nova Dream 4.1 — Faster Starts And Simpler Accounts
 
 - Start the Assistant and prepare its first reply with fewer files to load. Nova now builds each of its five OpenClaw plugins as a self-contained entry.

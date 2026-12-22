@@ -13,6 +13,7 @@ import { historyAfterReadFailure, historyRepairAnchor, mergeHistoryPage } from '
 import { AssistantHistoryReader, type HistoryReadOptions } from './assistant-history-reader';
 import { RefreshReader } from './refresh-reader';
 import { pollReader } from './polling';
+import { assistantPollDelay, awaitingAssistant } from './assistant-polling';
 import { mayLeaveRecordDrafts } from './record-draft-navigation';
 import { mayLeaveAssistantDraft } from './assistant-draft-navigation';
 import { editConversation } from './conversation-edit';
@@ -67,10 +68,13 @@ export function useAssistant(snapshot: Snapshot, visible = true, setupSelection?
     wasVisible.current = visible;
   }, [visible, readers]);
   const active = state.operations.some(op => ['prepared', 'dispatching', 'accepted', 'running'].includes(op.state)) || state.plans?.some(plan => plan.kind === 'research' && plan.state === 'ready' && !!plan.autoStartAt);
+  const settling = awaitingAssistant(state.connection);
   useEffect(() => {
-    const stops = readers.map((reader, index) => pollReader(reader, () => active && index === 0 ? 1500 : visible ? 15000 : 60000, 60000));
-    return () => stops.forEach(stop => stop());
-  }, [readers, active, visible, snapshot.epoch, snapshot.deviceId]);
+    const started = Date.now();
+    return pollReader(readers[0], () => assistantPollDelay(visible, !!active, settling, Date.now() - started), 60000);
+  }, [readers, active, visible, settling, snapshot.epoch, snapshot.deviceId]);
+  useEffect(() => pollReader(readers[1], () => visible ? 15000 : 60000, 60000),
+    [readers, visible, snapshot.epoch, snapshot.deviceId]);
   const select = (id: string | null, hint?: AssistantSpace) => {
     const conversation = context.current.state.conversations.find(c => c.id === id);
     const nextSpace = hint ?? (conversation ? assistantSpace(conversation) : spaceRef.current);
