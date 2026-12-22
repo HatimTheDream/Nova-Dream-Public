@@ -343,15 +343,15 @@ export class AssistantService {
       }
     }
   }
-  private reconcilePendingCompletions() {
+  private reconcilePendingCompletions(firstId?: string) {
     if (this.gateway.status().state !== 'ready') return;
     for (const [id, check] of this.pendingCompletions) {
+      if (firstId !== undefined && (id !== firstId || check.attempts !== 0)) continue;
       const operation = this.store.internalRead<AssistantOperation>(operationKey(id));
       if (!operation || operation.id !== id || terminal.has(operation.state) || operation.state === 'unknown') { this.pendingCompletions.delete(id); continue; }
       if (check.nextCheck > Date.now() || this.completionReads.has(operation.conversationId)) continue;
-      // A text segment can finish just before the run's receipt becomes
-      // readable. Check on the next two 750 ms queue ticks, then rejoin the
-      // previous three-second cadence. Long tool runs get two extra reads.
+      // Count the event-driven check against the same three early reads.
+      // A segment can finish before its tools or the terminal receipt.
       check.attempts++;
       check.nextCheck = check.attempts < 3 ? 0 : Date.now() + (check.attempts === 3 ? 1200 : 2500);
       this.completionReads.add(operation.conversationId);
@@ -361,7 +361,14 @@ export class AssistantService {
         if (!current || current.id !== id || terminal.has(current.state)) this.pendingCompletions.delete(id);
         else if (history.inFlightRun?.runId === current.nativeRunId) check.lastActive = Date.now();
         else if (Date.now() - check.lastActive > 30000) this.unconfirmedCompletion(current);
-      }).catch(() => { const current = !this.closed && this.store.internalRead<AssistantOperation>(operationKey(id)); if (current && current.id === id) this.unconfirmedCompletion(current); else this.pendingCompletions.delete(id); }).finally(() => this.completionReads.delete(operation.conversationId));
+      }).catch(() => {
+        // An early read can race native publication. Keep the normal timer
+        // responsible for a failed check so a transient race is recoverable.
+        if (firstId !== undefined) return;
+        const current = !this.closed && this.store.internalRead<AssistantOperation>(operationKey(id));
+        if (current && current.id === id) this.unconfirmedCompletion(current);
+        else this.pendingCompletions.delete(id);
+      }).finally(() => this.completionReads.delete(operation.conversationId));
     }
   }
   private unconfirmedCompletion(operation: AssistantOperation) {
@@ -373,7 +380,11 @@ export class AssistantService {
     // A native text segment can publish "final" before the turn's tools finish.
     // Only the receipt for this exact run/session can release follow-up work.
     this.saveOperation({ ...operation, state: 'running' });
-    if (!this.pendingCompletions.has(operation.id)) this.pendingCompletions.set(operation.id, { nextCheck: 0, lastActive: Date.now(), attempts: 0 });
+    if (!this.pendingCompletions.has(operation.id)) {
+      this.pendingCompletions.set(operation.id, { nextCheck: 0, lastActive: Date.now(), attempts: 0 });
+      if (!this.closed && !this.store.updateMaintenanceHeld && !this.store.recoveryEffectsPaused && !operation.context.directAgent)
+        this.reconcilePendingCompletions(operation.id);
+    }
     return true;
   }
   setVoiceGuard(guard: (conversationId: string) => boolean) { this.voiceBusy = guard; }
@@ -1756,12 +1767,13 @@ export class AssistantService {
       const detail = object(data.data);
       const plan = (data.stream === 'plan' || data.stream === 'tool' && ['progress_card', 'update_plan'].includes(detail.name)) && data.seq > (operation.planSequence ?? -1) ? readRunPlan(detail) : undefined;
       const updated = { ...operation, ...(plan ? { plan: retainResearchMilestones(operation, plan), planSequence: data.seq } : {}), ...(data.stream === 'tool' ? { tools: toolActivity(operation.tools, detail, data.seq) } : {}), lastSequence: Math.max(data.seq, operation.lastSequence), state: terminal.has(operation.state) ? operation.state : 'running' as const, ...(typeof detail.text === 'string' && data.stream === 'assistant' ? { text: detail.text } : {}) };
-      if (data.seq > operation.lastSequence + 1 && operation.lastSequence > 0) void this.reconcile(operation.conversationId).catch(() => undefined);
       if (data.stream === 'lifecycle' && ['end', 'error', 'aborted'].includes(detail.phase)) {
         if (detail.phase === 'end' && this.awaitCompletionReceipt(updated)) return;
         this.saveOperation({ ...updated, state: detail.phase === 'end' ? 'completed' : detail.phase === 'aborted' ? 'cancelled' : 'failed', ...(detail.phase === 'error' ? { error: 'OpenClaw reported a run failure. Inspect the retained conversation.' } : {}) });
         void this.reconcile(operation.conversationId).catch(() => undefined);
       } else {
+        // Terminal events already reconcile, including when they close a sequence gap.
+        if (data.seq > operation.lastSequence + 1 && operation.lastSequence > 0) void this.reconcile(operation.conversationId).catch(() => undefined);
         const saved = this.saveOperation(updated);
         if (data.seq > operation.lastSequence && data.seq === saved.lastSequence)
           this.replyReaders.observe(saved, data.stream, detail);

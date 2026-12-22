@@ -1,3 +1,8 @@
+## [2.42.8] - 2026-12-22 · Nova Dream 4.1 — Timely Reply Confirmation
+
+- Check for a confirmed reply as soon as the Assistant finishes, so you can follow up sooner.
+- Keep working when a result arrives before its tools finish, and retry a missed confirmation without sending the message again.
+
 ## [2.42.7] - 2026-12-22 · Nova Dream 4.1 — Quicker Chat Follow-Ups
 
 - Check for confirmed replies sooner so the next message can start without an extra wait. Follow-ups still wait for the right conversation and completed work.

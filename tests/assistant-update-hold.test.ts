@@ -15,6 +15,7 @@ import { Store } from '../apps/service/store.js';
 class Transport implements AssistantTransport {
   generation = randomUUID(); ready = true; calls: string[] = []; waitForHistory?: Promise<void>;
   sessions = new Map<string, string>(); receipts = new Map<string, unknown>();
+  waited: string[] = [];
   listeners = new Set<(event: EventFrame) => void>();
   status(): AssistantConnection { return { state: this.ready ? 'ready' : 'disconnected', generation: this.generation, message: 'Fixture', grantedScopes: ['operator.read', 'operator.write'], methods: ['agent.wait'], modelAuthReady: true }; }
   attachmentPolicy() { return { maxBytes: 10000, maxPayload: 100000 }; }
@@ -27,7 +28,10 @@ class Transport implements AssistantTransport {
       await this.waitForHistory;
       return { sessionId: this.sessions.get(params.sessionKey), messages: [{ id: 'retained-message', role: 'assistant', content: 'Exact saved answer — café' }], hasMore: false, sessionInfo: { activeRunIds: [], hasActiveRun: false } } as T;
     }
-    if (method === 'agent.wait') return (this.receipts.get(params.runId) ?? { status: 'timeout' }) as T;
+    if (method === 'agent.wait') {
+      this.waited.push(params.runId);
+      return (this.receipts.get(params.runId) ?? { status: 'timeout' }) as T;
+    }
     throw new Error(`Unexpected mutation or request: ${method}`);
   }
 }
@@ -96,11 +100,11 @@ test('a background history response arriving after the hold cannot reseal transc
   assert.equal(service.operations().find(op => op.id === f.unknown.id)?.state, 'unknown');
 });
 
-async function lateReceiptFixture(t: TestContext) {
+async function lateReceiptFixture(t: TestContext, held = true) {
   const f = await fixture(t, true);
   const live = { ...f.unknown, id: randomUUID(), requestId: randomUUID(), nativeRunId: randomUUID(), state: 'running' as const, error: undefined };
   f.store.internalWrite(`assistant:operation:${live.id}`, live);
-  f.store.setUpdateMaintenanceHeld(true);
+  f.store.setUpdateMaintenanceHeld(held);
   const service = f.start();
   const segment = () => f.gateway.emit('chat', { runId: live.nativeRunId, sessionKey: live.nativeKey, state: 'final', message: { role: 'assistant', content: 'A text segment' } });
   const confirm = (sessionId = live.nativeId) => f.gateway.receipts.set(live.nativeRunId, {
@@ -110,9 +114,58 @@ async function lateReceiptFixture(t: TestContext) {
   const tick = async () => { t.mock.timers.tick(750); await flush(); await flush(); };
   const reads = () => f.gateway.calls.filter(method => method === 'chat.history').length;
   const current = () => service.operations().find(item => item.id === live.id)!;
-  segment();
+  if (held) segment();
   return { ...f, confirm, current, tick, segment, reads };
 }
+
+test('a live final reconciles before any queue tick, coalescing duplicate events', async t => {
+  const f = await lateReceiptFixture(t, false);
+  f.confirm();
+  f.segment(); f.segment();
+  await flush(); await flush();
+  assert.equal(f.current().state, 'completed');
+  assert.equal(f.current().text, 'Saved answer');
+  assert.equal(f.reads(), 1);
+  assert.ok(!f.gateway.calls.includes('chat.send'));
+});
+
+test('a foreign immediate receipt keeps the run open and duplicates do not reset the read budget', async t => {
+  const f = await lateReceiptFixture(t, false);
+  f.confirm(randomUUID());
+  f.segment(); await flush(); await flush();
+  f.segment(); await flush();
+  assert.equal(f.current().state, 'running');
+  assert.equal(f.reads(), 1);
+  f.confirm(); await f.tick();
+  assert.equal(f.current().state, 'completed');
+  assert.equal(f.current().text, 'Saved answer');
+  assert.ok(!f.gateway.calls.includes('chat.send'));
+});
+
+test('a failed early read stays pending until the normal timer can verify the receipt', async t => {
+  const f = await lateReceiptFixture(t, false);
+  f.gateway.waitForHistory = Promise.reject(new Error('History still publishing'));
+  f.segment(); await flush(); await flush();
+  assert.equal(f.current().state, 'running');
+  f.gateway.waitForHistory = undefined;
+  f.confirm(); await f.tick();
+  assert.equal(f.current().state, 'completed');
+  assert.ok(!f.gateway.calls.includes('chat.send'));
+});
+
+test('an end after a missing event checks its own receipt only once', async t => {
+  const f = await lateReceiptFixture(t, false);
+  f.confirm();
+  const runId = f.current().nativeRunId!, sessionKey = f.current().nativeKey;
+  f.gateway.emit('agent', { runId, sessionKey, seq: 1, stream: 'lifecycle', data: { phase: 'start' } });
+  f.gateway.emit('agent', { runId, sessionKey, seq: 3, stream: 'lifecycle', data: { phase: 'end' } });
+  f.segment();
+  await flush(); await flush();
+  assert.equal(f.current().state, 'completed');
+  assert.equal(f.current().text, 'Saved answer');
+  assert.equal(f.gateway.waited.filter(id => id === runId).length, 1);
+  assert.ok(!f.gateway.calls.includes('chat.send'));
+});
 
 test('a late terminal receipt settles on the next tick without a resend', async t => {
   const f = await lateReceiptFixture(t);
