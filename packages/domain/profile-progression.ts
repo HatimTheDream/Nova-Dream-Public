@@ -2,12 +2,12 @@ import { z } from 'zod';
 import type { Entity, Task } from './contracts.js';
 import { dayInZone, localDate, nextDay, type TaskEvent } from './tasks.js';
 
-export const importedProgressSchema = z.object({
+export const importedProgressSchema = /* @__PURE__ */ (() => (z.object({
   source: z.literal('Nova Dream'), sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
   profileId: z.string().min(1).max(1000), name: z.string().min(1).max(120),
   xp: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), asOf: z.string().datetime(),
   events: z.array(z.object({ id: z.string().min(1).max(1000), profileId: z.string().min(1).max(1000), sourceType: z.enum(['task', 'quest', 'achievement', 'adjustment']), sourceId: z.string().min(1).max(1000), amount: z.number().int(), reason: z.string().min(1).max(1000), createdAt: z.string().datetime() }).strict()).max(100000),
-}).strict();
+}).strict()))();
 export type ImportedProgress = z.infer<typeof importedProgressSchema>;
 
 export const questDraftSchema = z.object({

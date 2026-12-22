@@ -22,15 +22,15 @@ export const hubRoomSchema = z.object({
   x: z.number().int().nonnegative(), y: z.number().int().nonnegative(), kit: z.literal('studio-v1'), entry: z.enum(['N', 'S', 'E', 'W']).optional(),
   furniture: z.record(z.string().regex(/^(desk-[01]|corner-left|corner-right|center|lounge)$/), furnitureKind).optional(),
 }).strict();
-const placementSchema = z.object({ roomId: id, desk: z.number().int().nonnegative() }).strict();
-export const hubLayoutSchema = z.object({
+const placementSchema = /* @__PURE__ */ (() => (z.object({ roomId: id, desk: z.number().int().nonnegative() }).strict()))();
+export const hubLayoutSchema = /* @__PURE__ */ (() => (z.object({
   version: z.literal(1), arrangement: z.literal('central-v1').optional(), revision: z.number().int().positive(), rooms: z.array(hubRoomSchema).min(1).max(2000),
   placements: z.record(id, placementSchema), previousPlacements: z.record(id, placementSchema),
-}).strict();
+}).strict()))();
 export type HubLayout = z.infer<typeof hubLayoutSchema>;
 export type HubRoom = z.infer<typeof hubRoomSchema>;
 export type HubPlacement = z.infer<typeof placementSchema>;
-export const hubLayoutCommandSchema = z.object({
+export const hubLayoutCommandSchema = /* @__PURE__ */ (() => (z.object({
   requestId: z.uuid(), epoch: z.uuid(), expectedRevision: z.number().int().positive(),
   action: z.discriminatedUnion('type', [
     z.object({ type: z.literal('add-room'), template: z.enum(['studio', 'private', 'meeting', 'boardroom']), name: z.string().trim().min(1).max(80) }).strict(),
@@ -38,7 +38,7 @@ export const hubLayoutCommandSchema = z.object({
     z.object({ type: z.literal('place-agent'), agentId: id, roomId: id, desk: z.number().int().nonnegative() }).strict(),
     z.object({ type: z.literal('furnish-room'), roomId: id, slot: z.string().max(30), furniture: furnitureKind }).strict(),
   ]),
-}).strict();
+}).strict()))();
 
 /** The number of office columns grows with the team instead of remaining fixed at two. */
 export function hubOfficeGrid(count: number) {

@@ -37,8 +37,8 @@ export const teamRolesSchema = storedRolesSchema.extend({
   // Explicitly approved guidance for ordinary Assistant turns. No change to authority.
   useAsAssistant: z.literal(true).optional(),
 }).strict();
-export const saveRolesSchema = teamRolesSchema.omit({ revision: true }).extend({
+export const saveRolesSchema = /* @__PURE__ */ (() => (teamRolesSchema.omit({ revision: true }).extend({
   requestId: z.uuid(), expectedRevision: z.number().int().nonnegative(),
-}).refine(value => !value.useAsAssistant || !!value.matches.nova, 'Choose a chief of staff first.');
+}).refine(value => !value.useAsAssistant || !!value.matches.nova, 'Choose a chief of staff first.')))();
 export type TeamRoles = z.infer<typeof teamRolesSchema>;
 export type SaveRoles = z.infer<typeof saveRolesSchema>;
